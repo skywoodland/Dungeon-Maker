@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type Dispatch, type SetStateAction } from "react";
 import { BookOpen, Dices } from "lucide-react";
 import type { MaterialId } from "../types/game";
 import { STAGES } from "../data/stages";
@@ -33,7 +33,7 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-function initialMaterials(stageNo: number, seed: number, random?: () => number): MaterialItem[] {
+export function initialMaterials(stageNo: number, seed: number, random?: () => number): MaterialItem[] {
   const stage = STAGES.find((s) => s.stage === stageNo) ?? STAGES[0];
   const ids = generateStageMaterials(stage.materialCount, random ?? mulberry32(stageNo * 7919 + seed));
   return toMaterialItems(ids, (i) => `m${stageNo}-${seed}-${i}`);
@@ -45,11 +45,27 @@ interface Toast {
   tone: "info" | "good" | "legend";
 }
 
-export function CraftingScreen() {
-  const [stageNo, setStageNo] = useState(1);
-  const [rollSeq, setRollSeq] = useState(0);
-  const [materials, setMaterials] = useState<MaterialItem[]>(() => initialMaterials(1, 0));
-  const [units, setUnits] = useState<UnitInstance[]>([]);
+interface CraftingProps {
+  stageNo: number;
+  materials: MaterialItem[];
+  setMaterials: Dispatch<SetStateAction<MaterialItem[]>>;
+  units: UnitInstance[];
+  setUnits: Dispatch<SetStateAction<UnitInstance[]>>;
+  /** 스테이지 재료 재지급 (유닛·배치 초기화) */
+  onLoadStage: (no: number) => void;
+  /** 던전에 배치된 유닛 — 융합 재료로 쓰려면 먼저 회수해야 한다 */
+  placedUids: ReadonlySet<string>;
+}
+
+export function CraftingScreen({
+  stageNo,
+  materials,
+  setMaterials,
+  units,
+  setUnits,
+  onLoadStage,
+  placedUids,
+}: CraftingProps) {
   const [first, setFirst] = useState<string | null>(null);
   const [second, setSecond] = useState<string | null>(null);
   const [baseUid, setBaseUid] = useState<string | null>(null);
@@ -78,11 +94,7 @@ export function CraftingScreen() {
   };
 
   const loadStage = (no: number) => {
-    const seq = rollSeq + 1;
-    setStageNo(no);
-    setRollSeq(seq);
-    setMaterials(initialMaterials(no, seq, Math.random));
-    setUnits([]);
+    onLoadStage(no);
     setBaseUid(null);
     setSubUid(null);
     resetSelection();
@@ -129,6 +141,7 @@ export function CraftingScreen() {
   /* ---------------- 융합 작업대 ---------------- */
 
   const pickUnit = (uid: string) => {
+    if (placedUids.has(uid)) return notify("📍 던전에 배치된 유닛입니다. 배치 화면에서 먼저 회수하세요.");
     if (uid === baseUid) return setBaseUid(null);
     if (uid === subUid) return setSubUid(null);
     if (!baseUid) setBaseUid(uid);
@@ -219,7 +232,12 @@ export function CraftingScreen() {
             ) : (
               <ul className="grid gap-2 sm:grid-cols-2">
                 {units.map((u) => (
-                  <li key={u.uid}>
+                  <li key={u.uid} className={placedUids.has(u.uid) ? "relative opacity-50" : undefined}>
+                    {placedUids.has(u.uid) && (
+                      <span className="absolute right-2 top-2 z-10 rounded bg-emerald-700 px-1.5 py-0.5 text-[10px] font-bold">
+                        📍 배치됨
+                      </span>
+                    )}
                     <UnitCard
                       unit={u}
                       selected={u.uid === baseUid || u.uid === subUid}

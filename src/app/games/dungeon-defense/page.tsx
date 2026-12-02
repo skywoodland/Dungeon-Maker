@@ -1,13 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
-import { CraftingScreen } from "@/games/dungeon-defense/components/CraftingScreen";
+import { DungeonDefenseGame } from "@/games/dungeon-defense/components/DungeonDefenseGame";
 
 export const metadata: Metadata = {
   title: "던전 제작자 디펜스 | 스낵 아케이드",
 };
 
-/** 2단계: 조합 · 융합 작업장 (전투 화면은 이후 단계에서 추가) */
+/** 조합 작업장 + 2.5D 던전 배치 · 실시간 전투 */
 export default function DungeonDefensePage() {
   return (
     <div className="flex flex-1 flex-col bg-zinc-950 text-zinc-100">
@@ -18,10 +18,9 @@ export default function DungeonDefensePage() {
             로비
           </Link>
           <span className="font-bold">🏰 던전 제작자 디펜스</span>
-          <span className="text-xs text-zinc-500">조합 작업장</span>
         </div>
       </header>
-      <CraftingScreen />
+      <DungeonDefenseGame />
     </div>
   );
 }
