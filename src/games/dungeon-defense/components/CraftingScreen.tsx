@@ -55,6 +55,8 @@ interface CraftingProps {
   onLoadStage: (no: number) => void;
   /** 던전에 배치된 유닛 — 융합 재료로 쓰려면 먼저 회수해야 한다 */
   placedUids: ReadonlySet<string>;
+  /** 선택 가능한 최고 스테이지 (클리어 기록 + 1, 테스트 모드면 전체) */
+  maxUnlocked: number;
 }
 
 export function CraftingScreen({
@@ -65,6 +67,7 @@ export function CraftingScreen({
   setUnits,
   onLoadStage,
   placedUids,
+  maxUnlocked,
 }: CraftingProps) {
   const [first, setFirst] = useState<string | null>(null);
   const [second, setSecond] = useState<string | null>(null);
@@ -184,7 +187,8 @@ export function CraftingScreen({
             className="rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1.5"
           >
             {STAGES.map((s) => (
-              <option key={s.stage} value={s.stage}>
+              <option key={s.stage} value={s.stage} disabled={s.stage > maxUnlocked}>
+                {s.stage > maxUnlocked ? "🔒 " : ""}
                 {s.stage}. {s.name} (재료 {s.materialCount})
               </option>
             ))}

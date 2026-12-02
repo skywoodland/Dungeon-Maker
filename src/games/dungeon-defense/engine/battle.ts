@@ -1,4 +1,5 @@
 import type {
+  AreaShape,
   AdventurerClass,
   AdventurerDef,
   DamageNature,
@@ -201,9 +202,25 @@ export interface BattleFx {
   x: number;
   y: number;
   text: string;
-  tone: "dmg" | "heal" | "info" | "boom" | "dot";
+  tone: "dmg" | "heal" | "info" | "boom" | "dot" | "weak";
   born: number;
 }
+
+/** 이펙트 지속 시간(초) */
+export const FX_LIFE = 0.9;
+export const VFX_LIFE: Record<BattleVfx["kind"], number> = {
+  projectile: 0.3,
+  explosion: 0.45,
+  chain: 0.35,
+  banner: 1.6,
+};
+
+/** 시각 연출 전용 이벤트 (투사체 · 폭발 · 연쇄 번개 · 화면 배너) */
+export type BattleVfx =
+  | { id: number; kind: "projectile"; from: Point; to: Point; color: string; born: number }
+  | { id: number; kind: "explosion"; at: Point; radius: number; color: string; born: number }
+  | { id: number; kind: "chain"; points: Point[]; born: number }
+  | { id: number; kind: "banner"; at: Point; text: string; tone: "mimic" | "warp" | "legend"; born: number };
 
 export interface BattleLogEntry {
   id: number;
@@ -225,6 +242,7 @@ export interface BattleState {
   units: BattleUnit[];
   zones: BattleZone[];
   fx: BattleFx[];
+  vfx: BattleVfx[];
   log: BattleLogEntry[];
   seq: number;
   partyHasPathfinder: boolean;
@@ -373,6 +391,7 @@ export function createBattle(stage: StageDef, units: readonly UnitInstance[], pl
     units: bunits,
     zones: [],
     fx: [],
+    vfx: [],
     log: [],
     seq: 0,
     partyHasPathfinder: stage.party.includes("pathfinder"),
@@ -393,6 +412,43 @@ function log(s: BattleState, text: string, tone: BattleLogEntry["tone"] = "info"
 
 function fx(s: BattleState, x: number, y: number, text: string, tone: BattleFx["tone"]) {
   s.fx.push({ id: ++s.seq, x, y, text, tone, born: s.time });
+}
+
+type VfxInput = BattleVfx extends infer V ? (V extends BattleVfx ? Omit<V, "id" | "born"> : never) : never;
+
+function vfx(s: BattleState, v: VfxInput) {
+  s.vfx.push({ ...v, id: ++s.seq, born: s.time } as BattleVfx);
+}
+
+const pt = (e: { x: number; y: number }): Point => ({ x: e.x, y: e.y });
+
+/** 원소별 투사체 / 폭발 색 */
+const ELEMENT_COLOR: Record<string, string> = {
+  fire: "#fb923c",
+  water: "#38bdf8",
+  lightning: "#facc15",
+  poison: "#a3e635",
+  dark: "#a855f7",
+  physical: "#e4e4e7",
+};
+const colorOf = (u: BattleUnit) => ELEMENT_COLOR[u.unit.element] ?? ELEMENT_COLOR.physical;
+
+function areaRadius(a: AreaShape | undefined): number {
+  if (!a) return 0.6;
+  switch (a.kind) {
+    case "square":
+      return a.size / 2;
+    case "radius":
+      return a.radius + 0.5;
+    case "line":
+      return (a.splashRadius ?? 0) + 0.6;
+    case "cone":
+      return a.length / 2 + 0.3;
+    case "row":
+      return a.width / 2;
+    default:
+      return 0.6;
+  }
 }
 
 const tileOf = (e: { x: number; y: number }): Point => ({ x: Math.round(e.x), y: Math.round(e.y) });
@@ -485,7 +541,9 @@ function damageAdventurer(
   adv.hp -= dmg;
   adv.hitAt = s.time;
   if (src) src.stats.damage += dmg;
-  if (!opts.silent) fx(s, adv.x, adv.y, `-${Math.round(dmg)}`, "dmg");
+  // 약점 상성(받피 2배 이상) 은 빨간 강조
+  const weak = !!opts.type && adv.def.damageTaken[opts.type] >= 2;
+  if (!opts.silent) fx(s, adv.x, adv.y, weak ? `-${Math.round(dmg)}‼` : `-${Math.round(dmg)}`, weak ? "weak" : "dmg");
   if (adv.hp <= 0) killAdventurer(s, adv, src);
   return dmg;
 }
@@ -577,6 +635,7 @@ function applyEffects(s: BattleState, src: BattleUnit, target: BattleAdventurer,
             .filter((a) => a !== target && dist(a, target) <= e.radius + 0.01)
             .sort((a, b) => dist(a, target) - dist(b, target))
             .slice(0, e.targets);
+          if (others.length) vfx(s, { kind: "chain", points: [pt(target), ...others.map(pt)] });
           for (const o of others) {
             damageAdventurer(s, o, baseDmg * e.damageRatio, src, { type: src.unit.damageType });
             applyEffects(s, src, o, 0, false);
@@ -637,6 +696,7 @@ function deathBurst(s: BattleState, m: BattleUnit, e: Extract<UnitEffect, { kind
   const tiles = areaTiles(s.stage, e.area, tileOf(m), m.facing, false);
   const keys = new Set(tiles.map((t) => tileKey(t.x, t.y)));
   fx(s, m.x, m.y, "💥", "boom");
+  vfx(s, { kind: "explosion", at: pt(m), radius: areaRadius(e.area), color: ELEMENT_COLOR[e.element] ?? "#f97316" });
   for (const a of livingAdvs(s)) {
     if (keys.has(keyOf(a))) damageAdventurer(s, a, e.damage, m, { type: "melee" });
   }
@@ -714,6 +774,9 @@ function partyWarp(s: BattleState, mirror: BattleUnit) {
   }
   mirror.stats.special++;
   fx(s, dest.x, dest.y, "🌀", "boom");
+  vfx(s, { kind: "explosion", at: pt(mirror.home), radius: 1.2, color: "#8b5cf6" });
+  vfx(s, { kind: "explosion", at: { ...dest }, radius: 1.2, color: "#8b5cf6" });
+  vfx(s, { kind: "banner", at: { ...dest }, text: "🌀 차원 워프!", tone: "warp" });
   log(s, `🪞 ${mirror.name} 발동! 파티 전체가 ${best >= 0 ? "가장 먼 미끼 앞으로" : "침입구로"} 강제 워프되었습니다.`, "legend");
 }
 
@@ -727,7 +790,11 @@ function fireTrap(s: BattleState, t: BattleUnit, victims: BattleAdventurer[]) {
   } else if (area.kind === "line" && area.splashRadius) {
     const first = [...victims].sort((a, b) => dist(a, t.home) - dist(b, t.home))[0];
     targets = first ? livingAdvs(s).filter((a) => dist(a, first) <= (area.splashRadius ?? 0) + 0.5) : [];
-    if (first) fx(s, first.x, first.y, "💥", "boom");
+    if (first) {
+      fx(s, first.x, first.y, "💥", "boom");
+      vfx(s, { kind: "projectile", from: pt(t.home), to: pt(first), color: colorOf(t) });
+      vfx(s, { kind: "explosion", at: pt(first), radius: area.splashRadius + 0.5, color: colorOf(t) });
+    }
   } else {
     targets = victims;
   }
@@ -735,6 +802,17 @@ function fireTrap(s: BattleState, t: BattleUnit, victims: BattleAdventurer[]) {
 
   t.stats.triggers++;
   t.actAt = s.time;
+  // 발동 연출: 벽면/원거리 단일 = 투사체, 광역 = 폭발 링
+  if (area && area.kind !== "line" && area.kind !== "single" && area.kind !== "radius") {
+    const cx = t.zone.reduce((n, p) => n + p.x, 0) / Math.max(1, t.zone.length);
+    const cy = t.zone.reduce((n, p) => n + p.y, 0) / Math.max(1, t.zone.length);
+    vfx(s, { kind: "explosion", at: { x: cx, y: cy }, radius: areaRadius(area), color: colorOf(t) });
+  } else if (!(area?.kind === "line" && area.splashRadius)) {
+    for (const a of targets) {
+      if (t.form === "wall" || dist(a, t.home) > 0.8 || area?.kind === "line") vfx(s, { kind: "projectile", from: pt(t.home), to: pt(a), color: colorOf(t) });
+      else vfx(s, { kind: "explosion", at: pt(a), radius: 0.5, color: colorOf(t) });
+    }
+  }
   if (t.hidden) {
     t.hidden = false;
     log(s, `🫣 매복 발동! ${t.emoji} ${t.name}`, "good");
@@ -865,6 +943,7 @@ function monsterAttack(s: BattleState, m: BattleUnit, target: BattleAdventurer) 
   m.hitCount++;
   m.actAt = s.time;
   m.stats.triggers++;
+  if ((m.unit.range ?? 1) > 1.5 || m.unit.damageType === "ranged") vfx(s, { kind: "projectile", from: pt(m), to: pt(target), color: colorOf(m) });
   const multi = m.effects.find((e) => e.kind === "multiHit");
   let dealt = 0;
   if (multi && multi.kind === "multiHit") {
@@ -879,6 +958,7 @@ function selfDestruct(s: BattleState, m: BattleUnit, e: Extract<UnitEffect, { ki
   const tiles = areaTiles(s.stage, e.area, tileOf(m), m.facing, false);
   const keys = new Set(tiles.map((t) => tileKey(t.x, t.y)));
   fx(s, m.x, m.y, "💥", "boom");
+  vfx(s, { kind: "explosion", at: pt(m), radius: areaRadius(e.area), color: colorOf(m) });
   log(s, `💣 ${m.emoji} ${m.name} 자폭!`, "good");
   m.stats.triggers++;
   for (const a of livingAdvs(s)) {
@@ -904,6 +984,7 @@ function updateMonster(s: BattleState, m: BattleUnit, dt: number) {
     if (!near) return;
     m.hidden = false;
     m.checked = true;
+    vfx(s, { kind: "banner", at: pt(m), text: "❗미믹 기습!", tone: "mimic" });
     log(s, `👅 미믹의 정체가 드러났다! ${near.emoji} ${near.name}을(를) 덮친다`, "legend");
     monsterAttack(s, m, near);
     m.targetId = near.id;
@@ -926,6 +1007,7 @@ function updateMonster(s: BattleState, m: BattleUnit, dt: number) {
         m.cd = 0;
         m.stats.special++;
         fx(s, dest.x, dest.y, "🌑", "boom");
+        vfx(s, { kind: "explosion", at: { ...dest }, radius: 0.8, color: "#a855f7" });
         log(s, `🥷 ${m.name}이(가) ${far.emoji} ${far.name}의 뒤로 순간이동!`, "legend");
       }
     }
@@ -1082,6 +1164,8 @@ function advAttack(s: BattleState, a: BattleAdventurer, m: BattleUnit) {
   }
   a.actAt = s.time;
   const nature = a.def.attackNature ?? "physical";
+  if (a.def.damageType === "ranged")
+    vfx(s, { kind: "projectile", from: pt(a), to: pt(m), color: nature === "holy" ? "#fde68a" : nature === "magic" ? "#c084fc" : "#94a3b8" });
   damageMonster(s, m, dmg, a, nature);
 
   // 마력 역류 오벨리스크: 범위 안 마법 시전자에게 반사 충격파
@@ -1162,6 +1246,7 @@ function arriveAtDecoy(s: BattleState, a: BattleAdventurer, d: BattleUnit) {
     const tiles = areaTiles(s.stage, area, d.home, d.facing, false);
     const keys = new Set(tiles.map((t) => tileKey(t.x, t.y)));
     fx(s, d.x, d.y, "💥", "boom");
+    vfx(s, { kind: "explosion", at: pt(d.home), radius: areaRadius(area), color: "#f97316" });
     log(s, `💥 폭발 보물상자! ${a.emoji} ${a.name} 일행이 폭발에 휘말렸다`, "good");
     for (const o of livingAdvs(s)) {
       if (!keys.has(keyOf(o))) continue;
@@ -1362,7 +1447,8 @@ export function stepBattle(s: BattleState): BattleState {
   }
   for (const a of s.advs) updateAdventurer(s, a, dt);
 
-  s.fx = s.fx.filter((f) => s.time - f.born < 0.9);
+  s.fx = s.fx.filter((f) => s.time - f.born < FX_LIFE);
+  s.vfx = s.vfx.filter((v) => s.time - v.born < VFX_LIFE[v.kind]);
 
   // 승패 판정
   const thief = livingAdvs(s).find((a) => keyOf(a) === tileKey(s.chest.x, s.chest.y));

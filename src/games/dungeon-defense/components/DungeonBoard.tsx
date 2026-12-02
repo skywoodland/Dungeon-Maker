@@ -3,8 +3,8 @@
 import { memo, type CSSProperties, type ReactNode } from "react";
 import type { StageDef, TileChar } from "../types/game";
 import { getTile } from "../data/stages";
-import type { UnitInstance } from "../engine/fusion";
-import type { BattleAdventurer, BattleState, BattleUnit } from "../engine/battle";
+import { tierShort, type UnitInstance, type UnitTier } from "../engine/fusion";
+import { FX_LIFE, VFX_LIFE, type BattleAdventurer, type BattleState, type BattleUnit, type BattleVfx } from "../engine/battle";
 import { tileKey, type Point } from "../engine/pathfinding";
 import { TREASURE_UID, type PlacementMap, type ReachPreview } from "../engine/placement";
 
@@ -285,6 +285,26 @@ const TIER_RING: Record<string, string> = {
   legendary: "ring-amber-300 shadow-[0_0_10px_rgba(251,191,36,.7)]",
 };
 
+const STAR_STYLE: Record<string, string> = {
+  "1": "bg-zinc-700 text-zinc-100",
+  "2": "bg-sky-700 text-sky-50",
+  "3": "bg-violet-700 text-violet-50",
+  awakened: "bg-fuchsia-700 text-fuchsia-50",
+  legendary: "bg-gradient-to-r from-amber-400 to-orange-500 text-zinc-950",
+};
+
+/** 유닛 위 별 등급 배지 (★1 ~ ★전설) */
+function StarTag({ tier, tile }: { tier: UnitTier; tile: number }) {
+  return (
+    <span
+      className={`pointer-events-none whitespace-nowrap rounded px-0.5 font-black leading-none shadow ${STAR_STYLE[String(tier)]}`}
+      style={{ fontSize: Math.max(7, tile * 0.17) }}
+    >
+      {tierShort(tier)}
+    </span>
+  );
+}
+
 const PlacedLayer = memo(function PlacedLayer({
   placements,
   unitById,
@@ -311,14 +331,18 @@ const PlacedLayer = memo(function PlacedLayer({
     if (u.type === "trap") {
       out.push(
         <FlatIcon key={uid} x={p.x} y={p.y} tile={tile} z={u.form === "wall" ? wallH + 2 : 1}>
-          <span className={`rounded-md bg-black/50 px-0.5 ring-2 ${TIER_RING[String(u.tier)]} ${u.form === "ambush" ? "opacity-70" : ""}`}>
+          <span className={`relative rounded-md bg-black/50 px-0.5 ring-2 ${TIER_RING[String(u.tier)]} ${u.form === "ambush" ? "opacity-70" : ""}`}>
             {u.emoji}
+            <span className="absolute -bottom-2 left-1/2 flex -translate-x-1/2">
+              <StarTag tier={u.tier} tile={tile} />
+            </span>
           </span>
         </FlatIcon>,
       );
     } else {
       out.push(
         <Sprite key={uid} x={p.x} y={p.y} tile={tile} z={u.form === "air" ? tile * 0.45 : 0}>
+          <StarTag tier={u.tier} tile={tile} />
           <span
             className={`rounded-full bg-black/40 px-1 ring-2 ${TIER_RING[String(u.tier)]}`}
             style={{ fontSize: tile * 0.5 }}
@@ -345,17 +369,16 @@ function HpBar({ ratio, tone, width }: { ratio: number; tone: "red" | "green" | 
   );
 }
 
+/** 상태이상 아이콘: 🔥화상 💧둔화(물) ☠️중독 ⚡기절 🌑취약/방깎 (+🕸️속박) */
 function statusIcons(a: BattleAdventurer): string {
   const s = a.status;
   return [
     s.burn && "🔥",
+    s.slow && "💧",
     s.poison && "☠️",
-    s.slow && "❄️",
-    s.stun > 0 && "💫",
+    s.stun > 0 && "⚡",
+    (s.vulnerable || s.armorBreak) && "🌑",
     s.root > 0 && "🕸️",
-    s.vulnerable && "🌑",
-    s.armorBreak && "🛡️‍💥",
-    s.atkDown && "🐌",
   ]
     .filter(Boolean)
     .join("");
@@ -372,22 +395,51 @@ function ProgressRing({ ratio, label }: { ratio: number; label: string }) {
   );
 }
 
-function UnitSprite({ u, tile, wallH, now }: { u: BattleUnit; tile: number; wallH: number; now: number }) {
+function UnitSprite({
+  u,
+  tile,
+  wallH,
+  now,
+  disarm,
+}: {
+  u: BattleUnit;
+  tile: number;
+  wallH: number;
+  now: number;
+  /** 도적이 해제 중이면 진행률 0~1 */
+  disarm: number | null;
+}) {
   const flashing = now - u.actAt < 0.25;
   const hurt = now - u.hitAt < 0.15;
   if (u.type === "trap") {
     const spent = u.disarmed || u.used;
+    const z = u.form === "wall" ? wallH + 2 : 1;
     return (
-      <FlatIcon x={u.home.x} y={u.home.y} tile={tile} z={u.form === "wall" ? wallH + 2 : 1} dim={spent}>
-        <span
-          className={`relative rounded-md px-0.5 ring-2 ${TIER_RING[String(u.tier)]} ${
-            flashing ? "scale-125 bg-orange-500/70" : "bg-black/50"
-          } ${u.hidden ? "opacity-50" : ""} transition-transform`}
-        >
-          {u.emoji}
-          {u.disarmed && <span className="absolute -right-2 -top-2 text-[0.6em]">🔧</span>}
-        </span>
-      </FlatIcon>
+      <>
+        <FlatIcon x={u.home.x} y={u.home.y} tile={tile} z={z} dim={spent}>
+          <span
+            className={`relative rounded-md px-0.5 ring-2 ${TIER_RING[String(u.tier)]} ${
+              flashing ? "scale-125 bg-orange-500/70" : "bg-black/50"
+            } ${u.hidden ? "opacity-50" : ""} transition-transform`}
+          >
+            {u.emoji}
+            {u.disarmed && <span className="absolute -right-2 -top-2 text-[0.6em]">🔧</span>}
+            <span className="absolute -bottom-2 left-1/2 flex -translate-x-1/2">
+              <StarTag tier={u.tier} tile={tile} />
+            </span>
+          </span>
+        </FlatIcon>
+        {disarm !== null && (
+          <Sprite x={u.home.x} y={u.home.y} tile={tile} z={z + 4}>
+            <div className="mb-1 flex items-center gap-0.5 rounded bg-red-950/90 px-1 py-0.5 text-white ring-1 ring-red-500" style={{ fontSize: Math.max(8, tile * 0.18) }}>
+              🔓
+              <div className="h-1.5 overflow-hidden rounded bg-zinc-700" style={{ width: tile * 0.6 }}>
+                <div className="h-full bg-gradient-to-r from-red-500 to-amber-400" style={{ width: `${disarm * 100}%` }} />
+              </div>
+            </div>
+          </Sprite>
+        )}
+      </>
     );
   }
   if (!u.alive) {
@@ -399,7 +451,12 @@ function UnitSprite({ u, tile, wallH, now }: { u: BattleUnit; tile: number; wall
   }
   return (
     <Sprite x={u.x} y={u.y} tile={tile} z={u.form === "air" ? tile * 0.45 : 0}>
-      {!u.hidden && <HpBar ratio={u.hp / u.maxHp} tone="amber" width={tile * 0.7} />}
+      {!u.hidden && (
+        <>
+          <StarTag tier={u.tier} tile={tile} />
+          <HpBar ratio={u.hp / u.maxHp} tone="amber" width={tile * 0.7} />
+        </>
+      )}
       <span
         className={`rounded-full px-1 ring-2 ${TIER_RING[String(u.tier)]} ${hurt ? "bg-red-600/70" : "bg-black/40"} ${
           flashing ? "scale-125" : ""
@@ -427,7 +484,9 @@ function AdvSprite({ a, tile, now, index }: { a: BattleAdventurer; tile: number;
     <Sprite x={a.x + offset / tile} y={a.y} tile={tile}>
       {a.disarm && <ProgressRing ratio={1 - a.disarm.left / a.disarm.total} label="🔧" />}
       {a.investigate && <ProgressRing ratio={1 - a.investigate.left / Math.max(0.01, a.investigate.total)} label="🔍" />}
-      <span className="text-[9px] leading-none">{statusIcons(a)}</span>
+      <span className="whitespace-nowrap leading-none drop-shadow-[0_1px_1px_#000]" style={{ fontSize: Math.max(9, tile * 0.2) }}>
+        {statusIcons(a)}
+      </span>
       <HpBar ratio={a.hp / a.maxHp} tone={a.hp / a.maxHp > 0.35 ? "green" : "red"} width={tile * 0.7} />
       <span
         className={`rounded-full px-0.5 ${hurt ? "bg-red-600/80" : "bg-sky-900/60"} ring-1 ring-sky-300/70`}
@@ -445,31 +504,133 @@ const FX_COLOR: Record<string, string> = {
   heal: "text-emerald-300",
   info: "text-amber-200",
   boom: "text-white",
+  weak: "text-red-500",
 };
 
 function BattleLayer({ battle, tile, wallH }: { battle: BattleState; tile: number; wallH: number; frame: number }) {
   const now = battle.time;
+  const disarming = new Map<string, number>();
+  for (const a of battle.advs) if (a.alive && a.disarm) disarming.set(a.disarm.uid, 1 - a.disarm.left / Math.max(0.01, a.disarm.total));
   return (
     <>
+      <VfxLayer vfx={battle.vfx} tile={tile} now={now} W={battle.stage.width * tile} H={battle.stage.height * tile} />
       {battle.units.map((u) => (
-        <UnitSprite key={u.uid} u={u} tile={tile} wallH={wallH} now={now} />
+        <UnitSprite key={u.uid} u={u} tile={tile} wallH={wallH} now={now} disarm={disarming.get(u.uid) ?? null} />
       ))}
       {battle.advs.map((a, i) => (
         <AdvSprite key={a.id} a={a} tile={tile} now={now} index={i} />
       ))}
       {battle.fx.map((f) => {
         const age = now - f.born;
+        const weak = f.tone === "weak";
+        const pop = weak ? 1 + Math.max(0, 0.35 - age) * 1.6 : 1;
         return (
           <Sprite key={f.id} x={f.x} y={f.y} tile={tile} z={tile * (0.6 + age * 0.9)}>
             <span
-              className={`whitespace-nowrap font-black drop-shadow-[0_1px_1px_#000] ${FX_COLOR[f.tone]}`}
-              style={{ fontSize: f.tone === "boom" ? tile * 0.6 : Math.max(10, tile * 0.26), opacity: 1 - age / 0.9 }}
+              className={`whitespace-nowrap font-black drop-shadow-[0_1px_1px_#000] ${FX_COLOR[f.tone]} ${weak ? "[text-shadow:0_0_6px_#ef4444]" : ""}`}
+              style={{
+                fontSize: f.tone === "boom" ? tile * 0.6 : Math.max(10, tile * (weak ? 0.36 : 0.26)) * pop,
+                opacity: 1 - age / FX_LIFE,
+              }}
             >
               {f.text}
             </span>
           </Sprite>
         );
       })}
+      {battle.vfx.map((v) => (v.kind === "banner" ? <Banner key={v.id} v={v} tile={tile} now={now} /> : null))}
     </>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 시각 연출 (투사체 · 폭발 · 연쇄 번개 · 배너)                           */
+/* ------------------------------------------------------------------ */
+
+function VfxLayer({ vfx, tile, now, W, H }: { vfx: readonly BattleVfx[]; tile: number; now: number; W: number; H: number }) {
+  const c = (p: Point) => ({ cx: (p.x + 0.5) * tile, cy: (p.y + 0.5) * tile });
+  return (
+    <svg
+      className="pointer-events-none absolute left-0 top-0 overflow-visible"
+      width={W}
+      height={H}
+      style={{ transform: `translateZ(${Math.round(tile * 0.25)}px)` }}
+    >
+      {vfx.map((v) => {
+        const t = Math.min(1, (now - v.born) / VFX_LIFE[v.kind]);
+        if (v.kind === "projectile") {
+          const a = c(v.from);
+          const b = c(v.to);
+          const x = a.cx + (b.cx - a.cx) * t;
+          const y = a.cy + (b.cy - a.cy) * t;
+          const tx = a.cx + (b.cx - a.cx) * Math.max(0, t - 0.35);
+          const ty = a.cy + (b.cy - a.cy) * Math.max(0, t - 0.35);
+          return (
+            <g key={v.id} opacity={1 - t * 0.3}>
+              <line x1={tx} y1={ty} x2={x} y2={y} stroke={v.color} strokeWidth={tile * 0.08} strokeLinecap="round" opacity={0.55} />
+              <circle cx={x} cy={y} r={tile * 0.11} fill={v.color} style={{ filter: `drop-shadow(0 0 4px ${v.color})` }} />
+            </g>
+          );
+        }
+        if (v.kind === "explosion") {
+          const { cx, cy } = c(v.at);
+          const r = tile * v.radius * (0.35 + 0.65 * t);
+          return (
+            <g key={v.id} opacity={1 - t}>
+              <circle cx={cx} cy={cy} r={r} fill={v.color} fillOpacity={0.28} />
+              <circle cx={cx} cy={cy} r={r} fill="none" stroke={v.color} strokeWidth={tile * 0.07} />
+              <circle cx={cx} cy={cy} r={r * 0.4} fill="#fff" fillOpacity={0.5 * (1 - t)} />
+            </g>
+          );
+        }
+        if (v.kind === "chain") {
+          // 지그재그 번개 선
+          const pts: string[] = [];
+          for (let i = 0; i < v.points.length - 1; i++) {
+            const a = c(v.points[i]);
+            const b = c(v.points[i + 1]);
+            const segs = 5;
+            for (let k = 0; k <= segs; k++) {
+              const f = k / segs;
+              const jitter = k === 0 || k === segs ? 0 : Math.sin((v.id + i * 7 + k * 13) * 12.9898 + now * 40) * tile * 0.16;
+              const dx = b.cx - a.cx;
+              const dy = b.cy - a.cy;
+              const len = Math.hypot(dx, dy) || 1;
+              pts.push(`${a.cx + dx * f + (-dy / len) * jitter},${a.cy + dy * f + (dx / len) * jitter}`);
+            }
+          }
+          return (
+            <g key={v.id} opacity={1 - t * 0.8}>
+              <polyline points={pts.join(" ")} fill="none" stroke="#fde047" strokeWidth={tile * 0.1} strokeLinejoin="round" opacity={0.45} />
+              <polyline points={pts.join(" ")} fill="none" stroke="#fffbeb" strokeWidth={tile * 0.035} strokeLinejoin="round" />
+            </g>
+          );
+        }
+        return null;
+      })}
+    </svg>
+  );
+}
+
+function Banner({ v, tile, now }: { v: Extract<BattleVfx, { kind: "banner" }>; tile: number; now: number }) {
+  const age = now - v.born;
+  const life = VFX_LIFE.banner;
+  const scale = age < 0.18 ? 0.6 + (age / 0.18) * 0.6 : 1.2 - Math.min(0.2, (age - 0.18) * 0.5);
+  const opacity = age > life - 0.4 ? Math.max(0, (life - age) / 0.4) : 1;
+  const tone =
+    v.tone === "mimic"
+      ? "bg-red-600 text-white ring-red-300"
+      : v.tone === "warp"
+        ? "bg-violet-600 text-white ring-violet-300"
+        : "bg-amber-400 text-zinc-950 ring-amber-200";
+  return (
+    <Sprite x={v.at.x} y={v.at.y} tile={tile} z={tile * 1.3}>
+      <span
+        className={`whitespace-nowrap rounded-lg px-2 py-0.5 font-black shadow-xl ring-2 ${tone}`}
+        style={{ fontSize: Math.max(12, tile * 0.34), transform: `scale(${scale})`, opacity }}
+      >
+        {v.text}
+      </span>
+    </Sprite>
   );
 }

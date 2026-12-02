@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import { FastForward, Lock, Pause, Play, RotateCcw, Sparkles, Swords, Trash2 } from "lucide-react";
+import { FastForward, Lock, Pause, Play, Sparkles, Swords, Trash2 } from "lucide-react";
 import type { StageDef } from "../types/game";
 import { RECIPES } from "../data/recipes";
 import { FORM_LABEL } from "../engine/describe";
@@ -28,6 +28,7 @@ import {
   type PlaceKind,
   type PlacementMap,
 } from "../engine/placement";
+import { CodexModal } from "./CodexModal";
 import { DungeonBoard } from "./DungeonBoard";
 import { TierBadge } from "./ui";
 
@@ -40,6 +41,10 @@ interface Props {
   /** 전투 진행 여부를 상위(탭 잠금)에 알린다 */
   onBattleChange: (active: boolean) => void;
   onNextStage: (() => void) | null;
+  /** 스테이지 처음부터 (재료 재지급 · 유닛/배치 초기화) */
+  onRestartStage: () => void;
+  /** 전투 종료 시 1회 호출 — 클리어 기록 저장용 */
+  onBattleEnd: (result: "victory" | "defeat") => void;
 }
 
 type Selection = { kind: "treasure" } | { kind: "unit"; uid: string } | null;
@@ -66,7 +71,17 @@ function useTileSize(cols: number) {
   return { ref, tile };
 }
 
-export function DungeonScreen({ stage, units, setUnits, placements, setPlacements, onBattleChange, onNextStage }: Props) {
+export function DungeonScreen({
+  stage,
+  units,
+  setUnits,
+  placements,
+  setPlacements,
+  onBattleChange,
+  onNextStage,
+  onRestartStage,
+  onBattleEnd,
+}: Props) {
   const [selection, setSelection] = useState<Selection>(null);
   const [hover, setHover] = useState<Point | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -75,6 +90,8 @@ export function DungeonScreen({ stage, units, setUnits, placements, setPlacement
   const [frame, setFrame] = useState(0);
   const [speed, setSpeed] = useState<BattleSpeed>(1);
   const [paused, setPaused] = useState(false);
+  const [codexOpen, setCodexOpen] = useState(false);
+  const reportedRef = useRef<BattleState | null>(null);
   const { ref: boardRef, tile } = useTileSize(stage.width);
 
   const locked = battle !== null;
@@ -103,6 +120,14 @@ export function DungeonScreen({ stage, units, setUnits, placements, setPlacement
     }, TICK_MS);
     return () => clearInterval(id);
   }, [battle, speed, paused]);
+
+  // 전투 종료 → 상위에 결과 1회 통지 (세이브 연동)
+  const result = battle?.result ?? null;
+  useEffect(() => {
+    if (!battle || !result || reportedRef.current === battle) return;
+    reportedRef.current = battle;
+    onBattleEnd(result);
+  }, [battle, result, onBattleEnd]);
 
   /* ---------------- 하이라이트 ---------------- */
   const placeable = useMemo(() => {
@@ -251,7 +276,7 @@ export function DungeonScreen({ stage, units, setUnits, placements, setPlacement
             onHover={setHover}
           />
           {battle && <BattleTopBar battle={battle} speed={speed} setSpeed={setSpeed} paused={paused} setPaused={setPaused} />}
-          {battle?.result && <ResultOverlay battle={battle} onRetry={exitBattle} onNext={battle.result === "victory" ? onNextStage : null} />}
+          {battle && <LiveLog battle={battle} />}
         </div>
 
         <Legend />
@@ -361,6 +386,20 @@ export function DungeonScreen({ stage, units, setUnits, placements, setPlacement
           </>
         )}
       </aside>
+
+      {battle?.result && !codexOpen && (
+        <ResultModal
+          battle={battle}
+          onRetry={exitBattle}
+          onRestart={() => {
+            exitBattle();
+            onRestartStage();
+          }}
+          onNext={onNextStage}
+          onCodex={() => setCodexOpen(true)}
+        />
+      )}
+      {codexOpen && <CodexModal onClose={() => setCodexOpen(false)} />}
 
       {notice && (
         <div
@@ -624,18 +663,122 @@ function StatsTable({ rows }: { rows: ReturnType<typeof unitReport> }) {
   );
 }
 
-function ResultOverlay({ battle, onRetry, onNext }: { battle: BattleState; onRetry: () => void; onNext: (() => void) | null }) {
+/** 보드 하단 — 최신 5줄 전투 로그 */
+function LiveLog({ battle }: { battle: BattleState }) {
+  const lines = battle.log.slice(-5);
+  return (
+    <ul className="pointer-events-none absolute inset-x-2 bottom-2 z-20 space-y-0.5 rounded-xl bg-black/65 px-3 py-1.5 text-[11px] backdrop-blur-sm sm:right-auto sm:max-w-[75%]">
+      {lines.map((l, i) => (
+        <li
+          key={l.id}
+          className={`truncate ${
+            l.tone === "good" ? "text-emerald-300" : l.tone === "bad" ? "text-red-300" : l.tone === "legend" ? "text-amber-300" : "text-zinc-300"
+          }`}
+          style={{ opacity: 0.45 + (i + 1) / (lines.length * 1.8) }}
+        >
+          <span className="mr-1 font-mono text-zinc-500">{l.t.toFixed(1)}</span>
+          {l.text}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+type ReportRow = ReturnType<typeof unitReport>[number];
+
+function rowBadges(r: ReportRow, mvpUid: string | null) {
+  const out: { label: string; cls: string; title: string }[] = [];
+  if (r.uid === mvpUid) out.push({ label: "🏆 MVP", cls: "bg-amber-400 text-zinc-950", title: "이번 전투 최다 피해" });
+  if (r.stats.disarmed)
+    out.push({ label: "🔓 도적 해제됨", cls: "bg-red-900 text-red-100", title: `${r.stats.disarmedBy ?? "도적"}이(가) 해제` });
+  if (r.stats.triggers === 0 && r.stats.damage <= 0 && r.stats.special === 0)
+    out.push({ label: "⚠️ 미발동", cls: "bg-zinc-700 text-zinc-200", title: "전투 중 한 번도 발동·공격하지 못함" });
+  return out;
+}
+
+/** 총 피해량 순위 가로 막대그래프 (단일 계열 → 단색 막대 + 직접 값 라벨) */
+function DamageChart({ rows }: { rows: ReportRow[] }) {
+  if (!rows.length) return <p className="py-4 text-center text-xs text-zinc-500">배치된 함정·몬스터가 없습니다.</p>;
+  const max = Math.max(1, ...rows.map((r) => r.stats.damage));
+  const total = rows.reduce((n, r) => n + r.stats.damage, 0);
+  const mvpUid = rows[0].stats.damage > 0 ? rows[0].uid : null;
+  return (
+    <figure>
+      <figcaption className="mb-2 flex items-baseline justify-between text-sm font-semibold text-zinc-200">
+        <span>📊 배치 유닛 총 피해량 순위</span>
+        <span className="text-[11px] font-normal text-zinc-400">합계 {Math.round(total).toLocaleString()}</span>
+      </figcaption>
+      <ol className="space-y-[2px]">
+        {rows.map((r, i) => {
+          const ratio = r.stats.damage / max;
+          const badges = rowBadges(r, mvpUid);
+          return (
+            <li
+              key={r.uid}
+              className="group rounded-md px-1 py-1 hover:bg-zinc-800/60"
+              title={`${tierShort(r.tier)} ${r.name} · 피해 ${Math.round(r.stats.damage)} · 발동 ${r.stats.triggers} · 처치 ${r.stats.kills}${
+                total > 0 ? ` · 점유율 ${Math.round((r.stats.damage / total) * 100)}%` : ""
+              }`}
+            >
+              <div className="mb-0.5 flex flex-wrap items-center gap-1 text-xs text-zinc-200">
+                <span className="w-4 text-right font-mono text-zinc-500">{i + 1}</span>
+                <span className="text-zinc-400">{tierShort(r.tier)}</span>
+                <span className="truncate">
+                  {r.emoji} {r.name}
+                </span>
+                {badges.map((b) => (
+                  <span key={b.label} title={b.title} className={`rounded px-1 py-px text-[10px] font-bold ${b.cls}`}>
+                    {b.label}
+                  </span>
+                ))}
+              </div>
+              <div className="flex items-center gap-2 pl-5">
+                <div className="h-3 flex-1">
+                  <div
+                    className="h-full rounded-r bg-amber-400 transition-[width] duration-700 group-hover:bg-amber-300"
+                    style={{ width: `${Math.max(ratio > 0 ? 1.5 : 0, ratio * 100)}%` }}
+                  />
+                </div>
+                <span className="w-14 text-right font-mono text-[11px] tabular-nums text-zinc-300">{Math.round(r.stats.damage).toLocaleString()}</span>
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+    </figure>
+  );
+}
+
+function ResultModal({
+  battle,
+  onRetry,
+  onRestart,
+  onNext,
+  onCodex,
+}: {
+  battle: BattleState;
+  onRetry: () => void;
+  onRestart: () => void;
+  onNext: (() => void) | null;
+  onCodex: () => void;
+}) {
   const win = battle.result === "victory";
   const rows = unitReport(battle);
-  const mvp = rows[0];
   const disarmed = rows.filter((r) => r.stats.disarmed).length;
+  const btn = "flex flex-1 items-center justify-center gap-1 rounded-xl py-2.5 text-sm font-bold";
   return (
-    <div className="absolute inset-0 z-30 flex items-center justify-center rounded-2xl bg-black/70 p-3 backdrop-blur-sm">
-      <div className={`w-full max-w-md rounded-2xl border p-4 shadow-2xl ${win ? "border-amber-500 bg-zinc-900" : "border-red-800 bg-zinc-950"}`}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm" role="dialog" aria-modal="true">
+      <div
+        className={`flex max-h-[92vh] w-full max-w-lg flex-col rounded-2xl border p-4 shadow-2xl ${
+          win ? "border-amber-500 bg-zinc-900" : "border-red-800 bg-zinc-950"
+        }`}
+      >
         <h2 className={`text-center text-2xl font-black ${win ? "text-amber-300" : "text-red-400"}`}>
           {win ? "🏆 방어 성공!" : "💀 방어 실패"}
         </h2>
-        <p className="mt-1 text-center text-sm text-zinc-300">{battle.resultReason}</p>
+        <p className="mt-1 text-center text-sm text-zinc-300">
+          Stage {battle.stage.stage}. {battle.stage.name} — {battle.resultReason}
+        </p>
         <div className="mt-3 grid grid-cols-3 gap-2 text-center text-xs">
           <div className="rounded-lg bg-zinc-800 p-2">
             <div className="text-zinc-400">경과 시간</div>
@@ -652,32 +795,39 @@ function ResultOverlay({ battle, onRetry, onNext }: { battle: BattleState; onRet
             <b className={disarmed ? "text-red-400" : ""}>{disarmed}개</b>
           </div>
         </div>
-        {mvp && mvp.stats.damage > 0 && (
-          <p className="mt-3 text-center text-sm">
-            MVP: <b>{mvp.emoji} {mvp.name}</b> — 누적 피해 {Math.round(mvp.stats.damage)}
-          </p>
-        )}
-        <div className="mt-3 max-h-40 overflow-y-auto">
-          <StatsTable rows={rows} />
+        <div className="mt-3 min-h-0 flex-1 overflow-y-auto rounded-xl bg-black/30 p-2">
+          <DamageChart rows={rows} />
         </div>
-        <div className="mt-4 flex gap-2">
-          <button
-            type="button"
-            onClick={onRetry}
-            className="flex flex-1 items-center justify-center gap-1 rounded-xl bg-zinc-800 py-2 text-sm font-semibold hover:bg-zinc-700"
-          >
-            <RotateCcw size={14} /> 배치로 돌아가기
-          </button>
-          {onNext && (
-            <button
-              type="button"
-              onClick={onNext}
-              className="flex-1 rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 py-2 text-sm font-bold text-zinc-950 hover:from-amber-400"
-            >
-              다음 스테이지 ▶
-            </button>
+        <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+          {win ? (
+            <>
+              {onNext ? (
+                <button type="button" onClick={onNext} className={`${btn} bg-gradient-to-r from-amber-500 to-orange-600 text-zinc-950 hover:from-amber-400`}>
+                  ➡️ 다음 난이도
+                </button>
+              ) : (
+                <span className={`${btn} bg-emerald-800 text-emerald-100`}>🎉 전 스테이지 클리어!</span>
+              )}
+              <button type="button" onClick={onCodex} className={`${btn} bg-zinc-800 hover:bg-zinc-700`}>
+                📖 조합표 보기
+              </button>
+            </>
+          ) : (
+            <>
+              <button type="button" onClick={onRetry} className={`${btn} bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500`}>
+                🔁 같은 배치로 수정 후 재도전
+              </button>
+              <button type="button" onClick={onRestart} className={`${btn} bg-zinc-800 hover:bg-zinc-700`}>
+                🔄 스테이지 처음부터
+              </button>
+            </>
           )}
         </div>
+        {win && (
+          <button type="button" onClick={onRetry} className="mt-2 text-xs text-zinc-400 underline-offset-2 hover:text-zinc-200 hover:underline">
+            배치 화면으로 돌아가기
+          </button>
+        )}
       </div>
     </div>
   );

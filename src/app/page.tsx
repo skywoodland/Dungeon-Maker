@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Gamepad2, Lock, LogIn, Play } from "lucide-react";
 import { GAME_REGISTRY, type GameMeta } from "@/lib/gameRegistry";
+import { GameProgressBadge } from "@/components/GameProgressBadge";
 
 function GameCard({ game }: { game: GameMeta }) {
   const playable = game.status === "playable";
@@ -16,11 +17,12 @@ function GameCard({ game }: { game: GameMeta }) {
       >
         <span aria-hidden>{game.emoji}</span>
       </div>
-      <div className="mt-4 flex items-center gap-2">
+      <div className="mt-4 flex flex-wrap items-center gap-2">
         <span className="rounded-full bg-zinc-800 px-2.5 py-0.5 text-xs text-zinc-300">{game.genre}</span>
         {!playable && (
           <span className="rounded-full bg-zinc-800 px-2.5 py-0.5 text-xs text-zinc-500">준비 중</span>
         )}
+        {playable && <GameProgressBadge gameId={game.id} />}
       </div>
       <h2 className={`mt-2 text-lg font-bold ${playable ? "text-zinc-50" : "text-zinc-500"}`}>{game.title}</h2>
       <p className="mt-1 flex-1 text-sm leading-6 text-zinc-400">{game.subtitle}</p>
