@@ -47,6 +47,7 @@ if [ "$MERGEABLE" = "false" ]; then
 fi
 
 echo "▶ 머지: #$PR_NUMBER → $BASE"
-gh api -X PUT "repos/$REPO/pulls/$PR_NUMBER/merge" -f merge_method=merge --jq '.message'
+MERGE_SHA="$(gh api -X PUT "repos/$REPO/pulls/$PR_NUMBER/merge" -f merge_method=merge --jq '.sha')"
+echo "  머지 커밋: $MERGE_SHA (Vercel 상태: gh api repos/$REPO/commits/$MERGE_SHA/statuses)"
 
 echo "✔ 완료: https://github.com/$REPO/pull/$PR_NUMBER"
