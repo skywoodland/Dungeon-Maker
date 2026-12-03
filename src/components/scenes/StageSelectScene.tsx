@@ -101,21 +101,20 @@ function FloorButton({
             {diff === "ADVANCED" ? "고급 " : ""}
             {chapter}-{f}
           </span>
-          {boss ? <span className="rounded bg-red-700 px-1 py-px text-[8.5px] font-black text-red-50">BOSS</span> : null}
+          {boss ? <span className="rounded bg-red-700 px-1 py-px text-[9.5px] font-black text-red-50">BOSS</span> : null}
+          {current && !cleared ? <span className="shrink-0 rounded-full bg-amber-500 px-1.5 py-px text-[10px] font-black text-amber-950">도전</span> : null}
           {unlocked && hasTrait(idx) ? (
             <span title="웨이브 특성" className="flex items-center rounded border border-violet-400/70 bg-violet-950/80 px-0.5 text-violet-200">
               <Sparkles className="size-2.5" />
             </span>
           ) : null}
         </div>
-        <p className="font-mono text-[9px] whitespace-nowrap text-ash">
+        <p className="truncate font-mono text-[10px] whitespace-nowrap text-ash">
           W{stage.waves.length} · 적 {enemies}
         </p>
       </div>
       {cleared ? (
         <Stars count={save.stageRecords[stageKey(diff, idx)]?.stars ?? 0} size={boss ? 14 : 10} />
-      ) : current ? (
-        <span className="rounded-full bg-amber-500 px-1.5 py-0.5 text-[9px] font-black text-amber-950">도전</span>
       ) : null}
     </button>
   );
@@ -241,7 +240,7 @@ export function StageSelectScene() {
               {allStars}
             </span>
             {relicReady > 0 ? (
-              <span className="absolute -top-1.5 -right-1 rounded-full bg-amber-400 px-1.5 text-[9px] font-black text-amber-950">받기 {relicReady}</span>
+              <span className="absolute -top-1.5 -right-1 rounded-full bg-amber-400 px-1.5 text-[9.5px] font-black text-amber-950">받기 {relicReady}</span>
             ) : null}
           </button>
           <div className="rounded-lg border border-amber-500/30 bg-black/50 px-2 py-1.5">
@@ -303,7 +302,7 @@ export function StageSelectScene() {
                 </div>
                 <div className="flex items-center justify-between gap-1 px-0.5">
                   <span className={cx("truncate text-[10.5px] font-extrabold", boss ? "text-red-200" : "text-amber-100")}>{gMap.name}</span>
-                  <span className="shrink-0 font-mono text-[9px] text-ash">{boss ? "BOSS" : `${group[0]}~${group[group.length - 1]}층`}</span>
+                  <span className="shrink-0 font-mono text-[9.5px] text-ash">{boss ? "BOSS" : `${group[0]}~${group[group.length - 1]}층`}</span>
                 </div>
                 {group.map((f) => (
                   <FloorButton key={f} floor={f} chapter={chapter} diff={diff} save={save} onOpen={() => setOpenFloor(f)} />
@@ -377,7 +376,7 @@ function StagePreviewSheet({
               <div className="flex items-center gap-1.5">
                 <h3 className="text-lg font-black text-bone">{stage.label}</h3>
                 {stage.isBossStage ? (
-                  <span className="flex items-center gap-0.5 rounded bg-red-700 px-1.5 py-px text-[9px] font-black text-red-50">
+                  <span className="flex items-center gap-0.5 rounded bg-red-700 px-1.5 py-px text-[9.5px] font-black text-red-50">
                     <Skull className="size-2.5" /> BOSS
                   </span>
                 ) : null}
@@ -393,7 +392,7 @@ function StagePreviewSheet({
           <div className="mt-2 overflow-hidden rounded-md border border-stone-800">
             <MapThumb mapId={stage.mapId} boss={stage.isBossStage} className="h-[70px] w-full" />
           </div>
-          <p className="mt-1 text-[9.5px] leading-snug text-ash">{MAPS[stage.mapId].description}</p>
+          <p className="mt-1 text-[10px] leading-snug text-ash">{MAPS[stage.mapId].description}</p>
           {/* 코어 & 별점 */}
           <div className="mt-2.5 rounded-lg border border-stone-800 bg-black/35 px-2 py-1.5">
             <div className="flex items-center justify-between">
@@ -405,7 +404,7 @@ function StagePreviewSheet({
                 <li
                   key={c.label}
                   className={cx(
-                    "rounded border px-1 py-0.5 text-center text-[9px] leading-tight font-bold",
+                    "rounded border px-1 py-0.5 text-center text-[9.5px] leading-tight font-bold",
                     c.challenge ? "border-violet-500/50 text-violet-200" : "border-stone-700 text-stone-300",
                   )}
                 >
@@ -414,7 +413,7 @@ function StagePreviewSheet({
                 </li>
               ))}
             </ul>
-            <p className="mt-1 text-[9.5px] leading-snug text-ash">
+            <p className="mt-1 text-[10px] leading-snug text-ash">
               던전 코어 <span className="font-black text-red-300">{DUNGEON_CORE_HP[stage.difficulty]}</span>
               {stage.difficulty === "ADVANCED" ? " — 모험가 1명이라도 통과하면 함락" : " — 모험가 3명 통과 시 함락"}
               {stage.isBossStage ? " · 층 보스는 통과 즉시 함락" : ""}
@@ -429,7 +428,7 @@ function StagePreviewSheet({
             <div className="flex items-center gap-1.5">
               <CurrencyPill kind="gold" value={reward.gold} />
               <CurrencyPill kind="mana" value={reward.magicStone} />
-              {!cleared ? <span className="ml-1 text-[9.5px] text-ash">이후 반복 x{repeatMult}</span> : null}
+              {!cleared ? <span className="ml-1 text-[10px] text-ash">이후 반복 x{repeatMult}</span> : null}
             </div>
           </div>
 
@@ -449,7 +448,7 @@ function StagePreviewSheet({
                     return <I className="size-3" />;
                   })()}
                   + 보스 1 · {ally.name}
-                  {stage.difficulty === "ADVANCED" ? <span className="font-mono text-[9px]">x1.8</span> : null}
+                  {stage.difficulty === "ADVANCED" ? <span className="font-mono text-[9.5px]">x1.8</span> : null}
                 </span>
               ) : null}
             </div>
@@ -463,7 +462,7 @@ function StagePreviewSheet({
             <div className="flex flex-col gap-1">
               {stage.waves.map((w, i) => (
                 <div key={i} className="flex items-start gap-1.5">
-                  <span className={cx("mt-0.5 w-6 shrink-0 font-mono text-[9.5px] font-black", w.groups.some((g) => g.isBoss) ? "text-fuchsia-300" : "text-red-300")}>
+                  <span className={cx("mt-0.5 w-6 shrink-0 font-mono text-[10px] font-black", w.groups.some((g) => g.isBoss) ? "text-fuchsia-300" : "text-red-300")}>
                     W{i + 1}
                   </span>
                   <WaveLineup wave={w} size="sm" className="min-w-0" />

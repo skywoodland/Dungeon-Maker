@@ -32,7 +32,7 @@ export function ModalFrame({
             type="button"
             aria-label="닫기"
             onClick={onClose}
-            className="flex size-8 items-center justify-center rounded-md border border-stone-600/60 bg-stone-900 text-bone active:scale-95"
+            className="touch-hit flex size-9 items-center justify-center rounded-md border border-stone-600/60 bg-stone-900 text-bone active:scale-95"
           >
             <X className="size-4" />
           </button>

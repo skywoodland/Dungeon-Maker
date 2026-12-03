@@ -146,3 +146,22 @@ body {
     display: flex;
   }
 }
+
+/* 터치 판정 확장 — 겉모습은 그대로, 보이지 않는 여백까지 눌림 판정 (모바일 최소 터치 영역 보정)
+   components 레이어: absolute 등 유틸리티 클래스가 position 을 덮어쓸 수 있게 */
+@layer components {
+.touch-hit,
+.touch-hit-y {
+  position: relative;
+  touch-action: manipulation;
+}
+.touch-hit::after,
+.touch-hit-y::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+}
+.touch-hit-y::after {
+  inset: -5px 0;
+}
+}

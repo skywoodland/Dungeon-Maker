@@ -110,7 +110,7 @@ function TabLabel({ text, count }: { text: string; count: number }) {
   return (
     <>
       {text}
-      {count > 0 ? <span className="rounded-full bg-red-500 px-1 font-mono text-[9px] leading-[14px] text-white">{count}</span> : null}
+      {count > 0 ? <span className="rounded-full bg-red-500 px-1 font-mono text-[9.5px] leading-[14px] text-white">{count}</span> : null}
     </>
   );
 }
@@ -172,7 +172,7 @@ export function BarracksScene() {
               { value: "TRAP", label: <TabLabel text="함정" count={trapCount} /> },
             ]}
           />
-          <p className="px-0.5 text-[9.5px] leading-snug text-ash">
+          <p className="px-0.5 text-[10px] leading-snug text-ash">
             {tab === "UNIT"
               ? "하위 유닛을 Lv.10까지 키우면 상위 개체가 새로 해금됩니다. 같은 등급은 가장 낮은 레벨부터 강화합니다."
               : "함정은 해금한 종류 수만큼 강화 한도가 오릅니다. 8종 모두 해금하면 Lv.10까지."}
@@ -217,7 +217,7 @@ function UnitNode({ id, onOpen }: { id: MonsterId; onOpen: (id: MonsterId) => vo
         <Token icon={MONSTER_ICON[id]} tier={m.tier} locked={!owned} />
         {can ? <span className="absolute -top-1 -right-1 size-3 animate-pulse rounded-full border-2 border-black bg-red-500" aria-label="강화 가능" /> : null}
         {owned ? (
-          <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 rounded-full border border-black bg-stone-950 px-1.5 font-mono text-[9px] leading-[14px] font-black text-amber-100">
+          <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 rounded-full border border-black bg-stone-950 px-1.5 font-mono text-[9.5px] leading-[14px] font-black text-amber-100">
             Lv.{lv}
           </span>
         ) : (
@@ -237,7 +237,7 @@ function ProgressLink({ from, to }: { from: MonsterId; to: MonsterId }) {
   const toTier = TIER_STYLE[MONSTERS[to].tier];
   return (
     <div className="relative -mx-2 mb-4 flex flex-1 flex-col items-center">
-      <span className={cx("mb-0.5 font-mono text-[9px] font-bold", unlocked ? toTier.text : "text-ash")}>
+      <span className={cx("mb-0.5 font-mono text-[9.5px] font-bold", unlocked ? toTier.text : "text-ash")}>
         {unlocked ? "해금" : lv === undefined ? "—" : `Lv.${lv}/${UNLOCK_LEVEL}`}
       </span>
       <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-black/80 shadow-[inset_0_1px_2px_black]">
@@ -258,7 +258,7 @@ function UnitTree({ onOpen }: { onOpen: (id: MonsterId) => void }) {
     <div className="flex flex-col gap-2">
       <div className="grid grid-cols-2 gap-2">
       {[0, 1].map((k) => (
-        <div key={k} className="flex justify-between px-3 text-[9px] font-extrabold tracking-widest">
+        <div key={k} className="flex justify-between px-3 text-[9.5px] font-extrabold tracking-widest">
           <span className={TIER_STYLE.COMMON.text}>일반</span>
           <span className={TIER_STYLE.ADVANCED.text}>고급</span>
           <span className={TIER_STYLE.RARE.text}>희귀</span>
@@ -310,7 +310,7 @@ function UnitTree({ onOpen }: { onOpen: (id: MonsterId) => void }) {
                 <Token icon={MONSTER_ICON[id]} tier="ELITE" locked={!owned} />
                 {can ? <span className="absolute -top-1 -right-1 size-3 animate-pulse rounded-full border-2 border-black bg-red-500" aria-label="강화 가능" /> : null}
                 {owned ? (
-                  <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 rounded-full border border-black bg-stone-950 px-1.5 font-mono text-[9px] leading-[14px] font-black text-amber-100">
+                  <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 rounded-full border border-black bg-stone-950 px-1.5 font-mono text-[9.5px] leading-[14px] font-black text-amber-100">
                     Lv.{lv}
                   </span>
                 ) : null}
@@ -319,7 +319,7 @@ function UnitTree({ onOpen }: { onOpen: (id: MonsterId) => void }) {
               {owned ? (
                 <span
                   className={cx(
-                    "flex items-center gap-0.5 rounded-full px-1.5 py-px text-[9px] font-black",
+                    "flex items-center gap-0.5 rounded-full px-1.5 py-px text-[9.5px] font-black",
                     isAwake ? "bg-gradient-to-r from-amber-400 to-orange-500 text-amber-950 animate-pulse-glow" : "border border-amber-700/60 text-amber-500/70",
                   )}
                 >
@@ -327,7 +327,7 @@ function UnitTree({ onOpen }: { onOpen: (id: MonsterId) => void }) {
                   {isAwake ? "각성" : `Lv.${m.awakening?.level ?? UNLOCK_LEVEL} 각성`}
                 </span>
               ) : (
-                <span className="flex items-center gap-0.5 text-[9px] font-bold text-red-300/80">
+                <span className="flex items-center gap-0.5 text-[9.5px] font-bold text-red-300/80">
                   <Lock className="size-2.5" /> {unlockText(m.unlock)}
                 </span>
               )}
@@ -370,7 +370,7 @@ function UpgradeButton({
         <span className="flex items-center gap-1 text-[10.5px] text-stone-300">
           <Hourglass className="size-3" /> 강화 대기
         </span>
-        <span className="mt-0.5 line-clamp-1 px-1 text-[9px] font-bold text-amber-300/90">{waiting}</span>
+        <span className="mt-0.5 line-clamp-1 px-1 text-[9.5px] font-bold text-amber-300/90">{waiting}</span>
       </GameButton>
     );
   }
@@ -379,7 +379,7 @@ function UpgradeButton({
   return (
     <GameButton variant={lackGold || lackMana ? "secondary" : "primary"} className={cx("h-9 flex-col gap-0 leading-none", className)} onClick={onClick}>
       <span className="text-[11px]">{lackGold || lackMana ? "재화 부족" : "강화"}</span>
-      <span className="mt-0.5 flex items-center gap-1.5 font-mono text-[9.5px]">
+      <span className="mt-0.5 flex items-center gap-1.5 font-mono text-[10px]">
         <span className={cx("flex items-center gap-0.5", lackGold ? "font-black text-red-400" : "text-amber-100")}>
           <Coins className="size-2.5" />
           {fmt(cost.gold)}
@@ -430,7 +430,7 @@ function UnitSheet({ id, onClose, onResult }: { id: MonsterId; onClose: () => vo
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
             <h3 className="text-lg font-black text-bone">{m.name}</h3>
-            <span className={cx("rounded border px-1.5 text-[9px] font-black", TIER_STYLE[m.tier].ring, TIER_STYLE[m.tier].text)}>
+            <span className={cx("rounded border px-1.5 text-[9.5px] font-black", TIER_STYLE[m.tier].ring, TIER_STYLE[m.tier].text)}>
               {TIER_LABEL[m.tier]}
             </span>
           </div>
@@ -447,7 +447,7 @@ function UnitSheet({ id, onClose, onResult }: { id: MonsterId; onClose: () => vo
         <StatRow label="ASPD" value={m.base.aspd} />
         <StatRow label="이동" value={m.base.moveSpeed} />
       </div>
-      <p className="mt-1 font-mono text-[9.5px] text-ash">
+      <p className="mt-1 font-mono text-[10px] text-ash">
         R {m.radii.footprint}-{m.radii.detect}-{m.radii.attack}-{m.radii.aoe} · {m.blocksGround ? "지상 저지" : "저지 불가"}
         {m.canHitAir ? " · 대공" : ""}
       </p>
@@ -526,7 +526,7 @@ function TrapCard({ id, onResult }: { id: TrapId; onResult: (t: string) => void 
         </div>
         <div className="min-w-0 flex-1">
           <p className={cx("truncate text-[12px] font-extrabold", owned ? "text-bone" : "text-stone-500")}>{t.name}</p>
-          <p className="font-mono text-[9.5px] text-ash">
+          <p className="font-mono text-[10px] text-ash">
             {ZONE_LABEL[t.zone]} · {owned ? `Lv.${level}` : "잠김"}
           </p>
         </div>
@@ -574,7 +574,7 @@ function TrapList({ onResult }: { onResult: (t: string) => void }) {
               <span className="text-[12px] font-extrabold text-orange-200">
                 {TRAP_CATEGORY_LABEL[cat]} <span className="font-mono text-ash">{ids.length}</span>
               </span>
-              <span className="text-[9.5px] text-ash">{TRAP_CATEGORY_DESC[cat]}</span>
+              <span className="text-[10px] text-ash">{TRAP_CATEGORY_DESC[cat]}</span>
             </div>
             <div className="grid grid-cols-3 gap-1.5">
               {ids.map((id) => (

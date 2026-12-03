@@ -95,7 +95,7 @@ import { drawBattle } from "./stage/drawBattle";
 import { ResultOverlay } from "./stage/ResultOverlay";
 import { MAX_ZOOM, MIN_ZOOM, cssToWorld, drawEditOverlay, drawStage, makeCamera, pruneFx, worldToCss, zoomAround, type Camera, type CameraView, type DragView, type Fx, type StageView, type TerrainCache } from "./stage/drawStage";
 import { ALLY_BOSS_ICON, MONSTER_ICON, TRAP_ICON, Token } from "./ui/EntityIcon";
-import { Dialog, GameButton, TIER_LABEL, TIER_STYLE, cx, fmt, useToast } from "./ui/GameUI";
+import { Dialog, GameButton, TIER_LABEL, TIER_STYLE, cx, fmt, tapFeedback, useToast } from "./ui/GameUI";
 import { ZONE_LABEL, radiiText } from "./ui/labels";
 import { WaveLineup, WavePreviewSheet, bonusText } from "./ui/WaveLineup";
 
@@ -125,6 +125,10 @@ const TIER_ORDER: UnitTier[] = ["COMMON", "ADVANCED", "RARE", "ELITE"];
 
 /** 드래그 시작 / 탭 판정 거리 (스테이지 CSS px) */
 const DRAG_START_PX = 8;
+/** 도크 카드 드래그 인정 각도 — 수직 기준 ±60°(위쪽 120° 부채꼴) 안이면 배치 드래그 (tan 30°) */
+const DOCK_DRAG_SLOPE = 0.577;
+/** 도크 카드를 이만큼 누르고 있으면 움직이지 않아도 집어 든다 (ms) */
+const DOCK_HOLD_MS = 200;
 
 /** 이펙트 시계 (rAF 루프와 같은 기준) */
 const nowSec = () => performance.now() / 1000;
@@ -229,7 +233,22 @@ interface DragState {
 }
 
 type Press =
-  | { kind: "DOCK"; pointerId: number; item: DockItem; start: Vec2; lastX: number; dragging: boolean; moved: boolean }
+  | {
+      kind: "DOCK";
+      pointerId: number;
+      item: DockItem;
+      start: Vec2;
+      last: Vec2;
+      lastX: number;
+      dragging: boolean;
+      moved: boolean;
+      /** 위쪽으로 끌기 시작한 것 같음 — 도크 가로 스크롤이 손가락을 가로채지 않게 막는다 */
+      upward: boolean;
+      /** 길게 눌러 집어 든 드래그 */
+      held: boolean;
+      /** 드래그 중 한 번이라도 맵 위에 올라갔는지 (길게 누른 뒤 그대로 떼면 탭으로 처리) */
+      reachedMap: boolean;
+    }
   | { kind: "CANVAS"; pointerId: number; hitUid: string | null; start: Vec2; dragging: boolean; panning?: boolean; last?: Vec2 }
   | { kind: "CANVAS_ARMED"; pointerId: number };
 
@@ -555,7 +574,10 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
     if (!d || !cam) return;
     const f = toCss(clientX, clientY);
     // 손가락이 맵 위에 있을 때만 설치 미리보기 (도크로 내리면 취소)
-    const overMap = f.y <= cam.cssH && f.y >= -60 && f.x >= -24 && f.x <= cam.cssW + 24;
+    // 고스트가 손가락보다 위에 뜨므로, 한 번 맵에 올라온 뒤에는 손가락이 도크 윗부분까지 내려가도
+    // 맵 아래쪽 끝에 놓을 수 있게 허용 (히스테리시스 — 도크에서 막 집어 든 순간에는 적용하지 않음)
+    const bottom = d.overMap ? cam.cssH + DRAG_GHOST_OFFSET_Y - 6 : cam.cssH;
+    const overMap = f.y <= bottom && f.y >= -60 && f.x >= -24 && f.x <= cam.cssW + 24;
     const ghost = cssToWorld(cam, { x: f.x, y: f.y - DRAG_GHOST_OFFSET_Y });
     const others = d.source.type === "MOVE" ? occupied.filter((p) => p.uid !== (d.source as { uid: string }).uid) : occupied;
     const preview = overMap ? previewPlacement(map, d.spec, ghost, others) : null;
@@ -616,39 +638,96 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
 
   /* ---------------- 도크 입력 ---------------- */
 
+  /** 도크 카드 배치 가능 여부 — quiet 이면 안내 없이 판정만 */
+  const dockCanPlace = (spec: PlaceableSpec, quiet = false) => {
+    if (remaining(spec.group) <= 0) {
+      if (!quiet) toast.show(shortageText(spec.group));
+      return false;
+    }
+    if (diversityBlocked(spec)) {
+      if (!quiet) {
+        toast.show(diversityText(spec));
+        buzz([16, 40, 16]);
+      }
+      return false;
+    }
+    return true;
+  };
+
+  /** 탭: 무장 토글 → 맵을 터치한 채 끌어 배치 */
+  const tapDockItem = (spec: PlaceableSpec) => {
+    if (armed?.source.type === "DOCK" && armed.spec.key === spec.key) {
+      setArmed(null);
+      return;
+    }
+    if (!dockCanPlace(spec)) return;
+    setSelectedUid(null);
+    setArmed({ spec, source: { type: "DOCK" } });
+    tapFeedback();
+    buzz(6);
+  };
+
+  const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearHold = () => {
+    if (holdTimerRef.current) clearTimeout(holdTimerRef.current);
+    holdTimerRef.current = null;
+  };
+  /** 길게 누르기 → 집어 들기 (타이머가 최신 상태를 쓰도록 매 렌더 갱신) */
+  const holdStartRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    holdStartRef.current = () => {
+      const pr = pressRef.current;
+      if (!pr || pr.kind !== "DOCK" || pr.dragging || pr.moved) return;
+      if (!dockCanPlace(pr.item.spec, true)) return;
+      pr.dragging = true;
+      pr.held = true;
+      setArmed(null);
+      tapFeedback();
+      beginDrag(pr.item.spec, { type: "DOCK" }, pr.last.x, pr.last.y);
+    };
+  });
+
   const dockPointerDown = (item: DockItem) => (e: ReactPointerEvent<HTMLButtonElement>) => {
     if (!editable || (e.pointerType === "mouse" && e.button !== 0)) return;
     // 웨이브 정보 시트가 맵을 가린 채 배치되지 않도록 카드를 잡는 순간 닫는다
     if (showWaves) setShowWaves(false);
-    setTipItem(isTipOff(item.spec.key) ? null : item);
+    // 배치 도움말: 카드마다 처음 잡을 때 한 번만 자동 표시 (이후엔 무장 안내의 [도움말] 버튼)
+    if (!isTipOff(item.spec.key)) {
+      setTipItem(item);
+      turnTipOff(item.spec.key);
+    } else if (tipItem && tipItem.spec.key !== item.spec.key) {
+      setTipItem(null);
+    }
     pressRef.current = {
       kind: "DOCK",
       pointerId: e.pointerId,
       item,
       start: { x: e.clientX, y: e.clientY },
+      last: { x: e.clientX, y: e.clientY },
       lastX: e.clientX,
       dragging: false,
       moved: false,
+      upward: false,
+      held: false,
+      reachedMap: false,
     };
     e.currentTarget.setPointerCapture?.(e.pointerId);
+    clearHold();
+    holdTimerRef.current = setTimeout(() => holdStartRef.current(), DOCK_HOLD_MS);
   };
 
   const dockPointerMove = (e: ReactPointerEvent<HTMLButtonElement>) => {
     const pr = pressRef.current;
     if (!pr || pr.kind !== "DOCK" || pr.pointerId !== e.pointerId) return;
+    pr.last = { x: e.clientX, y: e.clientY };
     if (!pr.dragging) {
       const k = screenScale();
       const dx = (e.clientX - pr.start.x) / k;
       const dy = (pr.start.y - e.clientY) / k;
-      if (dy > DRAG_START_PX && dy > Math.abs(dx) * 0.8) {
-        if (remaining(pr.item.spec.group) <= 0) {
-          toast.show(shortageText(pr.item.spec.group));
-          pressRef.current = null;
-          return;
-        }
-        if (diversityBlocked(pr.item.spec)) {
-          toast.show(diversityText(pr.item.spec));
-          buzz([16, 40, 16]);
+      pr.upward = dy > 2 && dy > Math.abs(dx) * DOCK_DRAG_SLOPE;
+      if (dy > DRAG_START_PX && dy > Math.abs(dx) * DOCK_DRAG_SLOPE) {
+        clearHold();
+        if (!dockCanPlace(pr.item.spec)) {
           pressRef.current = null;
           return;
         }
@@ -657,50 +736,57 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
         beginDrag(pr.item.spec, { type: "DOCK" }, e.clientX, e.clientY);
         return;
       }
-      if (Math.abs(dx) > DRAG_START_PX || Math.abs(dy) > DRAG_START_PX) pr.moved = true;
+      if (Math.abs(dx) > DRAG_START_PX || Math.abs(dy) > DRAG_START_PX) {
+        pr.moved = true;
+        clearHold();
+      }
       // 마우스는 네이티브 터치 팬이 없으므로 가로 드래그로 직접 스크롤
       if (e.pointerType === "mouse" && pr.moved && dockScrollRef.current) dockScrollRef.current.scrollLeft -= e.clientX - pr.lastX;
       pr.lastX = e.clientX;
       return;
     }
     updateDrag(e.clientX, e.clientY);
+    if (dragRef.current?.overMap) pr.reachedMap = true;
   };
 
   const dockPointerUp = (e: ReactPointerEvent<HTMLButtonElement>) => {
     const pr = pressRef.current;
     if (!pr || pr.kind !== "DOCK" || pr.pointerId !== e.pointerId) return;
     pressRef.current = null;
+    clearHold();
     if (pr.dragging) {
-      endDrag(false);
+      // 길게 눌렀다가 맵으로 끌지 않고 그대로 떼면 일반 탭(무장)으로 처리
+      const heldTap = pr.held && !pr.reachedMap;
+      endDrag(!pr.reachedMap);
+      if (heldTap) tapDockItem(pr.item.spec);
       return;
     }
     if (pr.moved) return;
-    // 탭: 무장 토글 → 맵을 터치한 채 끌어 배치
-    const spec = pr.item.spec;
-    if (armed?.source.type === "DOCK" && armed.spec.key === spec.key) {
-      setArmed(null);
-      return;
-    }
-    if (remaining(spec.group) <= 0) {
-      toast.show(shortageText(spec.group));
-      return;
-    }
-    if (diversityBlocked(spec)) {
-      toast.show(diversityText(spec));
-      buzz([16, 40, 16]);
-      return;
-    }
-    setSelectedUid(null);
-    setArmed({ spec, source: { type: "DOCK" } });
-    buzz(6);
+    tapDockItem(pr.item.spec);
   };
 
   const dockPointerCancel = (e: ReactPointerEvent<HTMLButtonElement>) => {
     const pr = pressRef.current;
     if (!pr || pr.pointerId !== e.pointerId) return;
     pressRef.current = null;
+    clearHold();
     if (pr.kind === "DOCK" && pr.dragging) endDrag(true);
   };
+
+  // 카드를 집어 든 동안(또는 위로 끌기 시작한 동안) 브라우저가 도크 가로 스크롤로 손가락을 가로채
+  // pointercancel 로 드래그가 끊기지 않게 touchmove 기본 동작을 막는다.
+  useEffect(() => {
+    const onTouchMove = (e: TouchEvent) => {
+      const pr = pressRef.current;
+      const hold = dragRef.current !== null || (pr?.kind === "DOCK" && (pr.upward || pr.dragging));
+      if (hold && e.cancelable) e.preventDefault();
+    };
+    document.addEventListener("touchmove", onTouchMove, { passive: false });
+    return () => {
+      document.removeEventListener("touchmove", onTouchMove);
+      clearHold();
+    };
+  }, []);
 
   /* ---------------- 캔버스 입력 ---------------- */
 
@@ -777,7 +863,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
       return;
     }
     const w = cssToWorld(cam, toCss(e.clientX, e.clientY));
-    const hit = hitTest(editPlacements, w, 14 / cam.scale);
+    const hit = hitTest(editPlacements, w, 24 / cam.scale, 10 / cam.scale);
     pressRef.current = { kind: "CANVAS", pointerId: e.pointerId, hitUid: hit?.uid ?? null, start: { x: e.clientX, y: e.clientY }, dragging: false };
   };
 
@@ -1257,16 +1343,16 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
           )}
         >
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
-          <GameButton className="h-7 w-7 shrink-0 px-0" aria-label="스테이지 선택" onClick={() => changeScene("STAGE_SELECT")} disabled={!deploying}>
+          <GameButton className="h-8 w-9 shrink-0 px-0" aria-label="스테이지 선택" onClick={() => changeScene("STAGE_SELECT")} disabled={!deploying}>
             <ChevronLeft className="size-4" />
           </GameButton>
-          <GameButton className="h-7 shrink-0 px-1.5 text-[10.5px]" onClick={() => changeScene("BARRACKS")} disabled={!deploying}>
+          <GameButton className="h-8 shrink-0 px-2 text-[11px]" onClick={() => changeScene("BARRACKS")} disabled={!deploying}>
             <Hammer className="size-3.5" /> 강화
           </GameButton>
-          <GameButton className="h-7 shrink-0 px-1.5 text-[10.5px]" onClick={() => useGameStore.getState().openOverlay("ARMORY")} disabled={!deploying}>
+          <GameButton className="h-8 shrink-0 px-2 text-[11px]" onClick={() => useGameStore.getState().openOverlay("ARMORY")} disabled={!deploying}>
             <Sparkles className="size-3.5" /> 장비
             {equippedRelics.length + equippedSkills.length > 0 ? (
-              <span className="font-mono text-[9px] text-violet-200">{equippedRelics.length + equippedSkills.length}</span>
+              <span className="font-mono text-[9.5px] text-violet-200">{equippedRelics.length + equippedSkills.length}</span>
             ) : null}
           </GameButton>
           <div className="min-w-0 flex-1 truncate text-[14px] font-extrabold tracking-tight text-bone">
@@ -1281,14 +1367,14 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
           ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-1 overflow-hidden">
-          <span className="shrink-0 text-[9px] font-bold text-ash">남은 쿼터</span>
+          <span className="shrink-0 text-[9.5px] font-bold text-ash">남은 쿼터</span>
           {quotaGroups.map((g) => (
             <button
               type="button"
               key={g}
               onClick={() => scrollDockTo(g)}
               className={cx(
-                "shrink-0 rounded border px-1 py-px font-mono text-[9.5px] font-bold tabular-nums active:scale-95",
+                "touch-hit-y shrink-0 rounded border px-1.5 py-1 font-mono text-[10px] font-bold tabular-nums active:scale-95",
                 GROUP_CHIP[g],
                 remaining(g) === 0 && "opacity-45",
               )}
@@ -1297,7 +1383,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
             </button>
           ))}
         </div>
-        <GameButton className="h-7 shrink-0 px-1.5 text-[10.5px]" onClick={() => setShowWaves(true)} disabled={!deploying}>
+        <GameButton className="h-8 shrink-0 px-2 text-[11px]" onClick={() => setShowWaves(true)} disabled={!deploying}>
           <ListOrdered className="size-3.5" /> 웨이브 {stage.waves.length}
         </GameButton>
         </div>
@@ -1332,23 +1418,23 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
         {/* 확대/이동 컨트롤 — 핀치 · 휠 · 빈 곳 드래그로도 조작 */}
         {cam ? (
           <div className="absolute right-1.5 bottom-1.5 z-10 flex flex-col overflow-hidden rounded-md border border-stone-600/70 bg-black/70 shadow-[0_2px_8px_rgb(0_0_0/0.6)]">
-            <button type="button" aria-label="확대" disabled={cam.zoom >= MAX_ZOOM - 1e-3} onClick={() => zoomBy(1.35)} className="flex size-7 items-center justify-center text-bone active:bg-stone-800 disabled:opacity-35">
-              <ZoomIn className="size-3.5" />
+            <button type="button" aria-label="확대" disabled={cam.zoom >= MAX_ZOOM - 1e-3} onClick={() => zoomBy(1.35)} className="touch-hit flex size-9 items-center justify-center text-bone active:bg-stone-800 disabled:opacity-35">
+              <ZoomIn className="size-4" />
             </button>
-            <button type="button" aria-label="축소" disabled={cam.zoom <= MIN_ZOOM + 1e-3} onClick={() => zoomBy(1 / 1.35)} className="flex size-7 items-center justify-center border-t border-stone-700 text-bone active:bg-stone-800 disabled:opacity-35">
-              <ZoomOut className="size-3.5" />
+            <button type="button" aria-label="축소" disabled={cam.zoom <= MIN_ZOOM + 1e-3} onClick={() => zoomBy(1 / 1.35)} className="flex size-9 items-center justify-center border-t border-stone-700 text-bone active:bg-stone-800 disabled:opacity-35">
+              <ZoomOut className="size-4" />
             </button>
             <button
               type="button"
               aria-label="맵 전체 보기"
               disabled={cam.zoom <= MIN_ZOOM + 1e-3}
               onClick={() => applyCam(makeCamera(cam.cssW, cam.cssH, cam.pxRatio, { zoom: 1 }))}
-              className="flex size-7 items-center justify-center border-t border-stone-700 text-bone active:bg-stone-800 disabled:opacity-35"
+              className="flex size-9 items-center justify-center border-t border-stone-700 text-bone active:bg-stone-800 disabled:opacity-35"
             >
-              <Maximize className="size-3.5" />
+              <Maximize className="size-4" />
             </button>
             {cam.zoom > MIN_ZOOM + 1e-3 ? (
-              <span className="border-t border-stone-700 py-px text-center font-mono text-[8px] font-bold text-amber-200">x{cam.zoom.toFixed(1)}</span>
+              <span className="border-t border-stone-700 py-px text-center font-mono text-[9px] font-bold text-amber-200">x{cam.zoom.toFixed(1)}</span>
             ) : null}
           </div>
         ) : null}
@@ -1408,7 +1494,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
             <p className="text-[11px] font-bold whitespace-nowrap text-violet-100">
               <span className="text-violet-300">{SKILLS[aiming].name}</span> — 맵을 터치해 시전 (시간 느려짐)
             </p>
-            <GameButton className="h-7 px-2 text-[11px]" onClick={() => setAiming(null)}>
+            <GameButton className="h-8 px-2.5 text-[11px]" onClick={() => setAiming(null)}>
               취소
             </GameButton>
           </div>
@@ -1438,12 +1524,12 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
                   type="button"
                   aria-label="정비 안내 접기"
                   onClick={() => setBannerCollapsed(true)}
-                  className="-my-0.5 flex shrink-0 items-center gap-0.5 rounded border border-stone-600 bg-stone-900 px-1 py-0.5 text-[9px] text-stone-300 active:bg-stone-800"
+                  className="-my-0.5 flex shrink-0 items-center gap-0.5 rounded border border-stone-600 bg-stone-900 px-1 py-0.5 text-[9.5px] text-stone-300 active:bg-stone-800"
                 >
                   접기 <ChevronUp className="size-3" />
                 </button>
               </p>
-              <p className="mt-0.5 mb-1 flex items-center justify-between text-[9px] font-bold">
+              <p className="mt-0.5 mb-1 flex items-center justify-between text-[9.5px] font-bold">
                 <span className="text-ash">
                   다음 웨이브 {hud.activeWave + 2}/{hud.totalWaves}
                 </span>
@@ -1486,7 +1572,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
                       <RotateCcw className="size-3.5" /> 재배치
                     </GameButton>
                   </div>
-                  <p className="mt-1 text-[9.5px] leading-snug text-stone-500">재배치: 보상 없이 배치 화면으로 돌아갑니다</p>
+                  <p className="mt-1 text-[10px] leading-snug text-stone-500">재배치: 보상 없이 배치 화면으로 돌아갑니다</p>
                   <div className="mt-1.5 flex gap-1.5">
                     <GameButton variant="danger" className="h-9 flex-1 text-[12px]" onClick={() => setConfirmQuit(true)}>
                       <Flag className="size-3.5" /> 포기
@@ -1527,7 +1613,18 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
               <span className="text-amber-300">{armed.spec.name}</span>{" "}
               {armed.source.type === "MOVE" ? "— 새 위치를 터치한 채 끌어 놓으세요" : "— 맵을 터치한 채 끌어 배치"}
             </p>
-            <GameButton className="h-7 px-2 text-[11px]" onClick={() => setArmed(null)}>
+            {armed.source.type === "DOCK" ? (
+              <GameButton
+                className="h-8 px-2 text-[11px] text-sky-200"
+                onClick={() => {
+                  const it = items.find((x) => x.spec.key === armed.spec.key);
+                  if (it) setTipItem(tipItem?.spec.key === it.spec.key ? null : it);
+                }}
+              >
+                <Lightbulb className="size-3.5" /> 도움말
+              </GameButton>
+            ) : null}
+            <GameButton className="h-8 px-2.5 text-[11px]" onClick={() => setArmed(null)}>
               취소
             </GameButton>
           </div>
@@ -1567,7 +1664,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
                     "준비 완료! [전투 시작]을 누르세요 — 웨이브 사이에 추가 배치 안내가 나옵니다"
                   )}
                 </p>
-                <GameButton className="h-7 px-2 text-[11px]" onClick={() => setTutorialHidden(true)}>
+                <GameButton className="h-8 px-2.5 text-[11px]" onClick={() => setTutorialHidden(true)}>
                   숨기기
                 </GameButton>
               </div>
@@ -1600,11 +1697,6 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
             item={tipItem}
             dragging={!!dragUi}
             onClose={() => setTipItem(null)}
-            onNever={() => {
-              turnTipOff(tipItem.spec.key);
-              setTipItem(null);
-              toast.show(`${tipItem.spec.name} 도움말을 끕니다 · 설정에서 다시 켤 수 있어요`);
-            }}
           />
         ) : null}
 
@@ -1644,7 +1736,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
           battling && !intermission && "pointer-events-none translate-y-full",
         )}
       >
-        <div className="flex h-4 shrink-0 items-center justify-between gap-1.5 px-2.5 text-[9.5px] font-bold">
+        <div className="flex h-4 shrink-0 items-center justify-between gap-1.5 px-2.5 text-[10px] font-bold">
           <span className={cx("min-w-0 truncate", dragging ? "text-amber-300" : "text-ash")}>
             {dragging
               ? dragUi?.overMap
@@ -1792,17 +1884,7 @@ function tipOf(ref: PlaceableRef): PlacementTip {
   return BOSS_TIPS[ref.id];
 }
 
-function PlacementTipPanel({
-  item,
-  dragging,
-  onClose,
-  onNever,
-}: {
-  item: DockItem;
-  dragging: boolean;
-  onClose: () => void;
-  onNever: () => void;
-}) {
+function PlacementTipPanel({ item, dragging, onClose }: { item: DockItem; dragging: boolean; onClose: () => void }) {
   const tip = tipOf(item.ref);
   const tone = item.ref.kind === "TRAP" ? "trap" : item.ref.kind === "BOSS" ? "boss" : undefined;
   return (
@@ -1810,15 +1892,16 @@ function PlacementTipPanel({
       className={cx(
         "absolute bottom-1.5 left-1.5 z-10 w-[372px] animate-pop-in rounded-lg border border-sky-400/60 bg-black/90 p-2 shadow-[0_0_16px_rgb(56_189_248/0.25)] transition-opacity",
         // 끌어 놓는 동안에는 맵을 가리지 않도록 흐리게 + 터치 통과
-        dragging && "pointer-events-none opacity-25",
+        // (pop-in 애니메이션의 fill 이 opacity 를 덮어쓰므로 끌어 놓는 동안엔 애니메이션 해제)
+        dragging && "pointer-events-none animate-none opacity-25",
       )}
     >
       <div className="flex items-center gap-1.5">
         <Token icon={iconOf(item.ref)} tone={tone} size="xs" />
         <span className="text-[12.5px] font-black text-bone">{item.spec.name}</span>
-        <span className="rounded border border-stone-600 bg-stone-900 px-1 text-[9px] font-bold text-stone-300">{GROUP_LABEL[item.spec.group]}</span>
-        <span className="rounded border border-stone-600 bg-stone-900 px-1 text-[9px] font-bold text-stone-300">{ZONE_LABEL[item.spec.zone]} 배치</span>
-        <span className="ml-auto flex items-center gap-0.5 text-[9px] font-bold text-sky-300">
+        <span className="rounded border border-stone-600 bg-stone-900 px-1 text-[9.5px] font-bold text-stone-300">{GROUP_LABEL[item.spec.group]}</span>
+        <span className="rounded border border-stone-600 bg-stone-900 px-1 text-[9.5px] font-bold text-stone-300">{ZONE_LABEL[item.spec.zone]} 배치</span>
+        <span className="ml-auto flex items-center gap-0.5 text-[9.5px] font-bold text-sky-300">
           <Lightbulb className="size-3" /> 배치 도움말
         </span>
       </div>
@@ -1829,12 +1912,10 @@ function PlacementTipPanel({
           <b className="text-amber-300">추천 위치</b> {tip.where}
         </span>
       </p>
-      {tip.note ? <p className="mt-0.5 text-[9.5px] leading-snug text-stone-400">※ {tip.note}</p> : null}
-      <div className="mt-1.5 flex gap-1.5">
-        <GameButton className="h-7 flex-1 text-[11px]" onClick={onNever}>
-          다시 보지 않기
-        </GameButton>
-        <GameButton variant="primary" className="h-7 flex-1 text-[11px]" onClick={onClose}>
+      {tip.note ? <p className="mt-0.5 text-[10px] leading-snug text-stone-400">※ {tip.note}</p> : null}
+      <div className="mt-1.5 flex items-center gap-1.5">
+        <span className="min-w-0 flex-1 text-[10px] leading-tight text-stone-400">카드를 탭한 뒤 위쪽 [도움말]로 다시 볼 수 있어요</span>
+        <GameButton variant="primary" className="h-8 w-24 text-[11px]" onClick={onClose}>
           확인
         </GameButton>
       </div>
@@ -1880,7 +1961,7 @@ function BattleHudBar({
     >
       <div className="flex min-w-0 flex-1 items-center gap-1">
         <div className="flex shrink-0 items-baseline gap-1 rounded-md border border-red-500/50 bg-red-950/70 px-1.5 py-0.5">
-          <span className="text-[9px] font-black text-red-300">WAVE</span>
+          <span className="text-[9.5px] font-black text-red-300">WAVE</span>
           <span className="font-mono text-[13px] leading-none font-black text-red-50 tabular-nums">
             {wave}
             <span className="text-[10px] text-red-300">/{hud?.totalWaves ?? "-"}</span>
@@ -1900,7 +1981,7 @@ function BattleHudBar({
               onPointerDown={() => onSpeed(v)}
               onClick={() => onSpeed(v)}
               className={cx(
-                "h-8 w-10 touch-manipulation font-mono text-[12.5px] font-black",
+                "touch-hit-y h-8 w-10 font-mono text-[12.5px] font-black",
                 v === speed ? "bg-amber-500 text-amber-950" : "bg-stone-900 text-stone-300 active:bg-stone-800",
               )}
             >
@@ -1914,7 +1995,7 @@ function BattleHudBar({
           disabled={disabled}
           onClick={onPause}
           className={cx(
-            "flex size-8 shrink-0 touch-manipulation items-center justify-center rounded-md border",
+            "touch-hit-y flex h-8 w-10 shrink-0 items-center justify-center rounded-md border",
             paused ? "border-amber-300 bg-amber-500 text-amber-950" : "border-stone-600/70 bg-stone-900 text-bone active:bg-stone-800",
           )}
         >
@@ -1925,7 +2006,8 @@ function BattleHudBar({
           aria-label="포기"
           disabled={disabled}
           onClick={onQuit}
-          className="flex size-8 shrink-0 touch-manipulation items-center justify-center rounded-md border border-red-500/60 bg-red-950/80 text-red-200 active:bg-red-900"
+          // 일시정지와 떨어뜨려 잘못 누르지 않게 (구분선 + 간격)
+          className="touch-hit-y ml-2.5 flex size-8 shrink-0 items-center justify-center rounded-md border border-red-500/60 bg-red-950/80 text-red-200 before:absolute before:top-1 before:bottom-1 before:-left-[7px] before:w-px before:bg-stone-600/70 active:bg-red-900"
         >
           <Flag className="size-3.5" />
         </button>
@@ -1946,7 +2028,7 @@ function CoreBar({ ratio, hud }: { ratio: number; hud: BattleHud | null }) {
             )}
             style={{ width: `${Math.max(0, ratio) * 100}%` }}
           />
-          <span className="absolute inset-0 flex items-center justify-center text-[8.5px] font-black text-white [text-shadow:0_1px_2px_rgb(0_0_0)]">
+          <span className="absolute inset-0 flex items-center justify-center text-[9px] font-black text-white [text-shadow:0_1px_2px_rgb(0_0_0)]">
             던전 코어 {hud?.coreHp ?? "-"} / {hud?.coreMax ?? "-"}
           </span>
         </div>
@@ -1991,16 +2073,16 @@ function BattleSummary({
       <div className="grid w-[200px] shrink-0 grid-cols-2 gap-1">
         {cells.map(([k, v]) => (
           <div key={k} className="flex items-center justify-between rounded-md border border-stone-800 bg-black/50 px-1.5">
-            <p className="text-[9px] font-bold text-ash">{k}</p>
+            <p className="text-[9.5px] font-bold text-ash">{k}</p>
             <p className="font-mono text-[13px] leading-tight font-black text-bone tabular-nums">{v}</p>
           </div>
         ))}
       </div>
       <div className="flex min-w-0 flex-1 flex-col justify-center gap-1">
         <div className="flex min-w-0 items-center gap-1">
-          <span className="shrink-0 text-[9px] font-black text-emerald-300">아군 {allies.length}</span>
+          <span className="shrink-0 text-[9.5px] font-black text-emerald-300">아군 {allies.length}</span>
           <div className="flex min-w-0 flex-1 gap-0.5 overflow-hidden">
-            {allies.length === 0 ? <span className="text-[9px] text-stone-500">생존한 아군이 없습니다</span> : null}
+            {allies.length === 0 ? <span className="text-[9.5px] text-stone-500">생존한 아군이 없습니다</span> : null}
             {allies.slice(0, 18).map((a) => (
               <div key={a.id} className="w-[22px] shrink-0" title={a.name}>
                 <Token icon={iconOf(a.ref)} tone={a.ref.kind === "TRAP" ? "trap" : a.ref.kind === "BOSS" ? "boss" : undefined} size="xs" />
@@ -2012,16 +2094,16 @@ function BattleSummary({
                 </div>
               </div>
             ))}
-            {allies.length > 18 ? <span className="self-center text-[9px] font-bold text-stone-400">+{allies.length - 18}</span> : null}
+            {allies.length > 18 ? <span className="self-center text-[9.5px] font-bold text-stone-400">+{allies.length - 18}</span> : null}
           </div>
         </div>
         {hud && stage.waves[hud.activeWave] ? (
           <div className="flex min-w-0 items-start gap-1">
-            <span className="mt-px shrink-0 text-[9px] font-black text-red-300">이번 웨이브</span>
+            <span className="mt-px shrink-0 text-[9.5px] font-black text-red-300">이번 웨이브</span>
             <WaveLineup wave={stage.waves[hud.activeWave]} size="sm" className="min-w-0" />
           </div>
         ) : null}
-        <p className="text-[9px] font-bold text-stone-500">
+        <p className="text-[9.5px] font-bold text-stone-500">
           {hud && hud.activeWave < hud.totalWaves - 1 ? "웨이브를 막으면 정비 시간 + 추가 배치 슬롯" : "마지막 웨이브 — 코어를 지켜라"}
         </p>
       </div>
@@ -2049,7 +2131,7 @@ function BattleSummary({
               >
                 <Sparkles className={cx("size-5", ready ? "text-violet-300" : "text-stone-500")} />
                 <span className="text-[10.5px] leading-none font-black">{def.name}</span>
-                <span className="font-mono text-[9px] leading-none font-bold">
+                <span className="font-mono text-[9.5px] leading-none font-bold">
                   {k.used ? "사용함" : k.readyIn > 0 ? (
                     <span className="flex items-center gap-0.5">
                       <Timer className="size-2.5" />
@@ -2085,7 +2167,7 @@ function QuotaPill({ group, remaining, limit }: { group: QuotaGroup; remaining: 
         limit === 0 && "opacity-40",
       )}
     >
-      <span className="text-[9px] leading-none font-black">{GROUP_LABEL[group]}</span>
+      <span className="text-[9.5px] leading-none font-black">{GROUP_LABEL[group]}</span>
       <span className="font-mono text-[10px] leading-none font-black tabular-nums">
         {remaining}/{limit}
       </span>
@@ -2131,7 +2213,8 @@ function DockCard({
       onContextMenu={(e) => e.preventDefault()}
       style={{ touchAction: "pan-x" }}
       className={cx(
-        "relative flex w-[60px] shrink-0 flex-col items-center justify-between rounded-lg border px-0.5 pt-1 pb-0.5 transition-[transform,opacity] duration-100",
+        // 누르는 즉시 눌림 반응 (축소 + 밝게) — 드래그·탭 판정 전에도 손끝 반응
+        "relative flex w-[60px] shrink-0 flex-col items-center justify-between rounded-lg border px-0.5 pt-1 pb-0.5 transition-[transform,translate,scale,opacity,filter] duration-100 active:scale-[0.92] active:border-amber-300/80 active:brightness-125",
         boss
           ? "border-yellow-300/90 bg-gradient-to-b from-yellow-700/60 via-amber-900/60 to-stone-950 shadow-[0_0_12px_rgb(250_204_21/0.4)]"
           : "border-stone-700/80 bg-gradient-to-b from-stone-800/80 to-stone-950",
@@ -2141,12 +2224,12 @@ function DockCard({
       )}
     >
       {limited ? (
-        <span className="absolute top-0.5 right-0.5 z-10 rounded bg-red-600/90 px-0.5 text-[7.5px] leading-tight font-black text-white">
+        <span className="absolute top-0.5 right-0.5 z-10 rounded bg-red-600/90 px-0.5 text-[9px] leading-tight font-black text-white">
           제한
         </span>
       ) : null}
       {boss ? (
-        <span className="absolute -top-px left-1/2 -translate-x-1/2 rounded-b bg-yellow-400 px-1 text-[8px] leading-tight font-black whitespace-nowrap text-yellow-950">
+        <span className="absolute -top-px left-1/2 -translate-x-1/2 rounded-b bg-yellow-400 px-1 text-[9px] leading-tight font-black whitespace-nowrap text-yellow-950">
           보스 {remaining}/{total}
         </span>
       ) : null}
@@ -2157,8 +2240,8 @@ function DockCard({
         size="sm"
         className={cx(boss && "mt-1.5 border-yellow-300 from-yellow-700/80")}
       />
-      <span className="w-full truncate text-center text-[9.5px] leading-tight font-bold text-bone">{spec.name}</span>
-      <span className="flex w-full items-center justify-between px-0.5 text-[8px] leading-none font-bold">
+      <span className="w-full truncate text-center text-[10px] leading-tight font-bold text-bone">{spec.name}</span>
+      <span className="flex w-full items-center justify-between px-0.5 text-[9px] leading-none font-bold">
         <span className={tier ? TIER_STYLE[tier].text : boss ? "text-yellow-200" : "text-orange-300"}>
           {item.level !== null ? `Lv.${item.level}` : "무료"}
         </span>
@@ -2272,31 +2355,31 @@ function EntityPopup({
           <p className="truncate text-[12px] leading-tight font-extrabold text-bone">
             {spec.name} <span className="text-[10px] text-amber-300">{level}</span>
           </p>
-          <p className="truncate text-[9px] leading-tight font-bold text-ash">
+          <p className="truncate text-[9.5px] leading-tight font-bold text-ash">
             {tag} · {modeLabel}
           </p>
         </div>
-        <button type="button" aria-label="닫기" className="-mt-0.5 -mr-0.5 p-0.5 text-stone-400 active:text-bone" onClick={onClose}>
-          <X className="size-3.5" />
+        <button type="button" aria-label="닫기" className="touch-hit -mt-1 -mr-1 flex size-7 shrink-0 items-center justify-center rounded-md text-stone-400 active:bg-stone-800 active:text-bone" onClick={onClose}>
+          <X className="size-4" />
         </button>
       </div>
       <div className="mt-1.5 grid grid-cols-3 gap-0.5">
         {stats.map(([k, v]) => (
           <div key={k} className="rounded bg-black/40 px-1 py-0.5 text-center">
-            <p className="text-[8px] leading-none font-bold text-ash">{k}</p>
+            <p className="text-[9px] leading-none font-bold text-ash">{k}</p>
             <p className="font-mono text-[10.5px] leading-tight font-bold text-bone tabular-nums">{v}</p>
           </div>
         ))}
       </div>
-      <p className="mt-1 font-mono text-[9px] text-stone-400">
+      <p className="mt-1 font-mono text-[9.5px] text-stone-400">
         R {radiiText(spec)} <span className="text-stone-600">(fp-감지-공격-광역)</span>
       </p>
-      <p className="mt-0.5 line-clamp-2 text-[9.5px] leading-snug text-stone-300">{desc}</p>
+      <p className="mt-0.5 line-clamp-2 text-[10px] leading-snug text-stone-300">{desc}</p>
       {onDelay ? (
         <button
           type="button"
           onClick={onDelay}
-          className="mt-1.5 flex h-7 w-full items-center justify-between rounded-md border border-amber-500/60 bg-amber-950/50 px-2 text-[10.5px] font-black text-amber-100 active:scale-[0.98]"
+          className="touch-hit-y mt-1.5 flex h-8 w-full items-center justify-between rounded-md border border-amber-500/60 bg-amber-950/50 px-2 text-[10.5px] font-black text-amber-100 active:scale-[0.98]"
         >
           <span className="flex items-center gap-1">
             <Timer className="size-3.5 text-amber-300" /> 발동 시점
@@ -2306,11 +2389,11 @@ function EntityPopup({
       ) : null}
       <div className="mt-1.5 flex gap-1">
         {onMove ? (
-          <GameButton className="h-7 flex-1 text-[11px]" onClick={onMove}>
+          <GameButton className="h-8 flex-1 text-[11px]" onClick={onMove}>
             <Move className="size-3.5" /> 이동
           </GameButton>
         ) : null}
-        <GameButton variant="danger" className="h-7 flex-1 text-[11px]" onClick={onRecall}>
+        <GameButton variant="danger" className="h-8 flex-1 text-[11px]" onClick={onRecall}>
           <Undo2 className="size-3.5" /> 회수
         </GameButton>
       </div>
@@ -2339,7 +2422,7 @@ function TutorialMarker({ spot, cam, highlight }: { spot: { ref: PlaceableRef; p
       {/* 아이콘은 원 중앙에, 이름은 같은 카드를 집었을 때만 (마커가 겹쳐도 읽히도록) */}
       <Token icon={iconOf(spot.ref)} tone={spot.ref.kind === "TRAP" ? "trap" : undefined} tier={spot.ref.kind === "MONSTER" ? MONSTERS[spot.ref.id].tier : undefined} size="xs" className="absolute size-[16px]! -translate-x-1/2 -translate-y-1/2 border opacity-90" />
       {highlight && (
-        <div className="absolute -translate-x-1/2 rounded bg-black/85 px-1 py-px text-[8.5px] font-black whitespace-nowrap text-amber-200" style={{ top: d / 2 + 1 }}>
+        <div className="absolute -translate-x-1/2 rounded bg-black/85 px-1 py-px text-[9px] font-black whitespace-nowrap text-amber-200" style={{ top: d / 2 + 1 }}>
           {spec.name}
         </div>
       )}

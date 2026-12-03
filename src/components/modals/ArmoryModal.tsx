@@ -106,11 +106,11 @@ export function ArmoryModal() {
                     {got || ready ? <Gem className="size-5" /> : <Lock className="size-4" />}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <p className="flex items-center gap-1 text-[9px] font-black text-amber-300/90">
+                    <p className="flex items-center gap-1 text-[9.5px] font-black text-amber-300/90">
                       <Star className="size-2.5 fill-amber-300" /> 별 {r.stars}개 달성
                     </p>
                     <p className="truncate text-[12px] leading-tight font-extrabold text-bone">{secret ? "???" : r.name}</p>
-                    <p className="line-clamp-2 text-[9.5px] leading-snug text-stone-300">{secret ? "별 300개의 끝에 잠든 유물" : r.description}</p>
+                    <p className="line-clamp-2 text-[10px] leading-snug text-stone-300">{secret ? "별 300개의 끝에 잠든 유물" : r.description}</p>
                   </div>
                   {ready ? (
                     <GameButton variant="primary" className="h-8 shrink-0 px-2 text-[11px]" onClick={() => onClaim(id)}>
@@ -154,12 +154,12 @@ export function ArmoryModal() {
                   </div>
                   <div className="min-w-0 flex-1">
                     <p className="text-[13px] leading-tight font-extrabold text-bone">{k.name}</p>
-                    <p className="text-[9.5px] font-bold text-violet-300">{k.role}</p>
-                    <p className="mt-0.5 text-[9.5px] leading-snug text-stone-300">{k.description}</p>
-                    <p className="mt-0.5 font-mono text-[9px] text-amber-100/80">
+                    <p className="text-[10px] font-bold text-violet-300">{k.role}</p>
+                    <p className="mt-0.5 text-[10px] leading-snug text-stone-300">{k.description}</p>
+                    <p className="mt-0.5 font-mono text-[9.5px] text-amber-100/80">
                       준비 {k.readySec}초 · 범위 {k.radius} · 최대 HP {Math.round(k.basicRatio * 100)}% (영웅·보스 {Math.round(k.heroRatio * 100)}%)
                     </p>
-                    {!got ? <p className="mt-0.5 text-[9.5px] font-bold text-stone-400">일반 {k.unlockStage / 10}-10 최초 클리어 시 획득</p> : null}
+                    {!got ? <p className="mt-0.5 text-[10px] font-bold text-stone-400">일반 {k.unlockStage / 10}-10 최초 클리어 시 획득</p> : null}
                   </div>
                   {got ? (
                     <GameButton variant={on ? "secondary" : "primary"} className="h-8 shrink-0 px-2 text-[11px]" onClick={() => onToggleSkill(id)}>
