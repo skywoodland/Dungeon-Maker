@@ -64,9 +64,23 @@ html,
 body {
   background: #0a0a0c;
   color: #e9e2d0;
+  /* 안드로이드 크롬 당겨서 새로고침 · iOS 러버밴드 차단 */
   overscroll-behavior: none;
+  /* 핀치 줌 · 더블탭 줌 차단 (한 손가락 팬은 스크롤 영역에서만 의미 있음) */
+  touch-action: pan-x pan-y;
   -webkit-tap-highlight-color: transparent;
   -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+/* 폼 입력(설정 슬라이더 등)은 선택/조작 허용 */
+input,
+textarea {
+  -webkit-user-select: auto;
+  user-select: auto;
 }
 
 body {

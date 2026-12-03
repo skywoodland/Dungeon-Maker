@@ -236,7 +236,7 @@ export function ResultOverlay({ onRetry }: { onRetry: () => void }) {
           {!victory ? <p className="mt-1.5 text-[10.5px] font-bold text-red-200/80">배치는 그대로 남아 있습니다. 강화 후 다시 도전하세요.</p> : null}
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-2">
+        <div className="game-scroll min-h-0 flex-1 px-3 pb-2">
           {/* ── 전투 통계 ── */}
           <StatsBlock battle={battle} victory={victory} />
 

@@ -314,11 +314,44 @@ const SPAWN_INTERVAL: Record<AdventurerId, number> = {
 const FIRST_WAVE_DELAY_SEC = 3;
 const WAVE_GAP_SEC = 18;
 
+/**
+ * 챕터별 웨이브 편성 튜닝 — scripts/simulateBalance.ts 로 검증
+ * (적정 레벨 덱 + 배치 쿼터 기준 X-10 클리어율 40~80% 를 목표로 맞춘 값)
+ *
+ * - waves: [1~5층, 6~9층, 10층(보스)] 웨이브 수
+ * - density: [1층, 9층] 웨이브당 기본 인원 배율, 사이 층은 선형 보간 (기본 인원 = 3 + S x 0.22 + 웨이브 순번 x 1.2)
+ *   (1~9층은 아군 보스 무료 슬롯이 없으므로 보스전보다 낮게 잡는다)
+ * - bossDensity: 10층 보스전 인원 배율 (보스 개체 제외)
+ * - bossEscorts: 10층 마지막 웨이브에 합류하는 이전 챕터 영웅 호위 수 (데뷔 영웅 제외, 순환)
+ */
+export interface WaveTuning {
+  waves: [number, number, number];
+  density: [number, number];
+  bossDensity: number;
+  bossEscorts: number;
+}
+
+export const WAVE_TUNING: Record<ChapterId, WaveTuning> = {
+  1: { waves: [4, 4, 4], density: [1.2, 0.9], bossDensity: 1.12, bossEscorts: 0 },
+  2: { waves: [4, 4, 4], density: [1, 1], bossDensity: 1.45, bossEscorts: 0 },
+  3: { waves: [5, 5, 4], density: [0.8, 0.6], bossDensity: 1.05, bossEscorts: 0 },
+  4: { waves: [5, 5, 5], density: [0.54, 0.48], bossDensity: 1.5, bossEscorts: 3 },
+  5: { waves: [6, 6, 2], density: [0.55, 0.38], bossDensity: 0.6, bossEscorts: 0 },
+};
+
 export function waveCount(index: number): number {
-  const chapter = chapterOf(index);
-  if (chapter === 1) return index <= 5 ? 3 : 4;
-  if (chapter <= 3) return chapter === 2 ? 4 : 5;
-  return chapter === 4 ? 5 : 6;
+  const t = WAVE_TUNING[chapterOf(index)];
+  const floor = floorOf(index);
+  return floor === FLOORS_PER_CHAPTER ? t.waves[2] : floor <= 5 ? t.waves[0] : t.waves[1];
+}
+
+/** 웨이브 w(0부터)의 기본 직업 인원 */
+export function waveSize(index: number, w: number): number {
+  const t = WAVE_TUNING[chapterOf(index)];
+  const floor = floorOf(index);
+  const [d1, d9] = t.density;
+  const density = floor === FLOORS_PER_CHAPTER ? t.bossDensity : d1 + ((d9 - d1) * (floor - 1)) / (FLOORS_PER_CHAPTER - 2);
+  return Math.max(1, Math.round((3 + index * 0.22 + w * 1.2) * density));
 }
 
 /** 해당 스테이지의 일반 웨이브에 등장 가능한 기본 직업 */
@@ -371,7 +404,7 @@ export function generateWaves(index: number): WaveDef[] {
 
   for (let w = 0; w < total; w++) {
     const isLast = w === total - 1;
-    const count = Math.round(3 + index * 0.22 + w * 1.2);
+    const count = waveSize(index, w);
     const weights = Object.fromEntries(jobs.map((j) => [j, BASIC_WEIGHTS[j]])) as Record<(typeof jobs)[number], number>;
     const split = distribute(count, weights, rng);
 
@@ -410,9 +443,13 @@ export function generateWaves(index: number): WaveDef[] {
       }
     }
 
-    // 10층 보스
+    // 10층 보스 (+ 이전 챕터 영웅 호위)
     if (isLast && isBossFloor(index)) {
-      for (const boss of bossAdventurers(index)) push(boss, 1, true);
+      const bosses = bossAdventurers(index);
+      for (const boss of bosses) push(boss, 1, true);
+      const escorts = heroes.filter((h) => !bosses.includes(h));
+      const n = WAVE_TUNING[chapterOf(index)].bossEscorts;
+      for (let i = 0; i < n && escorts.length > 0; i++) push(escorts[i % escorts.length], 1, false);
     }
 
     waves.push({ index: w, delaySec: w === 0 ? FIRST_WAVE_DELAY_SEC : WAVE_GAP_SEC, groups });

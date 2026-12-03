@@ -18,6 +18,43 @@ import { useGameStore } from "@/store/useGameStore";
 import { CodexModal } from "./modals/CodexModal";
 import { SettingsModal } from "./modals/SettingsModal";
 
+/** 네이티브 스크롤을 허용하는 영역 (그 밖의 한 손가락 드래그는 브라우저 기본 동작 차단) */
+const NATIVE_SCROLL_SELECTOR = ".game-scroll, .dock-scroll, input, textarea, select";
+
+/**
+ * 모바일 브라우저 기본 제스처 차단 — 게임 입력(pointer 이벤트)은 그대로 둔다.
+ * - iOS Safari 는 viewport `user-scalable=no` 를 무시하므로 gesture* / 멀티터치 touchmove 를 직접 막는다.
+ * - 스크롤 영역 밖 드래그는 당겨서 새로고침 · 러버밴드 · 주소창 접힘을 일으키지 않도록 막는다.
+ *   (touchmove 를 막아도 pointermove 는 계속 발생하므로 드래그 배치에는 영향 없음)
+ * - 데스크톱 트랙패드 핀치(ctrl+wheel)로 페이지가 확대되지 않도록 막는다.
+ */
+function guardTouchGestures(): () => void {
+  const prevent = (e: Event) => e.preventDefault();
+  const onTouchMove = (e: TouchEvent) => {
+    if (e.touches.length > 1) {
+      e.preventDefault();
+      return;
+    }
+    const target = e.target instanceof Element ? e.target : null;
+    if (!target?.closest(NATIVE_SCROLL_SELECTOR) && e.cancelable) e.preventDefault();
+  };
+  const onWheel = (e: WheelEvent) => {
+    if (e.ctrlKey) e.preventDefault();
+  };
+  const active = { passive: false } as const;
+  const gestures = ["gesturestart", "gesturechange", "gestureend"] as const;
+  gestures.forEach((g) => document.addEventListener(g, prevent, active));
+  document.addEventListener("touchmove", onTouchMove, active);
+  document.addEventListener("dblclick", prevent, active);
+  document.addEventListener("wheel", onWheel, active);
+  return () => {
+    gestures.forEach((g) => document.removeEventListener(g, prevent));
+    document.removeEventListener("touchmove", onTouchMove);
+    document.removeEventListener("dblclick", prevent);
+    document.removeEventListener("wheel", onWheel);
+  };
+}
+
 export function GameViewport({ children }: { children: ReactNode }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState<number | null>(null);
@@ -30,6 +67,7 @@ export function GameViewport({ children }: { children: ReactNode }) {
   // Web Audio 효과음: 첫 입력 시 컨텍스트 해제 + 설정 모달 음소거/볼륨 연동
   useEffect(() => initSound(), []);
   useEffect(() => syncSoundSettings({ muted, sfxVolume }), [muted, sfxVolume]);
+  useEffect(() => guardTouchGestures(), []);
 
   useLayoutEffect(() => {
     const el = rootRef.current;
@@ -48,7 +86,7 @@ export function GameViewport({ children }: { children: ReactNode }) {
     <div
       ref={rootRef}
       className="relative h-dvh w-screen overflow-hidden select-none bg-[#0a0a0c]"
-      style={{ backgroundColor: LETTERBOX_COLOR }}
+      style={{ backgroundColor: LETTERBOX_COLOR, overscrollBehavior: "none" }}
       onContextMenu={(e) => e.preventDefault()}
     >
       <div
