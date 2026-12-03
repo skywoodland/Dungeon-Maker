@@ -37,7 +37,9 @@ import {
   allyBossMultiplier,
   enemyMultiplier,
 } from "./balance";
+import { buildChallenges } from "./challenges";
 import { mapForStage, variantOfFloor } from "./maps";
+import { WAVE_TRAITS, traitFor } from "./waveTraits";
 
 /* ------------------------------------------------------------------ */
 /* 키 & 인덱스                                                          */
@@ -111,10 +113,21 @@ export function waveBonusQuota(index: number): DeployQuota {
 }
 
 /** 웨이브 cleared 개를 막아 낸 시점의 누적 배치 쿼터 */
-export function quotaAfterWaves(stage: Pick<StageDef, "quota" | "waveBonus">, cleared: number): DeployQuota {
+export function quotaAfterWaves(stage: Pick<StageDef, "quota" | "waveBonus">, cleared: number, warHorn = false): DeployQuota {
   const q = { ...stage.quota };
-  for (const k of Object.keys(q) as (keyof DeployQuota)[]) q[k] += stage.waveBonus[k] * Math.max(0, cleared);
+  const n = Math.max(0, cleared);
+  for (const k of Object.keys(q) as (keyof DeployQuota)[]) q[k] += stage.waveBonus[k] * n;
+  // 유물 '증원의 뿔피리': 정비 보너스마다 주력 등급 몬스터 칸 +1
+  if (warHorn) q[mainTier(stage)] += n;
   return q;
+}
+
+/** 챕터 주력 등급 = 기본 쿼터가 가장 많은 몬스터 등급 (같으면 상위 등급) */
+export function mainTier(stage: Pick<StageDef, "quota">): "COMMON" | "ADVANCED" | "RARE" | "ELITE" {
+  const tiers = ["ELITE", "RARE", "ADVANCED", "COMMON"] as const;
+  let best: (typeof tiers)[number] = "COMMON";
+  for (const t of tiers) if (stage.quota[t] > stage.quota[best]) best = t;
+  return best;
 }
 
 /* ------------------------------------------------------------------ */
@@ -493,7 +506,8 @@ export function generateWaves(index: number): WaveDef[] {
       for (let i = 0; i < n && escorts.length > 0; i++) push(escorts[i % escorts.length], 1, false);
     }
 
-    waves.push({ index: w, delaySec: w === 0 ? FIRST_WAVE_DELAY_SEC : WAVE_LEAD_SEC, groups });
+    const trait = traitFor(index, w + 1);
+    waves.push({ index: w, delaySec: w === 0 ? FIRST_WAVE_DELAY_SEC : WAVE_LEAD_SEC, groups, ...(trait ? { trait } : {}) });
   }
   return waves;
 }
@@ -521,6 +535,9 @@ export function waveSummary(wave: WaveDef): WaveSummaryEntry[] {
 /* 스테이지 정의                                                        */
 /* ------------------------------------------------------------------ */
 
+/** 직전 스테이지 과제 (연속 중복 회피용) — STAGES 는 오름차순으로 생성된다 */
+const challengeCache = new Map<StageKey, StageDef["challenges"]>();
+
 export function buildStage(difficulty: Difficulty, index: number): StageDef {
   if (!Number.isInteger(index) || index < 1 || index > STAGES_PER_DIFFICULTY) {
     throw new Error(`stage index out of range: ${index}`);
@@ -529,6 +546,22 @@ export function buildStage(difficulty: Difficulty, index: number): StageDef {
   const floor = floorOf(index);
   const boss = isBossFloor(index);
   const allyBossId: AllyBossId | undefined = boss ? allyBossForChapter(chapter) : undefined;
+  const waves = generateWaves(index);
+  const quota = deployQuota(index);
+  const waveBonus = waveBonusQuota(index);
+  const challenges = buildChallenges({
+    difficulty,
+    index,
+    chapter,
+    isBoss: boss,
+    quota,
+    waveBonus,
+    waveCount: waves.length,
+    totalEnemies: waves.reduce((n, w) => n + w.groups.reduce((m, g) => m + g.count, 0), 0),
+    trapSight: waves.some((w) => w.trait?.kind === "TRAP_SIGHT"),
+    avoid: index > 1 ? challengeCache.get(stageKey(difficulty, index - 1)) : undefined,
+  });
+  challengeCache.set(stageKey(difficulty, index), challenges);
   return {
     key: stageKey(difficulty, index),
     difficulty,
@@ -540,13 +573,14 @@ export function buildStage(difficulty: Difficulty, index: number): StageDef {
     isBossStage: boss,
     enemyMultiplier: enemyMultiplier(index, difficulty),
     bossHpMultiplier: boss ? BOSS_FLOOR_HP_MULTIPLIER : 1,
-    waves: generateWaves(index),
-    quota: deployQuota(index),
-    waveBonus: waveBonusQuota(index),
+    waves,
+    quota,
+    waveBonus,
     allyBossId,
     allyBossMultiplier: allyBossMultiplier(difficulty),
     storyCard: storyCardFor(difficulty, index),
     battleReport: battleReportFor(index),
+    challenges,
   };
 }
 
@@ -642,6 +676,14 @@ export function isMonsterConditionMet(save: Pick<SaveData, "stageRecords" | "uni
 
 export function validateStages(): string[] {
   const errors: string[] = [];
+  // 웨이브 특성: 챕터당 4개 (보스층 포함) · 스테이지당 최대 1개 · 1-1~1-3 없음
+  for (let ch = 1; ch <= 5; ch++) {
+    const list = WAVE_TRAITS.filter((e) => chapterOf(e.stage) === ch);
+    if (list.length !== 4) errors.push(`chapter ${ch}: expected 4 wave traits, got ${list.length}`);
+    if (!list.some((e) => isBossFloor(e.stage))) errors.push(`chapter ${ch}: boss floor has no wave trait`);
+  }
+  if (new Set(WAVE_TRAITS.map((e) => e.stage)).size !== WAVE_TRAITS.length) errors.push("wave traits: more than one per stage");
+  if (WAVE_TRAITS.some((e) => e.stage <= 3)) errors.push("wave traits: 1-1~1-3 must not have traits");
   const keys = Object.keys(STAGES);
   if (keys.length !== STAGES_PER_DIFFICULTY * 2) errors.push(`expected 100 stages, got ${keys.length}`);
   for (const s of Object.values(STAGES)) {
@@ -663,6 +705,12 @@ export function validateStages(): string[] {
       errors.push(`${s.key}: story card must be 2~3 lines`);
     }
     if ((s.floor < FLOORS_PER_CHAPTER) !== !!s.battleReport) errors.push(`${s.key}: battle report mismatch`);
+    const wantChallenges = s.difficulty === "ADVANCED" ? 2 : 1;
+    if (s.challenges.length !== wantChallenges) errors.push(`${s.key}: expected ${wantChallenges} challenges, got ${s.challenges.length}`);
+    // 웨이브 특성: 해당 직업이 그 웨이브에 실제로 등장해야 한다
+    for (const w of s.waves) {
+      if (w.trait && !w.groups.some((g) => g.adventurerId === w.trait!.job)) errors.push(`${s.key}: trait job ${w.trait.job} missing in wave ${w.index + 1}`);
+    }
   }
   return errors;
 }

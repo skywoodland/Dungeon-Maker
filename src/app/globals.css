@@ -24,6 +24,8 @@
   --animate-shimmer: shimmer 1.4s linear infinite;
   --animate-toast: toast 1.8s ease-out both;
   --animate-pulse-glow: pulse-glow 1.8s ease-in-out infinite;
+  --animate-core-flash: core-flash 0.6s ease-out both;
+  --animate-warn-banner: warn-banner 2.2s ease-out both;
 
   @keyframes flicker {
     0%, 100% { opacity: 0.85; transform: scale(1); }
@@ -53,6 +55,18 @@
     12% { transform: translate(-50%, 0); opacity: 1; }
     80% { opacity: 1; }
     100% { transform: translate(-50%, -6px); opacity: 0; }
+  }
+  @keyframes core-flash {
+    0% { opacity: 0; }
+    15% { opacity: 1; }
+    100% { opacity: 0; }
+  }
+  @keyframes warn-banner {
+    0% { transform: scaleY(0); opacity: 0; }
+    10% { transform: scaleY(1.15); opacity: 1; }
+    16% { transform: scaleY(1); }
+    85% { opacity: 1; }
+    100% { opacity: 0; }
   }
   @keyframes pulse-glow {
     0%, 100% { box-shadow: 0 0 0 0 rgb(240 162 58 / 0.0); }

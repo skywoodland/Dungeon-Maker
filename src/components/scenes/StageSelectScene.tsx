@@ -1,6 +1,6 @@
 "use client";
 
-import { Hammer, Lock, Map as MapIcon, Skull, Swords, Trophy } from "lucide-react";
+import { Gem, Hammer, Lock, Map as MapIcon, Skull, Sparkles, Swords, Trophy } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import {
@@ -13,8 +13,10 @@ import {
 } from "@/data/balance";
 import { CHAPTER_NAMES, MAPS } from "@/data/maps";
 import { starCriteria } from "@/data/progression";
+import { relicsEarned } from "@/data/relics";
+import { hasTrait } from "@/data/waveTraits";
 import { getStage, isStageCleared, isStageUnlocked, stageKey } from "@/data/stages";
-import { useGameStore } from "@/store/useGameStore";
+import { totalStars, useGameStore } from "@/store/useGameStore";
 import type { ChapterId, Difficulty, StageDef } from "@/types/game";
 
 import { StoryCardModal } from "../modals/StoryCardModal";
@@ -100,13 +102,18 @@ function FloorButton({
             {chapter}-{f}
           </span>
           {boss ? <span className="rounded bg-red-700 px-1 py-px text-[8.5px] font-black text-red-50">BOSS</span> : null}
+          {unlocked && hasTrait(idx) ? (
+            <span title="웨이브 특성" className="flex items-center rounded border border-violet-400/70 bg-violet-950/80 px-0.5 text-violet-200">
+              <Sparkles className="size-2.5" />
+            </span>
+          ) : null}
         </div>
         <p className="font-mono text-[9px] whitespace-nowrap text-ash">
           W{stage.waves.length} · 적 {enemies}
         </p>
       </div>
       {cleared ? (
-        <Stars count={save.stageRecords[stageKey(diff, idx)]?.stars ?? 1} size={boss ? 14 : 10} />
+        <Stars count={save.stageRecords[stageKey(diff, idx)]?.stars ?? 0} size={boss ? 14 : 10} />
       ) : current ? (
         <span className="rounded-full bg-amber-500 px-1.5 py-0.5 text-[9px] font-black text-amber-950">도전</span>
       ) : null}
@@ -125,6 +132,9 @@ export function StageSelectScene() {
   const markStoryCardSeen = useGameStore((s) => s.markStoryCardSeen);
   const lastSelected = useGameStore((s) => s.selectedStage);
   const save = { stageRecords };
+  const claimedRelics = useGameStore((s) => s.claimedRelics);
+  const allStars = totalStars(save);
+  const relicReady = relicsEarned(allStars).filter((r) => !claimedRelics.includes(r)).length;
 
   // 진입 시 기본 위치: 마지막 선택 스테이지, 없으면 가장 깊이 개방된 일반 챕터
   const [initial] = useState(() => {
@@ -219,7 +229,22 @@ export function StageSelectScene() {
               </button>
             );
           })}
-          <div className="mt-auto rounded-lg border border-amber-500/30 bg-black/50 px-2 py-1.5">
+          <button
+            type="button"
+            onClick={() => useGameStore.getState().openOverlay("ARMORY")}
+            className="relative mt-auto flex h-[34px] items-center gap-1.5 rounded-lg border border-violet-500/60 bg-gradient-to-r from-violet-900/70 to-stone-900 px-2 text-left active:scale-[0.98]"
+          >
+            <Gem className="size-4 text-violet-300" />
+            <span className="flex-1 text-[11.5px] font-extrabold text-violet-100">유물 · 스킬</span>
+            <span className="flex items-center gap-0.5 font-mono text-[10px] font-bold text-amber-300">
+              <Stars count={1} max={1} size={10} />
+              {allStars}
+            </span>
+            {relicReady > 0 ? (
+              <span className="absolute -top-1.5 -right-1 rounded-full bg-amber-400 px-1.5 text-[9px] font-black text-amber-950">받기 {relicReady}</span>
+            ) : null}
+          </button>
+          <div className="rounded-lg border border-amber-500/30 bg-black/50 px-2 py-1.5">
             <div className="flex items-center gap-1">
               <MapIcon className="size-3.5 text-amber-400" />
               <span className="truncate text-[12px] font-extrabold text-bone">
@@ -376,9 +401,16 @@ function StagePreviewSheet({
               <Stars count={stars} size={13} />
             </div>
             <ul className="mt-1 grid grid-cols-3 gap-1">
-              {starCriteria(stage.difficulty).map((c, i) => (
-                <li key={c} className={cx("rounded border px-1 py-0.5 text-center text-[9px] leading-tight font-bold", i < stars ? "border-amber-500/60 text-amber-200" : "border-stone-700 text-stone-400")}>
-                  ★ {c}
+              {starCriteria(stage).map((c) => (
+                <li
+                  key={c.label}
+                  className={cx(
+                    "rounded border px-1 py-0.5 text-center text-[9px] leading-tight font-bold",
+                    c.challenge ? "border-violet-500/50 text-violet-200" : "border-stone-700 text-stone-300",
+                  )}
+                >
+                  {c.challenge ? "과제 · " : "★ "}
+                  {c.label}
                 </li>
               ))}
             </ul>

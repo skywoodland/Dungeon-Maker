@@ -7,7 +7,7 @@
  */
 import { MAPS } from "../src/data/maps";
 import { getStage } from "../src/data/stages";
-import { FIXED_DT, createBattle, addPlacements, currentWave, removePlacement, startNextWave, hasLineOfSight, stepBattle, waveClearRatio, type BattleState } from "../src/engine/battleEngine";
+import { FIXED_DT, castSkill, skillReadyIn, createBattle, addPlacements, currentWave, removePlacement, startNextWave, hasLineOfSight, stepBattle, waveClearRatio, type BattleState } from "../src/engine/battleEngine";
 import { previewPlacement, specOf, type PlaceableRef, type Placement } from "../src/engine/placement";
 import type { Difficulty, MonsterId, TrapId, Vec2 } from "../src/types/game";
 
@@ -224,6 +224,49 @@ console.log("벽 시야");
 }
 
 /* ---------- 8. 스테이지 전체 진행 ---------- */
+/* ---------- 스킬 · 매복 지연 · 웨이브 특성 · 치명타 ---------- */
+console.log("스킬 · 지연 · 특성");
+{
+  const st = getStage("NORMAL", 1);
+  const s = createBattle({ map: MAPS[st.mapId], stage: st, placements: [], ...ALL_LV(1), awakenedUnits: [], seed: 9, autoStartWaves: true, skills: ["meteor"] });
+  check(castSkill(s, "meteor", { x: 0, y: 0 }) !== null, "준비 전 / 대상 없음 → 시전 실패");
+  let cast = false;
+  run(s, 120, (b) => {
+    if (cast || skillReadyIn(b, "meteor") > 0) return;
+    const e = b.units.find((u) => u.side === "ENEMY" && u.alive && !u.isHero && !u.isBoss);
+    if (e && castSkill(b, "meteor", e.pos) === null) cast = true;
+  });
+  check(cast && s.skills[0].used && s.skillsUsed === 1, "메테오 준비 20초 후 1회 시전");
+  check(castSkill(s, "meteor", { x: 0, y: 0 }) === "USED", "전투당 1회");
+}
+{
+  // 지뢰 2초 지연: 밟힌 뒤 바로 터지지 않는다
+  const st = getStage("NORMAL", 1);
+  const at = routePoint(1, 0.3);
+  const pl = place(1, "NORMAL", [{ ref: { kind: "TRAP", id: "mine" }, at }]).map((p) => ({ ...p, delay: 2 }));
+  const s = createBattle({ map: MAPS[st.mapId], stage: st, placements: pl, ...ALL_LV(1), awakenedUnits: [], seed: 10, autoStartWaves: true });
+  let armedAt = -1;
+  let firedAt = -1;
+  run(s, 120, (b) => {
+    const t = b.traps[0];
+    if (t && t.armedAt !== null && armedAt < 0) armedAt = t.armedAt;
+    if (armedAt >= 0 && firedAt < 0 && (!t || !t.alive)) firedAt = b.time;
+  });
+  check(armedAt >= 0 && firedAt >= 0 && firedAt - armedAt >= 1.95, `지뢰 2초 지연 (작동 ${armedAt.toFixed(1)}s → 폭발 ${firedAt.toFixed(1)}s)`);
+}
+{
+  const st = getStage("NORMAL", 4);
+  const w = st.waves.findIndex((x) => x.trait);
+  check(w === 4 && st.waves[w].trait?.kind === "TRAP_SIGHT", "1-4 W5 마법사 함정 감지 특성");
+  const s = createBattle({ map: MAPS[st.mapId], stage: st, placements: [], ...ALL_LV(1), awakenedUnits: [], seed: 11, autoStartWaves: true });
+  s.coreHp = s.coreMaxHp = 999; // 특성 웨이브까지 버티도록
+  let traited = false;
+  run(s, 400, (b) => {
+    if (b.units.some((u) => u.trait?.kind === "TRAP_SIGHT")) traited = true;
+  });
+  check(traited, "특성 웨이브 마법사에게 특성 부여");
+}
+
 console.log("스테이지 진행");
 for (const [idx, diff] of [
   [1, "NORMAL"],

@@ -23,7 +23,7 @@
  * - 배치된 개체 탭 → 스펙 미니 팝업 [이동 / 회수], 탭한 채 끌면 바로 이동
  */
 
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Crown, Flag, Gem, Hammer, Lightbulb, ListOrdered, MapPin, Maximize, Move, Pause, Play, RotateCcw, Settings, Skull, Swords, Trophy, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Crosshair, Crown, Flag, Gem, Hammer, Lightbulb, ListOrdered, MapPin, Maximize, Move, Pause, Play, RotateCcw, Settings, Skull, Sparkles, Swords, Timer, Trophy, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
 
 import {
@@ -38,15 +38,19 @@ import {
   trapStatsAt,
 } from "@/data/balance";
 import { MAPS } from "@/data/maps";
+import { SKILLS, SKILL_AIM_TIME_SCALE } from "@/data/skills";
 import { getStage, isStageCleared, quotaAfterWaves } from "@/data/stages";
 import { TUTORIAL_SPOTS, TUTORIAL_STAGE_KEY, TUTORIAL_WAVE_SPOTS, type TutorialSpot } from "@/data/tutorial";
 import {
   INVALID_TEXT,
   QUOTA_GROUPS,
   countByKey,
+  delayLabel,
+  delayOptions,
   diversityAllows,
   diversityCap,
   hitTest,
+  nextDelay,
   previewPlacement,
   quotaLimit,
   quotaUsage,
@@ -64,6 +68,7 @@ import {
 import {
   addPlacements,
   aliveDeployedUids,
+  castSkill,
   createBattle,
   createBattleLoop,
   currentWave,
@@ -71,16 +76,19 @@ import {
   enemiesRemaining,
   nextWaveIn,
   removePlacement,
+  setTrapDelay,
+  skillReadyIn,
   startNextWave,
   waveClearRatio,
   wavesCleared,
   type BattleOutcome,
   type BattlePhase,
   type BattleState,
+  type CastFail,
 } from "@/engine/battleEngine";
 import { playSfx } from "@/engine/sound";
-import { useGameStore } from "@/store/useGameStore";
-import type { BattleSpeed, UnitTier, Vec2 } from "@/types/game";
+import { useGameStore, type BattleEndStats } from "@/store/useGameStore";
+import type { BattleSpeed, SkillId, UnitTier, Vec2 } from "@/types/game";
 import { BOSS_TIPS, MONSTER_TIPS, TRAP_TIPS, isTipOff, turnTipOff, type PlacementTip } from "@/data/placementTips";
 
 import { drawBattle } from "./stage/drawBattle";
@@ -158,6 +166,28 @@ function hudOf(b: BattleState): BattleHud {
   };
 }
 
+/** 전투 스킬 버튼 상태 */
+interface SkillSlot {
+  id: SkillId;
+  used: boolean;
+  /** 준비까지 남은 초 (0 = 사용 가능) */
+  readyIn: number;
+}
+
+function skillSlotsOf(b: BattleState): SkillSlot[] {
+  return b.skills.map((k) => ({ id: k.id, used: k.used, readyIn: Math.ceil(skillReadyIn(b, k.id)) }));
+}
+
+const sameSlots = (a: SkillSlot[], b: SkillSlot[]) =>
+  a.length === b.length && a.every((x, i) => x.id === b[i].id && x.used === b[i].used && x.readyIn === b[i].readyIn);
+
+const CAST_FAIL_TEXT: Record<CastFail, string> = {
+  USED: "이번 전투에서 이미 사용했습니다",
+  NOT_READY: "아직 준비 중입니다",
+  NOT_WAVE: "웨이브 진행 중에만 사용할 수 있습니다",
+  NO_TARGET: "범위 안에 모험가가 없습니다",
+};
+
 /** 전투 하단 아군 현황 (소환수 제외) */
 interface AllyBar {
   id: number;
@@ -221,6 +251,9 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
   const unitLevels = useGameStore((s) => s.unitLevels);
   const trapLevels = useGameStore((s) => s.trapLevels);
   const vibration = useGameStore((s) => s.settings.vibration);
+  const equippedRelics = useGameStore((s) => s.equippedRelics);
+  const equippedSkills = useGameStore((s) => s.equippedSkills);
+  const warHorn = equippedRelics.includes("war-horn");
   const changeScene = useGameStore((s) => s.changeScene);
   const saveDeployment = useGameStore((s) => s.saveDeployment);
   const battleSpeed = useGameStore((s) => s.settings.battleSpeed);
@@ -273,6 +306,13 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
   const endedRef = useRef(false);
   const endTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loopCtl = useRef({ speed: battleSpeed as number, paused: false });
+  /* 스킬 · 연출 */
+  const [skillSlots, setSkillSlots] = useState<SkillSlot[]>([]);
+  const [aiming, setAiming] = useState<SkillId | null>(null);
+  const aimPosRef = useRef<Vec2 | null>(null);
+  const [warn, setWarn] = useState<{ key: number; title: string; sub: string; boss: boolean } | null>(null);
+  const [coreFlash, setCoreFlash] = useState(0);
+  const [traitBanner, setTraitBanner] = useState<{ key: number; text: string } | null>(null);
   const battling = battleView;
 
   /** 웨이브 정비 단계 — 추가 배치 가능 */
@@ -308,7 +348,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
   );
 
   /** DEPLOY = §5 쿼터, 전투 중 = 막아 낸 웨이브 수만큼 정비 보너스 누적 */
-  const quota = deploying ? stage.quota : quotaAfterWaves(stage, hud?.cleared ?? 0);
+  const quota = deploying ? stage.quota : quotaAfterWaves(stage, hud?.cleared ?? 0, warHorn);
   const used = useMemo(() => quotaUsage(deployedAll), [deployedAll]);
   const limit = (g: QuotaGroup) => quotaLimit(quota, g);
   const remaining = (g: QuotaGroup) => limit(g) - used[g];
@@ -370,6 +410,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
     selectedUid: string | null;
     armedUid: string | null;
     cam: Camera | null;
+    aimRadius: number | null;
   } | null>(null);
 
   useLayoutEffect(() => {
@@ -382,6 +423,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
       selectedUid,
       armedUid: armed?.source.type === "MOVE" ? armed.source.uid : null,
       cam,
+      aimRadius: aiming ? SKILLS[aiming].radius : null,
     };
   });
 
@@ -430,6 +472,23 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
       const battle = battleRef.current;
       if (f.battling && battle) {
         drawBattle(ctx, fcam, battle, terrainRef.current);
+        // 스킬 조준 원
+        const ap = aimPosRef.current;
+        if (f.aimRadius && ap) {
+          const c = worldToCss(fcam, ap);
+          const px = fcam.pxRatio;
+          ctx.save();
+          ctx.setTransform(px, 0, 0, px, 0, 0);
+          ctx.beginPath();
+          ctx.arc(c.x, c.y, f.aimRadius * fcam.scale, 0, Math.PI * 2);
+          ctx.fillStyle = "rgba(167,139,250,0.16)";
+          ctx.fill();
+          ctx.setLineDash([6, 4]);
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = "rgba(196,181,253,0.95)";
+          ctx.stroke();
+          ctx.restore();
+        }
         // 정비 단계: 전투 화면 위에 추가 배치 미리보기
         if (f.intermission) {
           const selected = f.placements.find((p) => p.uid === f.selectedUid) ?? null;
@@ -681,6 +740,22 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
       return;
     }
     if (pointersRef.current.size > 2) return;
+    if (aiming && mode === "BATTLE") {
+      const b = battleRef.current;
+      const w = cssToWorld(cam, toCss(e.clientX, e.clientY));
+      if (!b) return;
+      const fail = castSkill(b, aiming, w);
+      if (fail) {
+        toast.show(CAST_FAIL_TEXT[fail]);
+        if (fail !== "NO_TARGET") setAiming(null);
+        return;
+      }
+      aimPosRef.current = null;
+      setAiming(null);
+      setSkillSlots(skillSlotsOf(b));
+      buzz(25);
+      return;
+    }
     if (!editable) {
       // 전투 중: 빈 곳 드래그로 이동만
       pressRef.current = { kind: "CANVAS", pointerId: e.pointerId, hitUid: null, start: { x: e.clientX, y: e.clientY }, dragging: false };
@@ -707,6 +782,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
   };
 
   const canvasPointerMove = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (aiming && cam) aimPosRef.current = cssToWorld(cam, toCss(e.clientX, e.clientY));
     if (pointersRef.current.has(e.pointerId)) pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const pinch = pinchRef.current;
     if (pinch && pointersRef.current.size >= 2) {
@@ -801,6 +877,39 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
     buzz(10);
   };
 
+  /** 매복 함정 발동 지연 순환 (즉시 → 1초 → …) */
+  const cycleDelay = (uid: string) => {
+    const p = editPlacements.find((x) => x.uid === uid);
+    if (!p || !delayOptions(p.ref)) return;
+    const d = nextDelay(p.ref, p.delay);
+    if (intermission) {
+      const b = battleRef.current;
+      if (!b || !setTrapDelay(b, uid, d)) return;
+      setExtraPlacements((x) => x.map((e) => (e.uid === uid ? { ...e, delay: d } : e)));
+    } else {
+      commit(placements.map((x) => (x.uid === uid ? { ...x, delay: d } : x)));
+    }
+    playSfx("CLICK");
+    buzz(6);
+  };
+
+  const castFrom = (id: SkillId) => {
+    const b = battleRef.current;
+    if (!b || endedRef.current) return;
+    if (aiming === id) {
+      setAiming(null);
+      return;
+    }
+    const slot = b.skills.find((k) => k.id === id);
+    if (!slot) return;
+    if (slot.used) return toast.show(CAST_FAIL_TEXT.USED);
+    if (b.phase !== "WAVE") return toast.show(CAST_FAIL_TEXT.NOT_WAVE);
+    if (skillReadyIn(b, id) > 0) return toast.show(`${SKILLS[id].name} 준비까지 ${Math.ceil(skillReadyIn(b, id))}초`);
+    aimPosRef.current = null;
+    setAiming(id);
+    buzz(10);
+  };
+
   /** 배치 초기화 — 확인 창에서 한 번 더 확정 (실수로 눌러도 취소 가능) */
   const [confirmRecallAll, setConfirmRecallAll] = useState(false);
   const recallAll = () => {
@@ -854,7 +963,14 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
       unitLevels: st.unitLevels,
       trapLevels: st.trapLevels,
       awakenedUnits: st.awakenedUnits,
+      relics: st.equippedRelics,
+      skills: st.equippedSkills,
+      screenFx: st.settings.screenFx,
     });
+    setSkillSlots(skillSlotsOf(battleRef.current));
+    setAiming(null);
+    setWarn(null);
+    setTraitBanner(null);
     setExtraPlacements([]);
     setFreshUids(new Set());
     setAliveUids(aliveDeployedUids(battleRef.current));
@@ -888,7 +1004,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
   /* ---------------- 전투 루프 / 종료 ---------------- */
 
   useLayoutEffect(() => {
-    loopCtl.current.speed = battleSpeed;
+    loopCtl.current.speed = battleSpeed * (aiming ? SKILL_AIM_TIME_SCALE : 1);
     loopCtl.current.paused = paused || confirmQuit || overlay !== null;
   });
 
@@ -901,7 +1017,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
   /** 남긴 배치 칸 = 마지막 정비까지 열린 함정+몬스터 칸 − 사용한 칸 (보스 칸 제외) */
   const leftoverSlots = useCallback(
     (b: BattleState) => {
-      const q = quotaAfterWaves(stage, Math.min(wavesCleared(b), b.totalWaves - 1));
+      const q = quotaAfterWaves(stage, Math.min(wavesCleared(b), b.totalWaves - 1), b.relics.has("war-horn"));
       const total = q.trap + q.COMMON + q.ADVANCED + q.RARE + q.ELITE;
       const usedSlots = deployedRef.current.filter((p) => specOf(p.ref).group !== "boss").length;
       return Math.max(0, total - usedSlots);
@@ -909,7 +1025,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
     [stage],
   );
 
-  const finishBattle = useCallback((outcome: BattleOutcome, ratio: number, stats?: { leaks: number; leftover: number }) => {
+  const finishBattle = useCallback((outcome: BattleOutcome, ratio: number, stats?: BattleEndStats) => {
     const store = useGameStore.getState();
     const b = battleRef.current;
     if (b) {
@@ -962,11 +1078,29 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
           for (const c of b.sounds) playSfx(c);
           b.sounds.length = 0;
         }
+        // 엔진 이벤트 (등장 경고 · 코어 피격 · 웨이브 특성)
+        if (b.events.length) {
+          for (const ev of b.events) {
+            if (ev.kind === "WARN") {
+              setWarn({ key: performance.now(), title: ev.title, sub: ev.sub, boss: ev.boss });
+              buzz(ev.boss ? [40, 60, 40] : 30);
+            } else if (ev.kind === "CORE_HIT") {
+              if (ev.sealed) toast.show("수호 봉인이 코어 피해를 막았습니다");
+              else if (useGameStore.getState().settings.screenFx) setCoreFlash((n) => n + 1);
+              if (!ev.sealed) buzz(50);
+            } else {
+              setTraitBanner({ key: performance.now(), text: ev.text });
+            }
+          }
+          b.events.length = 0;
+        }
         // 아군 체력 현황 — 4Hz 로만 갱신
         const nowMs = performance.now();
         if (nowMs - lastAllyAt > 250) {
           lastAllyAt = nowMs;
           setAllyBars(allyBarsOf(b));
+          const slots = skillSlotsOf(b);
+          setSkillSlots((prev) => (sameSlots(prev, slots) ? prev : slots));
         }
         const next = hudOf(b);
         if (!sameHud(lastHud, next)) {
@@ -988,11 +1122,22 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
         setEndBanner(outcome);
         playSfx(outcome === "VICTORY" ? "VICTORY" : "DEFEAT");
         const ratio = waveClearRatio(b);
-        const stats = { leaks: b.leaks, leftover: leftoverSlots(b) };
+        setAiming(null);
+        const placed: Record<string, number> = {};
+        for (const p of deployedRef.current) placed[refKey(p.ref)] = (placed[refKey(p.ref)] ?? 0) + 1;
+        const trapKills = Object.values(b.records).reduce((n, r) => n + (r.ref.kind === "TRAP" ? r.kills : 0), 0);
+        const bossAlive = b.units.some((u) => u.side === "ALLY" && u.kind === "BOSS" && u.alive);
+        const stats: BattleEndStats = {
+          leaks: b.leaks,
+          leftover: leftoverSlots(b),
+          challenge: { placed, trapKills, bossAlive, skillsUsed: b.skillsUsed },
+        };
         endTimerRef.current = setTimeout(() => finishBattle(outcome, ratio, stats), END_BANNER_MS);
       },
     });
     return () => stop();
+    // toast / buzz 는 매 렌더 새로 만들어지지만 동작은 같다
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, finishBattle, leftoverSlots]);
 
   // 탭 전환 / 앱 백그라운드 → 자동 일시정지 (돌아오면 일시정지 메뉴가 떠 있다)
@@ -1013,7 +1158,8 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || useGameStore.getState().overlay) return;
-      if (showWaves) setShowWaves(false);
+      if (aiming) setAiming(null);
+      else if (showWaves) setShowWaves(false);
       else if (armed) setArmed(null);
       else if (selectedUid) setSelectedUid(null);
       else if (mode === "BATTLE" && !endedRef.current) {
@@ -1023,7 +1169,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [showWaves, armed, selectedUid, mode, confirmQuit]);
+  }, [aiming, showWaves, armed, selectedUid, mode, confirmQuit]);
 
   useEffect(
     () => () => {
@@ -1117,6 +1263,12 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
           <GameButton className="h-7 shrink-0 px-1.5 text-[10.5px]" onClick={() => changeScene("BARRACKS")} disabled={!deploying}>
             <Hammer className="size-3.5" /> 강화
           </GameButton>
+          <GameButton className="h-7 shrink-0 px-1.5 text-[10.5px]" onClick={() => useGameStore.getState().openOverlay("ARMORY")} disabled={!deploying}>
+            <Sparkles className="size-3.5" /> 장비
+            {equippedRelics.length + equippedSkills.length > 0 ? (
+              <span className="font-mono text-[9px] text-violet-200">{equippedRelics.length + equippedSkills.length}</span>
+            ) : null}
+          </GameButton>
           <div className="min-w-0 flex-1 truncate text-[14px] font-extrabold tracking-tight text-bone">
             <span className={stage.difficulty === "ADVANCED" ? "text-red-300" : "text-amber-200"}>{stage.label}</span>
             <span className="mx-1 text-ash">·</span>
@@ -1208,6 +1360,57 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
             className="pointer-events-none absolute top-2 left-1/2 z-10 -translate-x-1/2 animate-pop-in rounded-md border border-red-400/60 bg-black/80 px-2.5 py-1 text-[11px] font-black whitespace-nowrap text-red-100"
           >
             웨이브 {hud.wave + 1} 접근 — {hud.nextIn}초
+          </div>
+        ) : null}
+
+        {/* 코어 피격: 화면 가장자리 붉은 점멸 */}
+        {coreFlash > 0 && mode === "BATTLE" ? (
+          <div
+            key={`core-${coreFlash}`}
+            className="pointer-events-none absolute inset-0 z-[15] animate-core-flash"
+            style={{ boxShadow: "inset 0 0 60px 18px rgb(220 38 38 / 0.75)" }}
+          />
+        ) : null}
+
+        {/* 영웅 · 층 보스 등장 경고 */}
+        {warn && mode === "BATTLE" && !endBanner ? (
+          <div
+            key={warn.key}
+            onAnimationEnd={() => setWarn(null)}
+            className={cx(
+              "pointer-events-none absolute inset-x-0 top-[34%] z-[16] flex animate-warn-banner flex-col items-center border-y-2 py-1.5",
+              warn.boss ? "border-red-500 bg-red-950/85" : "border-amber-400 bg-amber-950/80",
+            )}
+          >
+            <p className={cx("flex items-center gap-1.5 text-[20px] font-black tracking-[0.2em]", warn.boss ? "text-red-100" : "text-amber-100")}>
+              <AlertTriangle className="size-5" /> {warn.title} <AlertTriangle className="size-5" />
+            </p>
+            <p className="text-[10.5px] font-bold text-white/80">{warn.sub}</p>
+          </div>
+        ) : null}
+
+        {/* 웨이브 특성 알림 */}
+        {traitBanner && mode === "BATTLE" && !endBanner ? (
+          <div
+            key={traitBanner.key}
+            onAnimationEnd={() => setTraitBanner(null)}
+            className="pointer-events-none absolute top-10 left-1/2 z-[14] flex animate-toast items-center gap-1 rounded-md border border-violet-400/70 bg-violet-950/90 px-2.5 py-1 text-[11px] font-black whitespace-nowrap text-violet-100"
+            style={{ animationDuration: "3.2s" }}
+          >
+            <Sparkles className="size-3.5 text-violet-300" /> 웨이브 특성 · {traitBanner.text}
+          </div>
+        ) : null}
+
+        {/* 스킬 조준 */}
+        {aiming && mode === "BATTLE" ? (
+          <div className="absolute top-2 left-1/2 z-[17] flex -translate-x-1/2 animate-pop-in items-center gap-2 rounded-lg border border-violet-400/70 bg-black/85 py-1 pr-1 pl-2.5 shadow-[0_0_16px_rgb(167_139_250/0.35)]">
+            <Crosshair className="size-4 text-violet-300" />
+            <p className="text-[11px] font-bold whitespace-nowrap text-violet-100">
+              <span className="text-violet-300">{SKILLS[aiming].name}</span> — 맵을 터치해 시전 (시간 느려짐)
+            </p>
+            <GameButton className="h-7 px-2 text-[11px]" onClick={() => setAiming(null)}>
+              취소
+            </GameButton>
           </div>
         ) : null}
 
@@ -1415,6 +1618,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
             unitLevel={selected.ref.kind === "MONSTER" ? (unitLevels[selected.ref.id] ?? 1) : 1}
             trapLevel={selected.ref.kind === "TRAP" ? (trapLevels[selected.ref.id] ?? 1) : 1}
             onMove={deploying ? () => armMove(selected.uid) : undefined}
+            onDelay={delayOptions(selected.ref) ? () => cycleDelay(selected.uid) : undefined}
             onRecall={() => recall(selected.uid)}
             onClose={() => setSelectedUid(null)}
           />
@@ -1422,7 +1626,16 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
       </div>
 
       {/* ── 전투 중 하단: 전황 요약 (도크가 슬라이드 아웃된 자리) ── */}
-      <BattleSummary visible={battling && !intermission} hud={hud} stage={stage} allies={allyBars} />
+      <BattleSummary
+        visible={battling && !intermission}
+        hud={hud}
+        stage={stage}
+        allies={allyBars}
+        skills={skillSlots}
+        aiming={aiming}
+        onSkill={castFrom}
+        disabled={endBanner !== null || mode !== "BATTLE"}
+      />
 
       {/* ── 하단 92px: 도크 (전투 시작 시 아래로 슬라이드 아웃) ── */}
       <footer
@@ -1746,11 +1959,19 @@ function BattleSummary({
   hud,
   stage,
   allies,
+  skills,
+  aiming,
+  onSkill,
+  disabled,
 }: {
   visible: boolean;
   hud: BattleHud | null;
   stage: ReturnType<typeof getStage>;
   allies: AllyBar[];
+  skills: SkillSlot[];
+  aiming: SkillId | null;
+  onSkill: (id: SkillId) => void;
+  disabled: boolean;
 }) {
   const cells: [string, string][] = hud
     ? [
@@ -1804,6 +2025,43 @@ function BattleSummary({
           {hud && hud.activeWave < hud.totalWaves - 1 ? "웨이브를 막으면 정비 시간 + 추가 배치 슬롯" : "마지막 웨이브 — 코어를 지켜라"}
         </p>
       </div>
+      {skills.length ? (
+        <div className="flex shrink-0 items-center gap-1.5 pr-9">
+          {skills.map((k) => {
+            const def = SKILLS[k.id];
+            const ready = !k.used && k.readyIn <= 0 && hud?.phase === "WAVE";
+            return (
+              <button
+                key={k.id}
+                type="button"
+                disabled={disabled || k.used}
+                onClick={() => onSkill(k.id)}
+                className={cx(
+                  "relative flex h-[76px] w-[64px] flex-col items-center justify-center gap-0.5 overflow-hidden rounded-lg border-2 text-center transition-transform active:scale-95",
+                  k.used
+                    ? "border-stone-800 bg-stone-950 text-stone-600"
+                    : aiming === k.id
+                      ? "border-violet-300 bg-violet-800/70 text-white shadow-[0_0_14px_rgb(167_139_250/0.7)]"
+                      : ready
+                        ? "animate-pulse-glow border-violet-400 bg-violet-950/80 text-violet-50"
+                        : "border-stone-700 bg-black/60 text-stone-300",
+                )}
+              >
+                <Sparkles className={cx("size-5", ready ? "text-violet-300" : "text-stone-500")} />
+                <span className="text-[10.5px] leading-none font-black">{def.name}</span>
+                <span className="font-mono text-[9px] leading-none font-bold">
+                  {k.used ? "사용함" : k.readyIn > 0 ? (
+                    <span className="flex items-center gap-0.5">
+                      <Timer className="size-2.5" />
+                      {k.readyIn}s
+                    </span>
+                  ) : hud?.phase === "WAVE" ? "준비 완료" : "웨이브 중"}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -1924,6 +2182,7 @@ function EntityPopup({
   unitLevel,
   trapLevel,
   onMove,
+  onDelay,
   onRecall,
   onClose,
 }: {
@@ -1935,6 +2194,8 @@ function EntityPopup({
   trapLevel: number;
   /** 없으면 [이동] 숨김 (정비 중) */
   onMove?: () => void;
+  /** 매복 함정 발동 지연 순환 */
+  onDelay?: () => void;
   onRecall: () => void;
   onClose: () => void;
 }) {
@@ -2031,6 +2292,18 @@ function EntityPopup({
         R {radiiText(spec)} <span className="text-stone-600">(fp-감지-공격-광역)</span>
       </p>
       <p className="mt-0.5 line-clamp-2 text-[9.5px] leading-snug text-stone-300">{desc}</p>
+      {onDelay ? (
+        <button
+          type="button"
+          onClick={onDelay}
+          className="mt-1.5 flex h-7 w-full items-center justify-between rounded-md border border-amber-500/60 bg-amber-950/50 px-2 text-[10.5px] font-black text-amber-100 active:scale-[0.98]"
+        >
+          <span className="flex items-center gap-1">
+            <Timer className="size-3.5 text-amber-300" /> 발동 시점
+          </span>
+          <span className="rounded bg-amber-500/25 px-1.5 font-mono text-amber-200">{delayLabel(placement.delay)} ▸</span>
+        </button>
+      ) : null}
       <div className="mt-1.5 flex gap-1">
         {onMove ? (
           <GameButton className="h-7 flex-1 text-[11px]" onClick={onMove}>

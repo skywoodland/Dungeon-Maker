@@ -26,13 +26,18 @@ import {
   type Reward,
   type UpgradeCost,
 } from "../data/balance";
+import type { ChallengeStats } from "../data/challenges";
 import { starChecks, starCount, trapStartLevel, trapUpgradeBlock, unitUpgradeBlock, type StarCheck, type UpgradeBlock } from "../data/progression";
+import { MAX_EQUIPPED_RELICS, RELICS, RELIC_FX, relicsEarned } from "../data/relics";
+import { MAX_EQUIPPED_SKILLS, SKILLS, SKILL_IDS, unlockedSkills } from "../data/skills";
 import {
   battleReportFor,
   isMonsterConditionMet,
   isStageCleared,
   isStageUnlocked,
+  getStage,
   isTrapConditionMet,
+  parseStageKey,
   stageKey,
   unlocksOnFirstClear,
 } from "../data/stages";
@@ -43,7 +48,9 @@ import type {
   MonsterId,
   OverlayModal,
   PlacedEntity,
+  RelicId,
   SaveData,
+  SkillId,
   Scene,
   StageKey,
   TrapId,
@@ -54,8 +61,11 @@ import type {
 /* ------------------------------------------------------------------ */
 
 export const SAVE_STORAGE_KEY = "dungeon_maker_v2_save";
-/** v2: 가로형 맵(1000x400) 리부트 — 이전 세로형 좌표로 저장된 배치는 폐기 */
-export const SAVE_VERSION = 2;
+/**
+ * v2: 가로형 맵(1000x400) 리부트 — 이전 세로형 좌표로 저장된 배치는 폐기
+ * v3: 별점 개편(클리어 별 삭제 → 도전 과제) — 기존 별을 새 기준으로 변환
+ */
+export const SAVE_VERSION = 3;
 
 /** 씬 페이드 전환 시간 (ms) — SPEC §1.2 0.2초 */
 export const SCENE_FADE_MS = SCENE_FADE_SEC * 1000;
@@ -87,6 +97,7 @@ const DEFAULT_SETTINGS: GameSettings = {
   bgmVolume: 0.7,
   sfxVolume: 0.8,
   vibration: true,
+  screenFx: true,
 };
 
 /* ------------------------------------------------------------------ */
@@ -103,7 +114,9 @@ export type UnlockNotice =
   | { kind: "MONSTER"; id: MonsterId }
   | { kind: "TRAP"; id: TrapId }
   | { kind: "STAGE"; key: StageKey }
-  | { kind: "AWAKENING"; id: MonsterId };
+  | { kind: "AWAKENING"; id: MonsterId }
+  | { kind: "SKILL"; id: SkillId }
+  | { kind: "RELIC_READY"; id: RelicId };
 
 export type ActionFailReason =
   | "LOCKED"
@@ -152,7 +165,16 @@ export interface StageOutcome {
   stars?: number;
   starChecks?: StarCheck[];
   prevStars?: number;
+  /** 착용 유물 보상 보너스 문구 */
+  bonusNote?: string;
   unlocked: UnlockNotice[];
+}
+
+/** 전투 종료 판정 재료 (별점 · 도전 과제) */
+export interface BattleEndStats {
+  leaks: number;
+  leftover: number;
+  challenge: ChallengeStats;
 }
 
 type SaveFields = Omit<SaveData, "version" | "createdAt" | "updatedAt"> & {
@@ -208,8 +230,14 @@ export interface GameState extends SaveFields {
 
   /* 스테이지 */
   selectStage: (stage: StageRef) => boolean;
-  completeStage: (stage?: StageRef, stats?: { leaks: number; leftover: number }) => ActionResult<StageOutcome>;
+  completeStage: (stage?: StageRef, stats?: BattleEndStats) => ActionResult<StageOutcome>;
   failStage: (progressRatio: number, stage?: StageRef) => ActionResult<StageOutcome>;
+
+  /* 유물 · 스킬 (SPEC §10, §11) */
+  /** 별 도전 과제 보상 받기 — 받은 뒤 심연 힌트를 보여 줘야 하면 showHint */
+  claimRelic: (id: RelicId) => ActionResult<{ showHint: boolean }>;
+  toggleRelic: (id: RelicId) => boolean;
+  toggleSkill: (id: SkillId) => boolean;
 
   /* 알림 큐 */
   shiftUnlockNotice: () => UnlockNotice | undefined;
@@ -238,7 +266,49 @@ export function createInitialSave(now: string = new Date().toISOString()): SaveF
     lastDeployments: {},
     seenStoryCards: [],
     settings: { ...DEFAULT_SETTINGS },
+    claimedRelics: [],
+    equippedRelics: [],
+    equippedSkills: [],
+    relicHintSeen: false,
   };
+}
+
+/** 일반 + 고급 전체 별 합계 */
+export function totalStars(save: Pick<SaveData, "stageRecords">): number {
+  return Object.values(save.stageRecords).reduce((n, r) => n + (r?.stars ?? 0), 0);
+}
+
+/** 획득한 스킬 (일반 1-10/2-10/3-10/4-10 클리어) */
+export function ownedSkills(save: Pick<SaveData, "stageRecords">): SkillId[] {
+  return unlockedSkills((i) => isStageCleared(save, "NORMAL", i));
+}
+
+/** 착용 유물 보상 보너스 (고블린 금고 · 마석 저울) */
+function relicReward(reward: Reward, relics: readonly RelicId[]): { reward: Reward; note?: string } {
+  const g = relics.includes("goblin-vault");
+  const m = relics.includes("mana-scale");
+  if (!g && !m) return { reward };
+  return {
+    reward: {
+      ...reward,
+      gold: g ? Math.round(reward.gold * (1 + RELIC_FX.goldBonus)) : reward.gold,
+      magicStone: m ? Math.round(reward.magicStone * (1 + RELIC_FX.manaBonus)) : reward.magicStone,
+    },
+    note: [g ? `${RELICS["goblin-vault"].name} 골드 +15%` : "", m ? `${RELICS["mana-scale"].name} 마력석 +15%` : ""].filter(Boolean).join(" · "),
+  };
+}
+
+/** v3 별 변환: 클리어 별 삭제 — 일반 ★n → n-1, 고급 ★2·★3 → 1 (남은 칸 2개 조건만 확실) */
+function convertStarsV3(records: SaveData["stageRecords"]): SaveData["stageRecords"] {
+  const out: SaveData["stageRecords"] = {};
+  for (const [k, r] of Object.entries(records ?? {})) {
+    if (!r) continue;
+    const { difficulty } = parseStageKey(k as StageKey);
+    const old = r.stars ?? (r.cleared ? 1 : 0);
+    const stars = difficulty === "ADVANCED" ? (old >= 2 ? 1 : 0) : Math.max(0, old - 1);
+    out[k as StageKey] = { ...r, stars };
+  }
+  return out;
 }
 
 const SAVE_KEYS = Object.keys(createInitialSave()) as (keyof SaveFields)[];
@@ -382,7 +452,16 @@ export const useGameStore = create<GameState>()(
           await useGameStore.persist.rehydrate();
           // 데이터 테이블 변경으로 새로 충족된 해금 보정 (알림 없이)
           const synced = syncUnlocks(pickSave(get()));
-          set({ unitLevels: synced.unitLevels, trapLevels: synced.trapLevels, hydrated: true });
+          // 장착 정리: 받지 않은 유물 / 획득하지 않은 스킬은 해제
+          const st = get();
+          const owned = ownedSkills(st);
+          set({
+            unitLevels: synced.unitLevels,
+            trapLevels: synced.trapLevels,
+            equippedRelics: st.equippedRelics.filter((r) => st.claimedRelics.includes(r)).slice(0, MAX_EQUIPPED_RELICS),
+            equippedSkills: st.equippedSkills.filter((k) => owned.includes(k)).slice(0, MAX_EQUIPPED_SKILLS),
+            hydrated: true,
+          });
         },
 
         hasProgress: () => {
@@ -515,13 +594,19 @@ export const useGameStore = create<GameState>()(
           const key = stageKey(difficulty, index);
           const firstClear = !isStageCleared(s, difficulty, index);
           const rewardInput = { stage: index, difficulty, victory: true, firstClear };
-          const reward = stageReward(rewardInput);
+          const { reward, note: bonusNote } = relicReward(stageReward(rewardInput), s.equippedRelics);
           const multiplier = rewardMultiplier(rewardInput);
 
           const now = new Date().toISOString();
           const prev = s.stageRecords[key];
-          const starInput = { difficulty, leaks: stats?.leaks ?? 0, leftover: stats?.leftover ?? 0 };
-          const stars = stats ? starCount(starInput) : 1;
+          const starInput = {
+            stage: getStage(difficulty, index),
+            leaks: stats?.leaks ?? 0,
+            leftover: stats?.leftover ?? 0,
+            stats: stats?.challenge ?? { placed: {}, trapKills: 0, bossAlive: false, skillsUsed: 0 },
+          };
+          const checks = starChecks(starInput);
+          const stars = stats ? starCount(starInput) : 0;
           const stageRecords = {
             ...s.stageRecords,
             [key]: {
@@ -533,7 +618,20 @@ export const useGameStore = create<GameState>()(
           };
 
           const unlocked: UnlockNotice[] = [];
-          let { unitLevels, trapLevels } = s;
+          let { unitLevels, trapLevels, equippedSkills } = s;
+          // 별 합계가 유물 기준을 새로 넘었으면 알림 (받기는 유물 도감에서)
+          const beforeEarned = relicsEarned(totalStars(s));
+          for (const r of relicsEarned(totalStars({ stageRecords }))) {
+            if (!beforeEarned.includes(r) && !s.claimedRelics.includes(r)) unlocked.push({ kind: "RELIC_READY", id: r });
+          }
+          if (firstClear && difficulty === "NORMAL") {
+            // 스킬 획득 (일반 1-10/2-10/3-10/4-10) — 빈 칸이 있으면 자동 장착
+            for (const id of SKILL_IDS) {
+              if (SKILLS[id].unlockStage !== index) continue;
+              unlocked.push({ kind: "SKILL", id });
+              if (equippedSkills.length < MAX_EQUIPPED_SKILLS && !equippedSkills.includes(id)) equippedSkills = [...equippedSkills, id];
+            }
+          }
           if (firstClear) {
             // 개방 스테이지: 다음 층 / X-10 → 해당 챕터 고급 X-1 + 다음 챕터
             for (const k of unlocksOnFirstClear(difficulty, index).stages) unlocked.push({ kind: "STAGE", key: k });
@@ -552,8 +650,9 @@ export const useGameStore = create<GameState>()(
             reward,
             battleReport: battleReportFor(index),
             stars,
-            starChecks: starChecks(starInput),
+            starChecks: checks,
             prevStars: prev?.stars ?? 0,
+            bonusNote,
             unlocked,
           };
 
@@ -563,6 +662,7 @@ export const useGameStore = create<GameState>()(
             stageRecords,
             unitLevels,
             trapLevels,
+            equippedSkills,
             lastResult: outcome,
             newlyUnlocked: [...s.newlyUnlocked, ...unlocked],
             updatedAt: now,
@@ -585,7 +685,7 @@ export const useGameStore = create<GameState>()(
             waveClearRatio: ratio,
           };
           // 쌓인 보상(전원 처치한 웨이브 몫) x 70% — 난이도 무관
-          const reward = stageReward(rewardInput);
+          const { reward, note: bonusNote } = relicReward(stageReward(rewardInput), s.equippedRelics);
           const outcome: StageOutcome = {
             stage: { ...stage },
             victory: false,
@@ -593,6 +693,7 @@ export const useGameStore = create<GameState>()(
             multiplier: rewardMultiplier(rewardInput),
             reward,
             progressRatio: ratio,
+            bonusNote,
             unlocked: [],
           };
           set({
@@ -602,6 +703,45 @@ export const useGameStore = create<GameState>()(
             ...touch(),
           });
           return { ok: true, ...outcome };
+        },
+
+        /* ---------------- 유물 · 스킬 ---------------- */
+
+        claimRelic: (id) => {
+          const s = get();
+          if (s.claimedRelics.includes(id)) return { ok: false, reason: "MAX_LEVEL" };
+          if (totalStars(s) < RELICS[id].stars) return { ok: false, reason: "LOCKED" };
+          const claimedRelics = [...s.claimedRelics, id];
+          // 마지막 유물 힌트는 첫 유물을 받을 때 1회만 (마지막 유물을 받는 순간에는 보여 주지 않음)
+          const showHint = !s.relicHintSeen && id !== "abyss-eye";
+          // 빈 착용 칸이 있으면 바로 착용
+          const equippedRelics = s.equippedRelics.length < MAX_EQUIPPED_RELICS ? [...s.equippedRelics, id] : s.equippedRelics;
+          set({ claimedRelics, equippedRelics, relicHintSeen: s.relicHintSeen || showHint, ...touch() });
+          return { ok: true, showHint };
+        },
+
+        toggleRelic: (id) => {
+          const s = get();
+          if (!s.claimedRelics.includes(id)) return false;
+          if (s.equippedRelics.includes(id)) {
+            set({ equippedRelics: s.equippedRelics.filter((r) => r !== id), ...touch() });
+            return true;
+          }
+          if (s.equippedRelics.length >= MAX_EQUIPPED_RELICS) return false;
+          set({ equippedRelics: [...s.equippedRelics, id], ...touch() });
+          return true;
+        },
+
+        toggleSkill: (id) => {
+          const s = get();
+          if (!ownedSkills(s).includes(id)) return false;
+          if (s.equippedSkills.includes(id)) {
+            set({ equippedSkills: s.equippedSkills.filter((k) => k !== id), ...touch() });
+            return true;
+          }
+          if (s.equippedSkills.length >= MAX_EQUIPPED_SKILLS) return false;
+          set({ equippedSkills: [...s.equippedSkills, id], ...touch() });
+          return true;
         },
 
         /* ---------------- 알림 큐 ---------------- */
@@ -622,8 +762,14 @@ export const useGameStore = create<GameState>()(
       partialize: (state) => pickSave(state),
       // v1(세로형 맵) 배치 좌표는 새 가로형 맵과 맞지 않으므로 비운다 — 진행·재화·레벨은 유지
       migrate: (persisted, version) => {
-        const p = (persisted && typeof persisted === "object" ? persisted : {}) as Partial<SaveFields>;
-        return (version < 2 ? { ...p, lastDeployments: {} } : p) as GameState;
+        let p = (persisted && typeof persisted === "object" ? persisted : {}) as Partial<SaveFields>;
+        if (version < 2) p = { ...p, lastDeployments: {} };
+        if (version < 3) {
+          // 이미 얻은 스킬(일반 X-10 클리어)은 바로 쓸 수 있게 장착해 둔다
+          const recs = convertStarsV3(p.stageRecords ?? {});
+          p = { ...p, stageRecords: recs, equippedSkills: ownedSkills({ stageRecords: recs }).slice(0, MAX_EQUIPPED_SKILLS) };
+        }
+        return p as GameState;
       },
       // 손상/구버전 세이브: 누락 필드는 초기값으로 보충
       merge: (persisted, current) => {
@@ -638,6 +784,10 @@ export const useGameStore = create<GameState>()(
           settings: { ...base.settings, ...p.settings },
           awakenedUnits: Array.isArray(p.awakenedUnits) ? p.awakenedUnits : [],
           seenStoryCards: Array.isArray(p.seenStoryCards) ? p.seenStoryCards : [],
+          claimedRelics: Array.isArray(p.claimedRelics) ? p.claimedRelics.filter((r) => r in RELICS) : [],
+          equippedRelics: Array.isArray(p.equippedRelics) ? p.equippedRelics.filter((r) => r in RELICS) : [],
+          equippedSkills: Array.isArray(p.equippedSkills) ? p.equippedSkills.filter((k) => k in SKILLS) : [],
+          relicHintSeen: p.relicHintSeen === true,
         };
       },
     },

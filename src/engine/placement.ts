@@ -163,6 +163,36 @@ export interface Placement {
   mode: ResolvedMode;
   /** WALL_SPAN 반대편 벽 지점 */
   spanEnd?: Vec2;
+  /** 매복 함정 발동 지연 (초, SPEC §8.4) */
+  delay?: number;
+}
+
+/* ------------------------------------------------------------------ */
+/* 매복 함정 발동 지연 (SPEC §8.4)                                        */
+/* ------------------------------------------------------------------ */
+
+/** 함정별 선택 가능한 지연 (초). 목록에 없는 함정은 지연 불가 */
+export const TRAP_DELAY_OPTIONS: Partial<Record<TrapId, number[]>> = {
+  mine: [0, 1, 2, 3],
+  "poison-gas": [0, 1, 2, 3],
+  "spike-floor": [0, 1, 2],
+  "lightning-trap": [0, 1],
+};
+
+export function delayOptions(ref: PlaceableRef): number[] | null {
+  return ref.kind === "TRAP" ? (TRAP_DELAY_OPTIONS[ref.id] ?? null) : null;
+}
+
+/** 다음 지연 값 (순환) */
+export function nextDelay(ref: PlaceableRef, cur: number | undefined): number {
+  const opts = delayOptions(ref);
+  if (!opts) return 0;
+  const i = opts.indexOf(cur ?? 0);
+  return opts[(i + 1) % opts.length];
+}
+
+export function delayLabel(d: number | undefined): string {
+  return !d ? "즉시" : `${d}초 후`;
 }
 
 export type InvalidReason = "OVERLAP" | "CORE" | "NO_OPPOSITE_WALL" | "OFF_FLOOR";
@@ -482,6 +512,7 @@ export function toPlacedEntity(p: Placement): PlacedEntity {
         position,
         rotation,
         spanEnd: p.spanEnd ? { x: Math.round(p.spanEnd.x * 10) / 10, y: Math.round(p.spanEnd.y * 10) / 10 } : undefined,
+        ...(p.delay ? { delay: p.delay } : {}),
       };
   }
 }
@@ -521,7 +552,9 @@ export function restorePlacements(
       const pv = previewPlacement(map, spec, e.position, out);
       if (!pv.valid) continue;
       used[spec.group]++;
-      out.push({ uid: makeUid(), ref, position: pv.position, rotation: pv.rotation, mode: pv.mode, spanEnd: pv.spanEnd });
+      const opts = delayOptions(ref);
+      const delay = e.kind === "TRAP" && opts && e.delay && opts.includes(e.delay) ? e.delay : undefined;
+      out.push({ uid: makeUid(), ref, position: pv.position, rotation: pv.rotation, mode: pv.mode, spanEnd: pv.spanEnd, ...(delay ? { delay } : {}) });
     }
     if (deferred.length === pending.length) break;
     pending = deferred;
