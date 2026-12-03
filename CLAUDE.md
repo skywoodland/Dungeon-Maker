@@ -10,7 +10,8 @@
 
 "배포해줘"라고 하면 확인을 묻지 말고 끝까지 진행한다:
 
-1. 변경 사항을 커밋하고 작업 브랜치에 푸시
-2. 열린 PR이 없거나 기존 PR이 이미 머지됐으면 새 PR 생성
-3. `gh pr merge <번호> --merge`로 main에 머지 (gh api로 머지하지 않는다)
-4. Vercel의 main 배포가 성공했는지 확인하고, 배포 주소와 반영된 변경을 보고
+1. 변경 사항을 작업 브랜치에 커밋
+2. `bash scripts/merge-pr.sh "PR 제목" "PR 본문"` 실행 — 푸시, PR 생성(열린 PR이 있으면 재사용), main 머지까지 한 번에 처리한다
+   - Claude Code 세션에서는 GitHub GraphQL이 막혀 있어 `gh pr create`/`gh pr merge`는 실패한다. 반드시 이 스크립트(REST `gh api`)를 쓴다
+   - 충돌로 실패하면 `git fetch origin main` 후 main을 반영해 충돌을 해결하고 다시 실행
+3. Vercel의 main 배포가 성공했는지 확인하고, 배포 주소와 반영된 변경을 보고
