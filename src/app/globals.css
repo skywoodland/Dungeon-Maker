@@ -98,3 +98,13 @@ body {
 .text-glow {
   text-shadow: 0 0 12px rgb(240 162 58 / 0.55), 0 2px 0 rgb(0 0 0 / 0.8);
 }
+
+/* DEPLOY 도크 — 가로 스크롤, 스크롤바 숨김 */
+.dock-scroll {
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.dock-scroll::-webkit-scrollbar {
+  display: none;
+}

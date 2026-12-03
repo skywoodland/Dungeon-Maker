@@ -1,0 +1,926 @@
+"use client";
+
+/**
+ * DungeonStage — DEPLOY / BATTLE 이 공유하는 심리스 컨테이너 (SPEC §1.2, §3, §5)
+ *
+ * ┌ 상단 10% : 스테이지명 · 남은 배치 쿼터 요약 · [← 병영으로]
+ * ├ 중앙 68% : Canvas 2D 맵 (360x640 가상 좌표, 백버퍼 = 뷰포트 배율 x devicePixelRatio)
+ * └ 하단 22% : 보유·해금 유닛/함정 가로 스크롤 도크 (등급별 남은 쿼터) + [전투 시작]
+ *
+ * 조작
+ * - 도크 카드를 위로 끌어 올리면 드래그 시작 (가로로 밀면 도크 스크롤)
+ * - 카드 탭 → 선택(무장) 후 맵을 터치한 채 끌어 놓기
+ * - 드래그 고스트는 손가락보다 45px 위, 실제 설치 지점은 십자 마커 + 감지/공격 범위 실시간 표시
+ * - 도크 위로 다시 끌어 내리면 취소
+ * - 배치된 개체 탭 → 스펙 미니 팝업 [이동 / 회수], 탭한 채 끌면 바로 이동
+ */
+
+import { ChevronLeft, Crown, Move, Swords, Undo2, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+
+import {
+  ALLY_BOSSES,
+  DRAG_GHOST_OFFSET_Y,
+  MONSTERS,
+  MONSTER_IDS,
+  TRAPS,
+  TRAP_IDS,
+  allyBossStatsAt,
+  monsterStatsAt,
+  trapStatsAt,
+} from "@/data/balance";
+import { MAPS, MAP_IDS } from "@/data/maps";
+import { getStage } from "@/data/stages";
+import {
+  INVALID_TEXT,
+  QUOTA_GROUPS,
+  hitTest,
+  previewPlacement,
+  quotaLimit,
+  quotaUsage,
+  refKey,
+  restorePlacements,
+  specOf,
+  toPlacedEntity,
+  visualCenter,
+  type PlaceableRef,
+  type PlaceableSpec,
+  type Placement,
+  type PlacementPreview,
+  type QuotaGroup,
+} from "@/engine/placement";
+import { useGameStore } from "@/store/useGameStore";
+import type { MapId, UnitTier, Vec2 } from "@/types/game";
+
+import { cssToWorld, drawStage, makeCamera, pruneFx, worldToCss, type Camera, type Fx, type StageView, type TerrainCache } from "./stage/drawStage";
+import { ALLY_BOSS_ICON, MONSTER_ICON, TRAP_ICON, Token } from "./ui/EntityIcon";
+import { GameButton, TIER_LABEL, TIER_STYLE, cx, fmt, useToast } from "./ui/GameUI";
+import { ZONE_LABEL, radiiText } from "./ui/labels";
+
+/* ------------------------------------------------------------------ */
+/* 상수 / 타입                                                          */
+/* ------------------------------------------------------------------ */
+
+const GROUP_LABEL: Record<QuotaGroup, string> = {
+  boss: "보스",
+  trap: "함정",
+  COMMON: "일반",
+  ADVANCED: "고급",
+  RARE: "희귀",
+  ELITE: "정예",
+};
+
+const GROUP_CHIP: Record<QuotaGroup, string> = {
+  boss: "border-yellow-300/80 bg-yellow-900/60 text-yellow-100",
+  trap: "border-orange-400/60 bg-orange-950/60 text-orange-200",
+  COMMON: "border-stone-400/50 bg-stone-900/70 text-stone-200",
+  ADVANCED: "border-emerald-400/60 bg-emerald-950/60 text-emerald-200",
+  RARE: "border-sky-400/60 bg-sky-950/60 text-sky-200",
+  ELITE: "border-amber-400/70 bg-amber-950/60 text-amber-200",
+};
+
+const TIER_ORDER: UnitTier[] = ["COMMON", "ADVANCED", "RARE", "ELITE"];
+const EMPTY: Placement[] = [];
+
+/** 드래그 시작 / 탭 판정 거리 (스테이지 CSS px) */
+const DRAG_START_PX = 8;
+
+/** 이펙트 시계 (rAF 루프와 같은 기준) */
+const nowSec = () => performance.now() / 1000;
+
+let uidSeq = 0;
+const newUid = () => `pl${++uidSeq}`;
+
+interface DockItem {
+  ref: PlaceableRef;
+  spec: PlaceableSpec;
+  /** 유닛/함정 레벨. 보스는 null */
+  level: number | null;
+}
+
+type DragSource = { type: "DOCK" } | { type: "MOVE"; uid: string };
+
+interface DragState {
+  spec: PlaceableSpec;
+  source: DragSource;
+  overMap: boolean;
+  ghost: Vec2;
+  preview: PlacementPreview | null;
+}
+
+type Press =
+  | { kind: "DOCK"; pointerId: number; item: DockItem; start: Vec2; lastX: number; dragging: boolean; moved: boolean }
+  | { kind: "CANVAS"; pointerId: number; hitUid: string | null; start: Vec2; dragging: boolean }
+  | { kind: "CANVAS_ARMED"; pointerId: number };
+
+interface Armed {
+  spec: PlaceableSpec;
+  source: DragSource;
+}
+
+/* ------------------------------------------------------------------ */
+/* 컴포넌트                                                             */
+/* ------------------------------------------------------------------ */
+
+export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" }) {
+  const editable = mode === "DEPLOY";
+
+  const selectedStage = useGameStore((s) => s.selectedStage);
+  const unitLevels = useGameStore((s) => s.unitLevels);
+  const trapLevels = useGameStore((s) => s.trapLevels);
+  const vibration = useGameStore((s) => s.settings.vibration);
+  const changeScene = useGameStore((s) => s.changeScene);
+  const saveDeployment = useGameStore((s) => s.saveDeployment);
+  const toast = useToast();
+
+  const stage = useMemo(
+    () => getStage(selectedStage?.difficulty ?? "NORMAL", selectedStage?.index ?? 1),
+    [selectedStage],
+  );
+
+  // 개발용 맵 전환 (5단계 전 제거 예정)
+  const [testMapId, setTestMapId] = useState<MapId | null>(null);
+  const mapId = testMapId ?? stage.mapId;
+  const map = MAPS[mapId];
+  const isTestMap = mapId !== stage.mapId;
+
+  /* ---------------- 도크 항목 ---------------- */
+
+  const items = useMemo<DockItem[]>(() => {
+    const out: DockItem[] = [];
+    const push = (ref: PlaceableRef, level: number | null) => out.push({ ref, spec: specOf(ref), level });
+    if (stage.quota.boss > 0 && stage.allyBossId) push({ kind: "BOSS", id: stage.allyBossId }, null);
+    for (const id of TRAP_IDS) {
+      const lv = trapLevels[id];
+      if (lv !== undefined) push({ kind: "TRAP", id }, lv);
+    }
+    for (const tier of TIER_ORDER) {
+      for (const id of MONSTER_IDS) {
+        const lv = unitLevels[id];
+        if (MONSTERS[id].tier === tier && lv !== undefined) push({ kind: "MONSTER", id }, lv);
+      }
+    }
+    return out;
+  }, [stage, unitLevels, trapLevels]);
+
+  const sections = useMemo(
+    () => QUOTA_GROUPS.map((g) => ({ group: g, items: items.filter((i) => i.spec.group === g) })).filter((s) => s.items.length > 0),
+    [items],
+  );
+
+  /* ---------------- 배치 상태 ---------------- */
+
+  const [byMap, setByMap] = useState<Partial<Record<MapId, Placement[]>>>(() => {
+    const saved = useGameStore.getState().lastDeployments[stage.key] ?? [];
+    const keys = new Set(items.map((i) => i.spec.key));
+    return {
+      [stage.mapId]: restorePlacements(MAPS[stage.mapId], saved, stage.quota, (ref) => keys.has(refKey(ref)), newUid),
+    };
+  });
+  const placements = byMap[mapId] ?? EMPTY;
+  const used = useMemo(() => quotaUsage(placements), [placements]);
+  const limit = (g: QuotaGroup) => quotaLimit(stage.quota, g);
+  const remaining = (g: QuotaGroup) => limit(g) - used[g];
+
+  const commit = (next: Placement[]) => {
+    setByMap((prev) => ({ ...prev, [mapId]: next }));
+    // 실제 스테이지 맵의 배치만 세이브 (테스트 맵은 메모리에만)
+    if (!isTestMap) saveDeployment(stage.key, next.map(toPlacedEntity));
+  };
+
+  const [selectedUid, setSelectedUid] = useState<string | null>(null);
+  const [armed, setArmed] = useState<Armed | null>(null);
+  const [dragUi, setDragUi] = useState<{ name: string; overMap: boolean; valid: boolean | null } | null>(null);
+  const [cam, setCam] = useState<Camera | null>(null);
+
+  /* ---------------- 캔버스 루프 ---------------- */
+
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const dockScrollRef = useRef<HTMLDivElement>(null);
+  const terrainRef = useRef<{ terrain: TerrainCache | null }>({ terrain: null });
+  const dragRef = useRef<DragState | null>(null);
+  const pressRef = useRef<Press | null>(null);
+  const fxRef = useRef<Fx[]>([]);
+  const spawnTimesRef = useRef(new Map<string, number>());
+  const frameRef = useRef<{
+    map: typeof map;
+    placements: readonly Placement[];
+    selectedUid: string | null;
+    armedUid: string | null;
+    cam: Camera | null;
+  } | null>(null);
+
+  useLayoutEffect(() => {
+    frameRef.current = {
+      map,
+      placements,
+      selectedUid,
+      armedUid: armed?.source.type === "MOVE" ? armed.source.uid : null,
+      cam,
+    };
+  });
+
+  useEffect(() => {
+    let raf = 0;
+    let lastSize = "";
+    const loop = () => {
+      raf = requestAnimationFrame(loop);
+      const canvas = canvasRef.current;
+      const wrap = wrapRef.current;
+      if (!canvas || !wrap) return;
+
+      // 크기 / 뷰포트 배율 / DPR 변화 감지 → 백버퍼 재설정 (부모 transform: scale 변화는 ResizeObserver 로 잡히지 않음)
+      const cssW = wrap.clientWidth;
+      const cssH = wrap.clientHeight;
+      if (!cssW || !cssH) return;
+      const vpScale = wrap.getBoundingClientRect().width / cssW || 1;
+      const pxRatio = Math.min(4, vpScale * (window.devicePixelRatio || 1));
+      const size = `${cssW}x${cssH}@${pxRatio.toFixed(3)}`;
+      if (size !== lastSize) {
+        lastSize = size;
+        canvas.width = Math.round(cssW * pxRatio);
+        canvas.height = Math.round(cssH * pxRatio);
+        canvas.style.width = `${cssW}px`;
+        canvas.style.height = `${cssH}px`;
+        setCam(makeCamera(cssW, cssH, canvas.width / cssW));
+        return;
+      }
+
+      const f = frameRef.current;
+      if (!f?.cam) return;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      const t = performance.now() / 1000;
+      fxRef.current = pruneFx(fxRef.current, t);
+      const d = dragRef.current;
+      const view: StageView = {
+        map: f.map,
+        placements: f.placements,
+        selectedUid: f.selectedUid,
+        armedUid: f.armedUid,
+        drag: d
+          ? {
+              spec: d.spec,
+              ghost: d.ghost,
+              preview: d.overMap ? d.preview : null,
+              movingUid: d.source.type === "MOVE" ? d.source.uid : undefined,
+            }
+          : null,
+        fx: fxRef.current,
+        spawnTimes: spawnTimesRef.current,
+      };
+      drawStage(ctx, f.cam, view, t, terrainRef.current);
+    };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+
+  /* ---------------- 공통 헬퍼 ---------------- */
+
+  const buzz = (pattern: number | number[]) => {
+    if (vibration && typeof navigator !== "undefined" && typeof navigator.vibrate === "function") navigator.vibrate(pattern);
+  };
+
+  /** 클라이언트 좌표 → 캔버스 CSS 좌표 (뷰포트 transform: scale 보정) */
+  const toCss = (clientX: number, clientY: number): Vec2 => {
+    const c = canvasRef.current!;
+    const r = c.getBoundingClientRect();
+    const s = r.width / (cam?.cssW || r.width) || 1;
+    return { x: (clientX - r.left) / s, y: (clientY - r.top) / s };
+  };
+
+  /** 화면 px → 스테이지 CSS px 배율 */
+  const screenScale = () => {
+    const c = canvasRef.current;
+    if (!c || !cam) return 1;
+    return c.getBoundingClientRect().width / cam.cssW || 1;
+  };
+
+  const shortageText = (g: QuotaGroup) =>
+    limit(g) === 0
+      ? `이 스테이지는 ${GROUP_LABEL[g]} 배치 쿼터가 없습니다`
+      : `${GROUP_LABEL[g]} 쿼터 ${limit(g)}/${limit(g)} 사용 중 — 회수 후 다시 배치하세요`;
+
+  /* ---------------- 드래그 ---------------- */
+
+  const beginDrag = (spec: PlaceableSpec, source: DragSource, clientX: number, clientY: number) => {
+    dragRef.current = { spec, source, overMap: false, ghost: { x: 0, y: 0 }, preview: null };
+    setSelectedUid(null);
+    updateDrag(clientX, clientY);
+    buzz(8);
+  };
+
+  const updateDrag = (clientX: number, clientY: number) => {
+    const d = dragRef.current;
+    if (!d || !cam) return;
+    const f = toCss(clientX, clientY);
+    // 손가락이 맵 위에 있을 때만 설치 미리보기 (도크로 내리면 취소)
+    const overMap = f.y <= cam.cssH && f.y >= -60 && f.x >= -24 && f.x <= cam.cssW + 24;
+    const ghost = cssToWorld(cam, { x: f.x, y: f.y - DRAG_GHOST_OFFSET_Y });
+    const others = d.source.type === "MOVE" ? placements.filter((p) => p.uid !== (d.source as { uid: string }).uid) : placements;
+    const preview = overMap ? previewPlacement(map, d.spec, ghost, others) : null;
+    if (preview && d.preview && d.preview.valid && !preview.valid) buzz(5);
+    dragRef.current = { ...d, overMap, ghost, preview };
+    const valid = preview ? preview.valid : null;
+    setDragUi((prev) => (prev && prev.overMap === overMap && prev.valid === valid ? prev : { name: d.spec.name, overMap, valid }));
+  };
+
+  const endDrag = (cancelled: boolean) => {
+    const d = dragRef.current;
+    dragRef.current = null;
+    setDragUi(null);
+    setArmed(null);
+    if (!d || cancelled || !d.overMap || !d.preview) return;
+    const pv = d.preview;
+    const t = nowSec();
+    if (!pv.valid) {
+      fxRef.current.push({ kind: "INVALID", pos: pv.position, t0: t });
+      toast.show(INVALID_TEXT[pv.reason ?? "OVERLAP"]);
+      buzz([16, 40, 16]);
+      return;
+    }
+    const patch = { position: pv.position, rotation: pv.rotation, mode: pv.mode, spanEnd: pv.spanEnd };
+    let uid: string;
+    if (d.source.type === "DOCK") {
+      if (remaining(d.spec.group) <= 0) {
+        toast.show(shortageText(d.spec.group));
+        return;
+      }
+      uid = newUid();
+      commit([...placements, { uid, ref: d.spec.ref, ...patch }]);
+    } else {
+      uid = d.source.uid;
+      commit(placements.map((p) => (p.uid === uid ? { ...p, ...patch } : p)));
+    }
+    spawnTimesRef.current.set(uid, t);
+    fxRef.current.push({ kind: "PLACE", pos: visualCenter({ uid, ref: d.spec.ref, ...patch }), t0: t });
+    buzz(14);
+  };
+
+  /* ---------------- 도크 입력 ---------------- */
+
+  const dockPointerDown = (item: DockItem) => (e: ReactPointerEvent<HTMLButtonElement>) => {
+    if (!editable || (e.pointerType === "mouse" && e.button !== 0)) return;
+    pressRef.current = {
+      kind: "DOCK",
+      pointerId: e.pointerId,
+      item,
+      start: { x: e.clientX, y: e.clientY },
+      lastX: e.clientX,
+      dragging: false,
+      moved: false,
+    };
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  };
+
+  const dockPointerMove = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    const pr = pressRef.current;
+    if (!pr || pr.kind !== "DOCK" || pr.pointerId !== e.pointerId) return;
+    if (!pr.dragging) {
+      const k = screenScale();
+      const dx = (e.clientX - pr.start.x) / k;
+      const dy = (pr.start.y - e.clientY) / k;
+      if (dy > DRAG_START_PX && dy > Math.abs(dx) * 0.8) {
+        if (remaining(pr.item.spec.group) <= 0) {
+          toast.show(shortageText(pr.item.spec.group));
+          pressRef.current = null;
+          return;
+        }
+        pr.dragging = true;
+        setArmed(null);
+        beginDrag(pr.item.spec, { type: "DOCK" }, e.clientX, e.clientY);
+        return;
+      }
+      if (Math.abs(dx) > DRAG_START_PX || Math.abs(dy) > DRAG_START_PX) pr.moved = true;
+      // 마우스는 네이티브 터치 팬이 없으므로 가로 드래그로 직접 스크롤
+      if (e.pointerType === "mouse" && pr.moved && dockScrollRef.current) dockScrollRef.current.scrollLeft -= e.clientX - pr.lastX;
+      pr.lastX = e.clientX;
+      return;
+    }
+    updateDrag(e.clientX, e.clientY);
+  };
+
+  const dockPointerUp = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    const pr = pressRef.current;
+    if (!pr || pr.kind !== "DOCK" || pr.pointerId !== e.pointerId) return;
+    pressRef.current = null;
+    if (pr.dragging) {
+      endDrag(false);
+      return;
+    }
+    if (pr.moved) return;
+    // 탭: 무장 토글 → 맵을 터치한 채 끌어 배치
+    const spec = pr.item.spec;
+    if (armed?.source.type === "DOCK" && armed.spec.key === spec.key) {
+      setArmed(null);
+      return;
+    }
+    if (remaining(spec.group) <= 0) {
+      toast.show(shortageText(spec.group));
+      return;
+    }
+    setSelectedUid(null);
+    setArmed({ spec, source: { type: "DOCK" } });
+    buzz(6);
+  };
+
+  const dockPointerCancel = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    const pr = pressRef.current;
+    if (!pr || pr.pointerId !== e.pointerId) return;
+    pressRef.current = null;
+    if (pr.kind === "DOCK" && pr.dragging) endDrag(true);
+  };
+
+  /* ---------------- 캔버스 입력 ---------------- */
+
+  const canvasPointerDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (!editable || !cam || (e.pointerType === "mouse" && e.button !== 0)) return;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    if (armed) {
+      if (armed.source.type === "DOCK" && remaining(armed.spec.group) <= 0) {
+        toast.show(shortageText(armed.spec.group));
+        setArmed(null);
+        return;
+      }
+      pressRef.current = { kind: "CANVAS_ARMED", pointerId: e.pointerId };
+      beginDrag(armed.spec, armed.source, e.clientX, e.clientY);
+      return;
+    }
+    const w = cssToWorld(cam, toCss(e.clientX, e.clientY));
+    const hit = hitTest(placements, w, 14 / cam.scale);
+    pressRef.current = { kind: "CANVAS", pointerId: e.pointerId, hitUid: hit?.uid ?? null, start: { x: e.clientX, y: e.clientY }, dragging: false };
+  };
+
+  const canvasPointerMove = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    const pr = pressRef.current;
+    if (!pr || pr.pointerId !== e.pointerId) return;
+    if (pr.kind === "CANVAS" && !pr.dragging && pr.hitUid) {
+      const k = screenScale();
+      if (Math.hypot(e.clientX - pr.start.x, e.clientY - pr.start.y) / k > DRAG_START_PX) {
+        const target = placements.find((p) => p.uid === pr.hitUid);
+        if (target) {
+          pr.dragging = true;
+          beginDrag(specOf(target.ref), { type: "MOVE", uid: target.uid }, e.clientX, e.clientY);
+        }
+      }
+      return;
+    }
+    if (pr.kind === "CANVAS_ARMED" || (pr.kind === "CANVAS" && pr.dragging)) updateDrag(e.clientX, e.clientY);
+  };
+
+  const canvasPointerUp = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    const pr = pressRef.current;
+    if (!pr || pr.pointerId !== e.pointerId) return;
+    pressRef.current = null;
+    if (pr.kind === "CANVAS_ARMED" || (pr.kind === "CANVAS" && pr.dragging)) {
+      endDrag(false);
+      return;
+    }
+    if (pr.kind === "CANVAS") setSelectedUid(pr.hitUid && pr.hitUid !== selectedUid ? pr.hitUid : null);
+  };
+
+  const canvasPointerCancel = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    const pr = pressRef.current;
+    if (!pr || pr.pointerId !== e.pointerId) return;
+    pressRef.current = null;
+    if (dragRef.current) endDrag(true);
+  };
+
+  /* ---------------- 액션 ---------------- */
+
+  const selected = placements.find((p) => p.uid === selectedUid) ?? null;
+
+  const recall = (uid: string) => {
+    const p = placements.find((x) => x.uid === uid);
+    if (!p) return;
+    fxRef.current.push({ kind: "RECALL", pos: visualCenter(p), t0: nowSec() });
+    commit(placements.filter((x) => x.uid !== uid));
+    setSelectedUid(null);
+    buzz(10);
+  };
+
+  const armMove = (uid: string) => {
+    const p = placements.find((x) => x.uid === uid);
+    if (!p) return;
+    setSelectedUid(null);
+    setArmed({ spec: specOf(p.ref), source: { type: "MOVE", uid } });
+  };
+
+  const switchTestMap = (id: MapId) => {
+    dragRef.current = null;
+    pressRef.current = null;
+    setDragUi(null);
+    setArmed(null);
+    setSelectedUid(null);
+    setTestMapId(id === stage.mapId ? null : id);
+  };
+
+  const startBattle = () => {
+    if (placements.length === 0) {
+      toast.show("최소 1기 이상 배치하세요");
+      return;
+    }
+    if (!isTestMap) saveDeployment(stage.key, placements.map(toPlacedEntity));
+    // TODO(5단계): changeScene("BATTLE") — 같은 DungeonStage 를 mode="BATTLE" 로 심리스 전환
+    toast.show(isTestMap ? "테스트 맵 배치는 저장되지 않습니다" : "배치 저장 완료 · 전투는 다음 단계에서 연결됩니다");
+  };
+
+  const levelOf = (p: Placement): string => {
+    if (p.ref.kind === "MONSTER") return `Lv.${unitLevels[p.ref.id] ?? 1}`;
+    if (p.ref.kind === "TRAP") return `Lv.${trapLevels[p.ref.id] ?? 1}`;
+    return stage.difficulty === "ADVANCED" ? "고급 x1.8" : "챕터 보스";
+  };
+
+  const quotaGroups = QUOTA_GROUPS.filter((g) => limit(g) > 0);
+  const dragging = dragUi !== null;
+
+  /* ---------------- 렌더 ---------------- */
+
+  return (
+    <div className="absolute inset-0 flex flex-col overflow-hidden bg-abyss">
+      {/* ── 상단 10% ── */}
+      <header className="relative z-20 flex h-[10%] shrink-0 flex-col justify-center gap-1 border-b border-amber-900/40 bg-gradient-to-b from-black/90 to-black/50 px-2">
+        <div className="flex items-center gap-1.5">
+          <GameButton
+            className="h-7 shrink-0 px-2 text-[11px]"
+            onClick={() => changeScene("BARRACKS")}
+            disabled={!editable}
+          >
+            <ChevronLeft className="-ml-0.5 size-3.5" /> 병영으로
+          </GameButton>
+          <div className="min-w-0 flex-1 truncate text-[14px] font-extrabold tracking-tight text-bone">
+            <span className={stage.difficulty === "ADVANCED" ? "text-red-300" : "text-amber-200"}>{stage.label}</span>
+            <span className="mx-1 text-ash">·</span>
+            {map.name}
+            {isTestMap ? <span className="ml-1 rounded bg-fuchsia-800/80 px-1 text-[9px] font-black text-fuchsia-100">TEST</span> : null}
+          </div>
+          {stage.isBossStage ? (
+            <span className="flex shrink-0 items-center gap-0.5 rounded-md border border-yellow-400/70 bg-yellow-950/70 px-1.5 py-0.5 text-[10px] font-black text-yellow-200">
+              <Crown className="size-3" /> 보스전
+            </span>
+          ) : null}
+        </div>
+        <div className="flex items-center gap-1 overflow-hidden">
+          <span className="shrink-0 text-[9px] font-bold text-ash">남은 쿼터</span>
+          {quotaGroups.map((g) => (
+            <span
+              key={g}
+              className={cx(
+                "shrink-0 rounded border px-1 py-px font-mono text-[9.5px] font-bold tabular-nums",
+                GROUP_CHIP[g],
+                remaining(g) === 0 && "opacity-45",
+              )}
+            >
+              {GROUP_LABEL[g]} {remaining(g)}/{limit(g)}
+            </span>
+          ))}
+        </div>
+      </header>
+
+      {/* ── 중앙 68%: Canvas ── */}
+      <div ref={wrapRef} className="relative h-[68%] shrink-0 overflow-hidden">
+        <canvas
+          ref={canvasRef}
+          className="absolute top-0 left-0 block touch-none"
+          onPointerDown={canvasPointerDown}
+          onPointerMove={canvasPointerMove}
+          onPointerUp={canvasPointerUp}
+          onPointerCancel={canvasPointerCancel}
+        />
+
+        {/* 개발 확인용 맵 전환 — 5단계 전 제거 예정 */}
+        <div className="absolute top-1.5 left-1.5 z-10 flex items-center gap-0.5 rounded-md border border-fuchsia-500/50 bg-black/75 p-0.5">
+          <span className="px-1 text-[8px] font-black text-fuchsia-300">DEV 맵</span>
+          {MAP_IDS.map((id, i) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => switchTestMap(id)}
+              className={cx(
+                "h-5 w-5 rounded text-[10px] font-black",
+                id === mapId ? "bg-fuchsia-600 text-white" : "bg-stone-800 text-stone-300 active:bg-stone-700",
+              )}
+            >
+              {i + 1}
+            </button>
+          ))}
+        </div>
+
+        {/* 무장 안내 */}
+        {armed && !dragging ? (
+          <div className="absolute inset-x-2 bottom-2 z-10 flex animate-pop-in items-center gap-2 rounded-lg border border-amber-400/60 bg-black/85 py-1.5 pr-1.5 pl-2.5 shadow-[0_0_16px_rgb(240_162_58/0.3)]">
+            <Move className="size-4 shrink-0 text-amber-300" />
+            <p className="min-w-0 flex-1 text-[11px] leading-tight font-bold text-amber-100">
+              <span className="text-amber-300">{armed.spec.name}</span>{" "}
+              {armed.source.type === "MOVE" ? "— 새 위치를 터치한 채 끌어 놓으세요" : "— 맵을 터치한 채 끌어 배치"}
+            </p>
+            <GameButton className="h-7 px-2 text-[11px]" onClick={() => setArmed(null)}>
+              취소
+            </GameButton>
+          </div>
+        ) : null}
+
+        {/* 드래그 상태 배지 */}
+        {dragUi?.overMap ? (
+          <div
+            className={cx(
+              "pointer-events-none absolute top-1.5 right-1.5 z-10 rounded-md border px-1.5 py-0.5 text-[10px] font-black",
+              dragUi.valid ? "border-teal-300/60 bg-teal-950/80 text-teal-100" : "border-red-400/70 bg-red-950/80 text-red-100",
+            )}
+          >
+            {dragUi.valid ? "설치 가능" : "설치 불가"}
+          </div>
+        ) : null}
+
+        {/* 배치 개체 미니 팝업 */}
+        {selected && cam && editable ? (
+          <EntityPopup
+            placement={selected}
+            cam={cam}
+            level={levelOf(selected)}
+            difficulty={stage.difficulty}
+            unitLevel={selected.ref.kind === "MONSTER" ? (unitLevels[selected.ref.id] ?? 1) : 1}
+            trapLevel={selected.ref.kind === "TRAP" ? (trapLevels[selected.ref.id] ?? 1) : 1}
+            onMove={() => armMove(selected.uid)}
+            onRecall={() => recall(selected.uid)}
+            onClose={() => setSelectedUid(null)}
+          />
+        ) : null}
+      </div>
+
+      {/* ── 하단 22%: 도크 ── */}
+      <footer className="relative z-20 flex h-[22%] shrink-0 flex-col border-t border-amber-900/50 bg-gradient-to-t from-black to-[#0f0d12]">
+        <div className="flex h-5 shrink-0 items-center justify-between px-2.5 text-[9.5px] font-bold">
+          <span className={dragging ? "text-amber-300" : "text-ash"}>
+            {dragging
+              ? dragUi?.overMap
+                ? `${dragUi.name} — 손을 떼면 설치`
+                : "도크로 내려 놓으면 취소"
+              : "카드를 위로 끌어 배치 · 탭하면 선택 · 배치된 개체 탭 → 이동/회수"}
+          </span>
+          <span className="font-mono text-stone-500 tabular-nums">{placements.length}기 배치</span>
+        </div>
+
+        <div className="flex min-h-0 flex-1 gap-1.5 px-1.5 pb-2">
+          <div
+            ref={dockScrollRef}
+            className={cx(
+              "dock-scroll relative flex min-w-0 flex-1 items-stretch gap-1 overflow-x-auto overflow-y-hidden rounded-lg border bg-black/40 p-1 transition-colors",
+              dragging && !dragUi?.overMap ? "border-red-500/70 bg-red-950/30" : "border-stone-800",
+            )}
+            style={{ touchAction: "pan-x" }}
+          >
+            {sections.map(({ group, items: groupItems }) => (
+              <div key={group} className="flex shrink-0 items-stretch gap-1">
+                <QuotaPill group={group} remaining={remaining(group)} limit={limit(group)} />
+                {groupItems.map((item) => (
+                  <DockCard
+                    key={item.spec.key}
+                    item={item}
+                    disabled={remaining(group) <= 0}
+                    remaining={remaining(group)}
+                    total={limit(group)}
+                    armed={armed?.source.type === "DOCK" && armed.spec.key === item.spec.key}
+                    onPointerDown={dockPointerDown(item)}
+                    onPointerMove={dockPointerMove}
+                    onPointerUp={dockPointerUp}
+                    onPointerCancel={dockPointerCancel}
+                  />
+                ))}
+              </div>
+            ))}
+          </div>
+
+          <GameButton
+            variant="primary"
+            className="h-full w-[74px] shrink-0 flex-col gap-0.5 text-[13px] leading-tight"
+            onClick={startBattle}
+            disabled={!editable}
+          >
+            <Swords className="size-5" />
+            전투
+            <br />
+            시작
+          </GameButton>
+        </div>
+      </footer>
+
+      {toast.node}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 도크 카드                                                            */
+/* ------------------------------------------------------------------ */
+
+function iconOf(ref: PlaceableRef) {
+  if (ref.kind === "MONSTER") return MONSTER_ICON[ref.id];
+  if (ref.kind === "TRAP") return TRAP_ICON[ref.id];
+  return ALLY_BOSS_ICON[ref.id];
+}
+
+function QuotaPill({ group, remaining, limit }: { group: QuotaGroup; remaining: number; limit: number }) {
+  return (
+    <div
+      className={cx(
+        "flex w-[30px] shrink-0 flex-col items-center justify-center gap-1 rounded-md border text-center",
+        GROUP_CHIP[group],
+        limit === 0 && "opacity-40",
+      )}
+    >
+      <span className="text-[9px] leading-none font-black">{GROUP_LABEL[group]}</span>
+      <span className="font-mono text-[10px] leading-none font-black tabular-nums">
+        {remaining}/{limit}
+      </span>
+    </div>
+  );
+}
+
+function DockCard({
+  item,
+  disabled,
+  remaining,
+  total,
+  armed,
+  onPointerDown,
+  onPointerMove,
+  onPointerUp,
+  onPointerCancel,
+}: {
+  item: DockItem;
+  disabled: boolean;
+  remaining: number;
+  total: number;
+  armed: boolean;
+  onPointerDown: (e: ReactPointerEvent<HTMLButtonElement>) => void;
+  onPointerMove: (e: ReactPointerEvent<HTMLButtonElement>) => void;
+  onPointerUp: (e: ReactPointerEvent<HTMLButtonElement>) => void;
+  onPointerCancel: (e: ReactPointerEvent<HTMLButtonElement>) => void;
+}) {
+  const { spec, ref } = item;
+  const Icon = iconOf(ref);
+  const boss = spec.group === "boss";
+  const tier = spec.group !== "trap" && spec.group !== "boss" ? spec.group : undefined;
+  return (
+    <button
+      type="button"
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerCancel}
+      onContextMenu={(e) => e.preventDefault()}
+      style={{ touchAction: "pan-x" }}
+      className={cx(
+        "relative flex w-[60px] shrink-0 flex-col items-center justify-between rounded-lg border px-0.5 pt-1 pb-0.5 transition-[transform,opacity] duration-100",
+        boss
+          ? "border-yellow-300/90 bg-gradient-to-b from-yellow-700/60 via-amber-900/60 to-stone-950 shadow-[0_0_12px_rgb(250_204_21/0.4)]"
+          : "border-stone-700/80 bg-gradient-to-b from-stone-800/80 to-stone-950",
+        armed && "-translate-y-1 border-amber-300 shadow-[0_0_14px_rgb(251_191_36/0.6)]",
+        disabled && "opacity-40 grayscale",
+      )}
+    >
+      {boss ? (
+        <span className="absolute -top-px left-1/2 -translate-x-1/2 rounded-b bg-yellow-400 px-1 text-[8px] leading-tight font-black whitespace-nowrap text-yellow-950">
+          보스 {remaining}/{total}
+        </span>
+      ) : null}
+      <Token
+        icon={Icon}
+        tier={tier}
+        tone={boss ? "boss" : spec.group === "trap" ? "trap" : undefined}
+        size="sm"
+        className={cx(boss && "mt-1.5 border-yellow-300 from-yellow-700/80")}
+      />
+      <span className="w-full truncate text-center text-[9.5px] leading-tight font-bold text-bone">{spec.name}</span>
+      <span className="flex w-full items-center justify-between px-0.5 text-[8px] leading-none font-bold">
+        <span className={tier ? TIER_STYLE[tier].text : boss ? "text-yellow-200" : "text-orange-300"}>
+          {item.level !== null ? `Lv.${item.level}` : "무료"}
+        </span>
+        <span className="text-stone-400">{ZONE_LABEL[spec.zone]}</span>
+      </span>
+    </button>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 스펙 미니 팝업                                                       */
+/* ------------------------------------------------------------------ */
+
+const POPUP_W = 184;
+
+function EntityPopup({
+  placement,
+  cam,
+  level,
+  difficulty,
+  unitLevel,
+  trapLevel,
+  onMove,
+  onRecall,
+  onClose,
+}: {
+  placement: Placement;
+  cam: Camera;
+  level: string;
+  difficulty: "NORMAL" | "ADVANCED";
+  unitLevel: number;
+  trapLevel: number;
+  onMove: () => void;
+  onRecall: () => void;
+  onClose: () => void;
+}) {
+  const spec = specOf(placement.ref);
+  const ref = placement.ref;
+  const c = worldToCss(cam, visualCenter(placement));
+  const r = spec.footprint * spec.spriteScale * cam.scale;
+  const above = c.y > 150;
+  const left = Math.min(Math.max(4, c.x - POPUP_W / 2), cam.cssW - POPUP_W - 4);
+
+  let stats: [string, string][] = [];
+  let tag = "";
+  let desc = "";
+  if (ref.kind === "MONSTER") {
+    const d = MONSTERS[ref.id];
+    const s = monsterStatsAt(ref.id, unitLevel);
+    stats = [
+      ["HP", fmt(s.hp)],
+      ["ATK", fmt(s.atk)],
+      ["ASPD", s.aspd.toFixed(2)],
+    ];
+    tag = `${TIER_LABEL[d.tier]} · ${d.role}`;
+    desc = d.description;
+  } else if (ref.kind === "TRAP") {
+    const d = TRAPS[ref.id];
+    const s = trapStatsAt(ref.id, trapLevel);
+    stats = [
+      ...(s.hp !== undefined ? ([["HP", fmt(s.hp)]] as [string, string][]) : []),
+      [ref.id === "poison-gas" ? "ATK/s" : "ATK", fmt(s.atk)],
+      ...(s.aspd !== undefined ? ([["AS", s.aspd.toFixed(1)]] as [string, string][]) : []),
+    ];
+    tag = d.singleUse ? "1회성 · 자동 복구" : "터렛 · 파괴 가능";
+    desc = d.description;
+  } else {
+    const d = ALLY_BOSSES[ref.id];
+    const s = allyBossStatsAt(ref.id, difficulty);
+    stats = [
+      ["HP", fmt(s.hp)],
+      ["ATK", fmt(s.atk)],
+      ["ASPD", s.aspd.toFixed(2)],
+    ];
+    tag = d.isImmobile ? "아군 보스 · 고정" : "아군 보스 · 무료 슬롯";
+    desc = d.description;
+  }
+
+  const modeLabel = placement.mode === "WALL_SPAN" ? "벽↔벽" : ZONE_LABEL[placement.mode];
+  const tier = spec.group !== "trap" && spec.group !== "boss" ? spec.group : undefined;
+
+  return (
+    <div
+      className="panel-stone absolute z-20 animate-pop-in rounded-lg p-2"
+      style={{
+        width: POPUP_W,
+        left,
+        top: above ? c.y - r - 10 : c.y + r + 10,
+        transform: above ? "translateY(-100%)" : undefined,
+      }}
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      <div className="flex items-start gap-1.5">
+        <Token icon={iconOf(ref)} tier={tier} tone={spec.group === "boss" ? "boss" : spec.group === "trap" ? "trap" : undefined} size="sm" />
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-[12px] leading-tight font-extrabold text-bone">
+            {spec.name} <span className="text-[10px] text-amber-300">{level}</span>
+          </p>
+          <p className="truncate text-[9px] leading-tight font-bold text-ash">
+            {tag} · {modeLabel}
+          </p>
+        </div>
+        <button type="button" aria-label="닫기" className="-mt-0.5 -mr-0.5 p-0.5 text-stone-400 active:text-bone" onClick={onClose}>
+          <X className="size-3.5" />
+        </button>
+      </div>
+      <div className="mt-1.5 grid grid-cols-3 gap-0.5">
+        {stats.map(([k, v]) => (
+          <div key={k} className="rounded bg-black/40 px-1 py-0.5 text-center">
+            <p className="text-[8px] leading-none font-bold text-ash">{k}</p>
+            <p className="font-mono text-[10.5px] leading-tight font-bold text-bone tabular-nums">{v}</p>
+          </div>
+        ))}
+      </div>
+      <p className="mt-1 font-mono text-[9px] text-stone-400">
+        R {radiiText(spec)} <span className="text-stone-600">(fp-감지-공격-광역)</span>
+      </p>
+      <p className="mt-0.5 line-clamp-2 text-[9.5px] leading-snug text-stone-300">{desc}</p>
+      <div className="mt-1.5 flex gap-1">
+        <GameButton className="h-7 flex-1 text-[11px]" onClick={onMove}>
+          <Move className="size-3.5" /> 이동
+        </GameButton>
+        <GameButton variant="danger" className="h-7 flex-1 text-[11px]" onClick={onRecall}>
+          <Undo2 className="size-3.5" /> 회수
+        </GameButton>
+      </div>
+    </div>
+  );
+}

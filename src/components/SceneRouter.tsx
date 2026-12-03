@@ -7,6 +7,7 @@
 
 import { useGameStore } from "@/store/useGameStore";
 
+import { DungeonStage } from "./DungeonStage";
 import { BarracksScene } from "./scenes/BarracksScene";
 import { LoadingScene } from "./scenes/LoadingScene";
 import { PendingScene } from "./scenes/PendingScene";
@@ -25,6 +26,7 @@ export function SceneRouter() {
     case "BARRACKS":
       return <BarracksScene />;
     case "DEPLOY":
+      return <DungeonStage mode="DEPLOY" />;
     case "BATTLE":
     case "RESULT":
       return <PendingScene scene={scene} />;
