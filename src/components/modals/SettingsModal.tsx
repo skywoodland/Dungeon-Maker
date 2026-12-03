@@ -1,11 +1,12 @@
 "use client";
 
-import { AudioLines, AudioWaveform, Download, Settings, Share2, Trash2, Vibrate, Volume2, VolumeX } from "lucide-react";
+import { AudioLines, AudioWaveform, Download, Lightbulb, Settings, Share2, Trash2, Vibrate, Volume2, VolumeX } from "lucide-react";
 import { useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { playSfx, syncSoundSettings } from "@/engine/sound";
 import { BGM_CREDITS } from "@/engine/bgm";
 import { canPromptInstall, isIos, isStandalone, promptInstall, shareGame, subscribeInstall } from "@/engine/pwa";
+import { hasTipsOff, resetTips } from "@/data/placementTips";
 import { useGameStore } from "@/store/useGameStore";
 
 import { GameButton, cx } from "../ui/GameUI";
@@ -87,6 +88,28 @@ function AppRow() {
   );
 }
 
+/** 배치 도움말 — 카드별 '다시 보지 않기'를 한 번에 되돌린다 */
+function TipsRow() {
+  const [off, setOff] = useState(() => hasTipsOff());
+  return (
+    <Row icon={<Lightbulb className="size-4" />} label="배치 도움말">
+      {off ? (
+        <GameButton
+          className="h-7 px-2 text-[11px]"
+          onClick={() => {
+            resetTips();
+            setOff(false);
+          }}
+        >
+          다시 보기
+        </GameButton>
+      ) : (
+        <span className="text-[11px] font-bold text-stone-400">모든 카드 표시 중</span>
+      )}
+    </Row>
+  );
+}
+
 export function SettingsModal() {
   const settings = useGameStore((s) => s.settings);
   const updateSettings = useGameStore((s) => s.updateSettings);
@@ -122,6 +145,8 @@ export function SettingsModal() {
         <Row icon={<Vibrate className="size-4" />} label="진동">
           <Toggle label="진동" on={settings.vibration} onChange={(vibration) => updateSettings({ vibration })} />
         </Row>
+
+        <TipsRow />
 
         <AppRow />
 
