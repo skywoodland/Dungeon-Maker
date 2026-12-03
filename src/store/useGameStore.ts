@@ -220,6 +220,11 @@ export interface GameState extends SaveFields {
 /* 초기 세이브                                                           */
 /* ------------------------------------------------------------------ */
 
+/** 객체가 아니거나 배열이면 빈 객체로 — 손상된 세이브 방어 */
+function asRecord(v: unknown): Record<string, never> {
+  return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, never>) : {};
+}
+
 export function createInitialSave(now: string = new Date().toISOString()): SaveFields {
   const unitLevels: SaveData["unitLevels"] = {};
   for (const id of MONSTER_IDS) if (MONSTERS[id].unlock.kind === "INITIAL") unitLevels[id] = 1;
@@ -379,10 +384,22 @@ export const useGameStore = create<GameState>()(
 
         hydrate: async () => {
           if (get().hydrated) return;
-          await useGameStore.persist.rehydrate();
-          // 데이터 테이블 변경으로 새로 충족된 해금 보정 (알림 없이)
-          const synced = syncUnlocks(pickSave(get()));
-          set({ unitLevels: synced.unitLevels, trapLevels: synced.trapLevels, hydrated: true });
+          try {
+            await useGameStore.persist.rehydrate();
+            // 데이터 테이블 변경으로 새로 충족된 해금 보정 (알림 없이)
+            const synced = syncUnlocks(pickSave(get()));
+            set({ unitLevels: synced.unitLevels, trapLevels: synced.trapLevels, hydrated: true });
+          } catch (err) {
+            // 세이브를 읽다 실패해도 로딩 화면에 갇히지 않도록 — 원본은 백업 키에 보관 후 새 세이브로 시작
+            console.error("세이브 불러오기 실패", err);
+            try {
+              const raw = localStorage.getItem(SAVE_STORAGE_KEY);
+              if (raw) localStorage.setItem(`${SAVE_STORAGE_KEY}_backup`, raw);
+            } catch {
+              /* 저장소 접근 불가 */
+            }
+            set({ ...createInitialSave(), hydrated: true });
+          }
         },
 
         hasProgress: () => {
@@ -633,9 +650,13 @@ export const useGameStore = create<GameState>()(
           ...current,
           ...base,
           ...p,
-          unitLevels: { ...base.unitLevels, ...p.unitLevels },
-          trapLevels: { ...base.trapLevels, ...p.trapLevels },
-          settings: { ...base.settings, ...p.settings },
+          gold: Number.isFinite(p.gold) ? p.gold! : base.gold,
+          magicStone: Number.isFinite(p.magicStone) ? p.magicStone! : base.magicStone,
+          unitLevels: { ...base.unitLevels, ...asRecord(p.unitLevels) },
+          trapLevels: { ...base.trapLevels, ...asRecord(p.trapLevels) },
+          stageRecords: asRecord(p.stageRecords) as SaveFields["stageRecords"],
+          lastDeployments: asRecord(p.lastDeployments) as SaveFields["lastDeployments"],
+          settings: { ...base.settings, ...asRecord(p.settings) },
           awakenedUnits: Array.isArray(p.awakenedUnits) ? p.awakenedUnits : [],
           seenStoryCards: Array.isArray(p.seenStoryCards) ? p.seenStoryCards : [],
         };
