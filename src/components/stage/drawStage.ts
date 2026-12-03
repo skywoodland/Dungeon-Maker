@@ -28,9 +28,24 @@ import { drawSprite } from "./sprites";
 /** 화면에 보여 줄 월드 범위 (가로형 맵 전체 + 약간의 여백) */
 export const WORLD_VIEW = { x0: -4, y0: -4, x1: MAP_WIDTH + 4, y1: MAP_HEIGHT + 4 };
 
+/** 확대/이동 상태 — zoom 1 = 맵 전체 맞춤, (cx, cy) = 화면 중앙의 월드 좌표 */
+export interface CameraView {
+  zoom: number;
+  cx?: number;
+  cy?: number;
+}
+
+export const MIN_ZOOM = 1;
+export const MAX_ZOOM = 2.6;
+
 export interface Camera {
   /** CSS px / world px */
   scale: number;
+  /** 맞춤 대비 확대 배율 */
+  zoom: number;
+  /** 화면 중앙의 월드 좌표 (클램핑 후) */
+  cx: number;
+  cy: number;
   offX: number;
   offY: number;
   /** 백버퍼 px / CSS px (뷰포트 transform scale x devicePixelRatio) */
@@ -39,18 +54,28 @@ export interface Camera {
   cssH: number;
 }
 
-export function makeCamera(cssW: number, cssH: number, pxRatio: number): Camera {
-  const vw = WORLD_VIEW.x1 - WORLD_VIEW.x0;
-  const vh = WORLD_VIEW.y1 - WORLD_VIEW.y0;
-  const scale = Math.min(cssW / vw, cssH / vh);
-  return {
-    scale,
-    offX: (cssW - vw * scale) / 2 - WORLD_VIEW.x0 * scale,
-    offY: (cssH - vh * scale) / 2 - WORLD_VIEW.y0 * scale,
-    pxRatio,
-    cssW,
-    cssH,
-  };
+export function makeCamera(cssW: number, cssH: number, pxRatio: number, view?: CameraView): Camera {
+  const { x0, y0, x1, y1 } = WORLD_VIEW;
+  const base = Math.min(cssW / (x1 - x0), cssH / (y1 - y0));
+  const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, view?.zoom ?? 1));
+  const scale = base * zoom;
+  // 보이는 월드 범위가 맵보다 작으면 맵 밖으로 나가지 않게, 크면 가운데 정렬
+  const fit = (c: number | undefined, half: number, lo: number, hi: number) =>
+    hi - lo <= half * 2 ? (lo + hi) / 2 : Math.min(hi - half, Math.max(lo + half, c ?? (lo + hi) / 2));
+  const cx = fit(view?.cx, cssW / scale / 2, x0, x1);
+  const cy = fit(view?.cy, cssH / scale / 2, y0, y1);
+  return { scale, zoom, cx, cy, offX: cssW / 2 - cx * scale, offY: cssH / 2 - cy * scale, pxRatio, cssW, cssH };
+}
+
+/** 화면 점(css)을 고정한 채 배율을 바꾼 카메라 */
+export function zoomAround(cam: Camera, zoom: number, anchorCss: Vec2, anchorWorld: Vec2 = cssToWorld(cam, anchorCss)): Camera {
+  const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom));
+  const scale = (cam.scale / cam.zoom) * z;
+  return makeCamera(cam.cssW, cam.cssH, cam.pxRatio, {
+    zoom: z,
+    cx: anchorWorld.x - (anchorCss.x - cam.cssW / 2) / scale,
+    cy: anchorWorld.y - (anchorCss.y - cam.cssH / 2) / scale,
+  });
 }
 
 export const worldToCss = (cam: Camera, p: Vec2): Vec2 => ({ x: p.x * cam.scale + cam.offX, y: p.y * cam.scale + cam.offY });
@@ -115,18 +140,23 @@ function wallPath(map: MapDef): Path2D {
   return path;
 }
 
-function renderTerrain(map: MapDef, cam: Camera, bw: number, bh: number): HTMLCanvasElement {
+/** 지형 캐시가 덮는 월드 범위 (맞춤 화면의 좌우 여백까지) */
+const TERRAIN_EXT = { x0: -170, y0: -60, x1: MAP_WIDTH + 170, y1: MAP_HEIGHT + 60 };
+/** 지형 캐시 최대 픽셀 수 (모바일 캔버스 한도 보호) */
+const TERRAIN_MAX_PX = 7_000_000;
+
+/** 월드 전체 지형을 rs(백버퍼 px / 월드 px) 해상도로 1회 렌더 — 확대/이동은 drawImage 변환으로 처리 */
+function renderTerrain(map: MapDef, rs: number): HTMLCanvasElement {
+  const ext = TERRAIN_EXT;
   const c = document.createElement("canvas");
-  c.width = bw;
-  c.height = bh;
+  c.width = Math.ceil((ext.x1 - ext.x0) * rs);
+  c.height = Math.ceil((ext.y1 - ext.y0) * rs);
   const ctx = c.getContext("2d")!;
-  const k = cam.pxRatio;
 
   // 암반 배경 (캔버스 전체)
   ctx.fillStyle = "#121016";
-  ctx.fillRect(0, 0, bw, bh);
-  ctx.setTransform(k * cam.scale, 0, 0, k * cam.scale, k * cam.offX, k * cam.offY);
-  const ext = { x0: -cam.offX / cam.scale, y0: -cam.offY / cam.scale, x1: (cam.cssW - cam.offX) / cam.scale, y1: (cam.cssH - cam.offY) / cam.scale };
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.setTransform(rs, 0, 0, rs, -ext.x0 * rs, -ext.y0 * rs);
 
   let seed = map.chapter * 7919;
   for (const ch of map.id) seed = (seed * 31 + ch.charCodeAt(0)) >>> 0;
@@ -284,18 +314,22 @@ export function drawBackdrop(
 ) {
   const bw = ctx.canvas.width;
   const bh = ctx.canvas.height;
-  const key = `${map.id}:${bw}x${bh}:${cam.scale.toFixed(4)}`;
-  if (!cache.terrain || cache.terrain.key !== key) cache.terrain = { key, canvas: renderTerrain(map, cam, bw, bh) };
-
   const k = cam.pxRatio;
+  // 해상도는 12% 단위로 양자화 — 핀치 중에는 기존 캐시를 늘려 쓰고, 단계가 바뀔 때만 다시 그린다
+  const ext = TERRAIN_EXT;
+  const cap = Math.sqrt(TERRAIN_MAX_PX / ((ext.x1 - ext.x0) * (ext.y1 - ext.y0)));
+  const step = Math.round(Math.log(Math.min(cap, cam.scale * k)) / Math.log(1.12));
+  const key = `${map.id}:${step}`;
+  if (!cache.terrain || cache.terrain.key !== key) cache.terrain = { key, canvas: renderTerrain(map, Math.min(cap, Math.pow(1.12, step))) };
+
   const sx = shake ? shake.x * cam.scale * k : 0;
   const sy = shake ? shake.y * cam.scale * k : 0;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  if (sx || sy) {
-    ctx.fillStyle = "#050406";
-    ctx.fillRect(0, 0, bw, bh);
-  }
-  ctx.drawImage(cache.terrain.canvas, sx, sy);
+  ctx.fillStyle = "#121016";
+  ctx.fillRect(0, 0, bw, bh);
+  const img = cache.terrain.canvas;
+  const ws = cam.scale * k; // 백버퍼 px / 월드 px
+  ctx.drawImage(img, k * cam.offX + ext.x0 * ws + sx, k * cam.offY + ext.y0 * ws + sy, (ext.x1 - ext.x0) * ws, (ext.y1 - ext.y0) * ws);
   ctx.setTransform(k * cam.scale, 0, 0, k * cam.scale, k * cam.offX + sx, k * cam.offY + sy);
 
   drawEntrances(ctx, map, t);

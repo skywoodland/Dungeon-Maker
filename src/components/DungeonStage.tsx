@@ -23,8 +23,8 @@
  * - 배치된 개체 탭 → 스펙 미니 팝업 [이동 / 회수], 탭한 채 끌면 바로 이동
  */
 
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Crown, Flag, Gem, Hammer, Lightbulb, ListOrdered, Move, PackageOpen, Pause, Play, RotateCcw, Settings, Skull, Swords, Trophy, Undo2, X } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Crown, Flag, Gem, Hammer, Lightbulb, ListOrdered, Maximize, Move, PackageOpen, Pause, Play, RotateCcw, Settings, Skull, Swords, Trophy, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
 
 import {
   ALLY_BOSSES,
@@ -84,7 +84,7 @@ import type { BattleSpeed, UnitTier, Vec2 } from "@/types/game";
 
 import { drawBattle } from "./stage/drawBattle";
 import { ResultOverlay } from "./stage/ResultOverlay";
-import { cssToWorld, drawEditOverlay, drawStage, makeCamera, pruneFx, worldToCss, type Camera, type DragView, type Fx, type StageView, type TerrainCache } from "./stage/drawStage";
+import { MAX_ZOOM, MIN_ZOOM, cssToWorld, drawEditOverlay, drawStage, makeCamera, pruneFx, worldToCss, zoomAround, type Camera, type CameraView, type DragView, type Fx, type StageView, type TerrainCache } from "./stage/drawStage";
 import { ALLY_BOSS_ICON, MONSTER_ICON, TRAP_ICON, Token } from "./ui/EntityIcon";
 import { GameButton, TIER_LABEL, TIER_STYLE, cx, fmt, useToast } from "./ui/GameUI";
 import { ZONE_LABEL, radiiText } from "./ui/labels";
@@ -199,7 +199,7 @@ interface DragState {
 
 type Press =
   | { kind: "DOCK"; pointerId: number; item: DockItem; start: Vec2; lastX: number; dragging: boolean; moved: boolean }
-  | { kind: "CANVAS"; pointerId: number; hitUid: string | null; start: Vec2; dragging: boolean }
+  | { kind: "CANVAS"; pointerId: number; hitUid: string | null; start: Vec2; dragging: boolean; panning?: boolean; last?: Vec2 }
   | { kind: "CANVAS_ARMED"; pointerId: number };
 
 interface Armed {
@@ -341,6 +341,14 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
   const [armed, setArmed] = useState<Armed | null>(null);
   const [dragUi, setDragUi] = useState<{ name: string; overMap: boolean; valid: boolean | null } | null>(null);
   const [cam, setCam] = useState<Camera | null>(null);
+  /** 확대/이동 상태 (리사이즈 시에도 유지) */
+  const viewRef = useRef<CameraView>({ zoom: 1 });
+  const camRef = useRef<Camera | null>(null);
+  const applyCam = useCallback((c: Camera) => {
+    camRef.current = c;
+    viewRef.current = { zoom: c.zoom, cx: c.cx, cy: c.cy };
+    setCam(c);
+  }, []);
 
   /* ---------------- 캔버스 루프 ---------------- */
 
@@ -398,12 +406,13 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
         canvas.height = Math.round(cssH * pxRatio);
         canvas.style.width = `${cssW}px`;
         canvas.style.height = `${cssH}px`;
-        setCam(makeCamera(cssW, cssH, canvas.width / cssW));
+        applyCam(makeCamera(cssW, cssH, canvas.width / cssW, viewRef.current));
         return;
       }
 
       const f = frameRef.current;
-      if (!f?.cam) return;
+      const fcam = camRef.current ?? f?.cam;
+      if (!f || !fcam) return;
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
       const t = performance.now() / 1000;
@@ -419,7 +428,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
         : null;
       const battle = battleRef.current;
       if (f.battling && battle) {
-        drawBattle(ctx, f.cam, battle, terrainRef.current);
+        drawBattle(ctx, fcam, battle, terrainRef.current);
         // 정비 단계: 전투 화면 위에 추가 배치 미리보기
         if (f.intermission) {
           const selected = f.placements.find((p) => p.uid === f.selectedUid) ?? null;
@@ -436,11 +445,11 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
         fx: fxRef.current,
         spawnTimes: spawnTimesRef.current,
       };
-      drawStage(ctx, f.cam, view, t, terrainRef.current);
+      drawStage(ctx, fcam, view, t, terrainRef.current);
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, []);
+  }, [applyCam]);
 
   /* ---------------- 공통 헬퍼 ---------------- */
 
@@ -634,9 +643,47 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
 
   /* ---------------- 캔버스 입력 ---------------- */
 
+  /* 확대/이동: 두 손가락 핀치 · 빈 곳 드래그 · 마우스 휠 · [+ − 맞춤] 버튼 */
+  const pointersRef = useRef(new Map<number, Vec2>());
+  const pinchRef = useRef<{ dist: number; zoom: number; world: Vec2 } | null>(null);
+
+  const pinchState = () => {
+    const pts = [...pointersRef.current.values()];
+    const a = toCss(pts[0].x, pts[0].y);
+    const b = toCss(pts[1].x, pts[1].y);
+    return { dist: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } };
+  };
+
+  const zoomBy = (factor: number, anchorCss?: Vec2) => {
+    const c = camRef.current;
+    if (!c) return;
+    applyCam(zoomAround(c, c.zoom * factor, anchorCss ?? { x: c.cssW / 2, y: c.cssH / 2 }));
+  };
+
+  const canvasWheel = (e: ReactWheelEvent<HTMLCanvasElement>) => {
+    if (dragRef.current) return;
+    zoomBy(Math.exp(-e.deltaY * 0.0015), toCss(e.clientX, e.clientY));
+  };
+
   const canvasPointerDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
-    if (!editable || !cam || (e.pointerType === "mouse" && e.button !== 0)) return;
+    if (!cam || (e.pointerType === "mouse" && e.button !== 0)) return;
     e.currentTarget.setPointerCapture?.(e.pointerId);
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointersRef.current.size === 2) {
+      // 두 번째 손가락 → 진행 중이던 탭/드래그를 취소하고 핀치 시작
+      if (dragRef.current) endDrag(true);
+      pressRef.current = null;
+      const { dist, mid } = pinchState();
+      const c = camRef.current ?? cam;
+      pinchRef.current = { dist, zoom: c.zoom, world: cssToWorld(c, mid) };
+      return;
+    }
+    if (pointersRef.current.size > 2) return;
+    if (!editable) {
+      // 전투 중: 빈 곳 드래그로 이동만
+      pressRef.current = { kind: "CANVAS", pointerId: e.pointerId, hitUid: null, start: { x: e.clientX, y: e.clientY }, dragging: false };
+      return;
+    }
     if (armed) {
       if (armed.source.type === "DOCK" && remaining(armed.spec.group) <= 0) {
         toast.show(shortageText(armed.spec.group));
@@ -658,8 +705,33 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
   };
 
   const canvasPointerMove = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (pointersRef.current.has(e.pointerId)) pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const pinch = pinchRef.current;
+    if (pinch && pointersRef.current.size >= 2) {
+      const c = camRef.current;
+      if (!c) return;
+      const { dist, mid } = pinchState();
+      applyCam(zoomAround(c, pinch.zoom * (dist / pinch.dist), mid, pinch.world));
+      return;
+    }
     const pr = pressRef.current;
     if (!pr || pr.pointerId !== e.pointerId) return;
+    if (pr.kind === "CANVAS" && !pr.hitUid && !pr.dragging) {
+      // 빈 곳 드래그 → 화면 이동
+      const k = screenScale();
+      if (!pr.panning && Math.hypot(e.clientX - pr.start.x, e.clientY - pr.start.y) / k > DRAG_START_PX) {
+        pr.panning = true;
+        pr.last = { x: e.clientX, y: e.clientY };
+      }
+      if (pr.panning && pr.last) {
+        const c = camRef.current;
+        if (c && c.zoom > MIN_ZOOM + 1e-3) {
+          applyCam(makeCamera(c.cssW, c.cssH, c.pxRatio, { zoom: c.zoom, cx: c.cx - (e.clientX - pr.last.x) / k / c.scale, cy: c.cy - (e.clientY - pr.last.y) / k / c.scale }));
+        }
+        pr.last = { x: e.clientX, y: e.clientY };
+      }
+      return;
+    }
     if (pr.kind === "CANVAS" && !pr.dragging && pr.hitUid) {
       // 정비 중에는 이동 불가 (탭 → 회수만)
       if (!deploying) return;
@@ -676,7 +748,13 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
     if (pr.kind === "CANVAS_ARMED" || (pr.kind === "CANVAS" && pr.dragging)) updateDrag(e.clientX, e.clientY);
   };
 
+  const releasePointer = (id: number) => {
+    pointersRef.current.delete(id);
+    if (pointersRef.current.size < 2) pinchRef.current = null;
+  };
+
   const canvasPointerUp = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    releasePointer(e.pointerId);
     const pr = pressRef.current;
     if (!pr || pr.pointerId !== e.pointerId) return;
     pressRef.current = null;
@@ -684,10 +762,11 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
       endDrag(false);
       return;
     }
-    if (pr.kind === "CANVAS") setSelectedUid(pr.hitUid && pr.hitUid !== selectedUid ? pr.hitUid : null);
+    if (pr.kind === "CANVAS" && !pr.panning && editable) setSelectedUid(pr.hitUid && pr.hitUid !== selectedUid ? pr.hitUid : null);
   };
 
   const canvasPointerCancel = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    releasePointer(e.pointerId);
     const pr = pressRef.current;
     if (!pr || pr.pointerId !== e.pointerId) return;
     pressRef.current = null;
@@ -1100,7 +1179,32 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
           onPointerMove={canvasPointerMove}
           onPointerUp={canvasPointerUp}
           onPointerCancel={canvasPointerCancel}
+          onWheel={canvasWheel}
         />
+
+        {/* 확대/이동 컨트롤 — 핀치 · 휠 · 빈 곳 드래그로도 조작 */}
+        {cam ? (
+          <div className="absolute right-1.5 bottom-1.5 z-10 flex flex-col overflow-hidden rounded-md border border-stone-600/70 bg-black/70 shadow-[0_2px_8px_rgb(0_0_0/0.6)]">
+            <button type="button" aria-label="확대" disabled={cam.zoom >= MAX_ZOOM - 1e-3} onClick={() => zoomBy(1.35)} className="flex size-7 items-center justify-center text-bone active:bg-stone-800 disabled:opacity-35">
+              <ZoomIn className="size-3.5" />
+            </button>
+            <button type="button" aria-label="축소" disabled={cam.zoom <= MIN_ZOOM + 1e-3} onClick={() => zoomBy(1 / 1.35)} className="flex size-7 items-center justify-center border-t border-stone-700 text-bone active:bg-stone-800 disabled:opacity-35">
+              <ZoomOut className="size-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label="맵 전체 보기"
+              disabled={cam.zoom <= MIN_ZOOM + 1e-3}
+              onClick={() => applyCam(makeCamera(cam.cssW, cam.cssH, cam.pxRatio, { zoom: 1 }))}
+              className="flex size-7 items-center justify-center border-t border-stone-700 text-bone active:bg-stone-800 disabled:opacity-35"
+            >
+              <Maximize className="size-3.5" />
+            </button>
+            {cam.zoom > MIN_ZOOM + 1e-3 ? (
+              <span className="border-t border-stone-700 py-px text-center font-mono text-[8px] font-bold text-amber-200">x{cam.zoom.toFixed(1)}</span>
+            ) : null}
+          </div>
+        ) : null}
 
         {/* 전투: 웨이브 예고 */}
         {mode === "BATTLE" && hud && hud.nextIn !== null && hud.nextIn <= 5 && !endBanner ? (
