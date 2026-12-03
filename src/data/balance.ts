@@ -44,6 +44,13 @@ export const MAX_LEVEL = 10;
 /** 상위 유닛 해금 / 정예 각성 레벨 */
 export const UNLOCK_LEVEL = 5;
 
+/**
+ * 던전 코어 HP & 모험가 도달 시 코어 피해.
+ * SPEC 에 수치 규정이 없어 엔진 기본값으로 둔다 (SPEC 개정 시 함께 수정).
+ */
+export const DUNGEON_CORE_HP = 20;
+export const CORE_LEAK_DAMAGE = { BASIC: 1, HERO: 3, FLOOR_BOSS: 5 } as const;
+
 export const CHAPTER_COUNT = 5;
 export const FLOORS_PER_CHAPTER = 10;
 export const STAGES_PER_DIFFICULTY = CHAPTER_COUNT * FLOORS_PER_CHAPTER;

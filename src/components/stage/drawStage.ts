@@ -296,19 +296,24 @@ export interface StageView {
 /* 메인 그리기                                                          */
 /* ------------------------------------------------------------------ */
 
-export function drawStage(ctx: CanvasRenderingContext2D, cam: Camera, view: StageView, t: number, cache: { terrain: TerrainCache | null }) {
+/** 정적 지형 + 입구 + 코어를 그리고 월드 변환을 설정한다 (DEPLOY / BATTLE 공용) */
+export function drawBackdrop(ctx: CanvasRenderingContext2D, cam: Camera, map: MapDef, t: number, cache: { terrain: TerrainCache | null }) {
   const bw = ctx.canvas.width;
   const bh = ctx.canvas.height;
-  const key = `${view.map.id}:${bw}x${bh}:${cam.scale.toFixed(4)}`;
-  if (!cache.terrain || cache.terrain.key !== key) cache.terrain = { key, canvas: renderTerrain(view.map, cam, bw, bh) };
+  const key = `${map.id}:${bw}x${bh}:${cam.scale.toFixed(4)}`;
+  if (!cache.terrain || cache.terrain.key !== key) cache.terrain = { key, canvas: renderTerrain(map, cam, bw, bh) };
 
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.drawImage(cache.terrain.canvas, 0, 0);
   const k = cam.pxRatio;
   ctx.setTransform(k * cam.scale, 0, 0, k * cam.scale, k * cam.offX, k * cam.offY);
 
-  drawEntrances(ctx, view.map, t);
-  drawCore(ctx, view.map, t);
+  drawEntrances(ctx, map, t);
+  drawCore(ctx, map, t);
+}
+
+export function drawStage(ctx: CanvasRenderingContext2D, cam: Camera, view: StageView, t: number, cache: { terrain: TerrainCache | null }) {
+  drawBackdrop(ctx, cam, view.map, t, cache);
 
   const drag = view.drag;
   const conflictSet = new Set(drag?.preview?.conflicts ?? []);
@@ -466,7 +471,7 @@ function drawCore(ctx: CanvasRenderingContext2D, map: MapDef, t: number) {
 /* 개체                                                                 */
 /* ------------------------------------------------------------------ */
 
-interface EntityOpts {
+export interface EntityOpts {
   alpha?: number;
   selected?: boolean;
   conflict?: boolean;
@@ -477,9 +482,9 @@ interface EntityOpts {
   t: number;
 }
 
-type PlacementLike = { position: Vec2; rotation: number; mode: ResolvedMode; spanEnd?: Vec2 };
+export type PlacementLike = { position: Vec2; rotation: number; mode: ResolvedMode; spanEnd?: Vec2 };
 
-function drawShadow(ctx: CanvasRenderingContext2D, spec: PlaceableSpec, ground: Vec2, alpha = 1) {
+export function drawShadow(ctx: CanvasRenderingContext2D, spec: PlaceableSpec, ground: Vec2, alpha = 1) {
   const r = spec.footprint * spec.spriteScale;
   ctx.save();
   ctx.globalAlpha = alpha;
@@ -490,7 +495,7 @@ function drawShadow(ctx: CanvasRenderingContext2D, spec: PlaceableSpec, ground: 
   ctx.restore();
 }
 
-function drawEntity(ctx: CanvasRenderingContext2D, spec: PlaceableSpec, p: PlacementLike, o: EntityOpts) {
+export function drawEntity(ctx: CanvasRenderingContext2D, spec: PlaceableSpec, p: PlacementLike, o: EntityOpts) {
   const color = bodyColor(spec);
   const glyph = GLYPH[spec.ref.id];
   ctx.save();
@@ -868,14 +873,14 @@ export function pruneFx(fx: Fx[], t: number): Fx[] {
 /* 헬퍼                                                                 */
 /* ------------------------------------------------------------------ */
 
-function line(ctx: CanvasRenderingContext2D, a: Vec2, b: Vec2) {
+export function line(ctx: CanvasRenderingContext2D, a: Vec2, b: Vec2) {
   ctx.beginPath();
   ctx.moveTo(a.x, a.y);
   ctx.lineTo(b.x, b.y);
   ctx.stroke();
 }
 
-function capsulePath(ctx: CanvasRenderingContext2D, a: Vec2, b: Vec2, r: number) {
+export function capsulePath(ctx: CanvasRenderingContext2D, a: Vec2, b: Vec2, r: number) {
   const ang = Math.atan2(b.y - a.y, b.x - a.x);
   ctx.beginPath();
   ctx.arc(b.x, b.y, r, ang - Math.PI / 2, ang + Math.PI / 2);
@@ -883,7 +888,7 @@ function capsulePath(ctx: CanvasRenderingContext2D, a: Vec2, b: Vec2, r: number)
   ctx.closePath();
 }
 
-function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+export function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
   ctx.beginPath();
   ctx.moveTo(x + r, y);
   ctx.arcTo(x + w, y, x + w, y + h, r);

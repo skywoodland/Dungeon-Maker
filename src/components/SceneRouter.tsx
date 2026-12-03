@@ -25,9 +25,10 @@ export function SceneRouter() {
       return <StageSelectScene />;
     case "BARRACKS":
       return <BarracksScene />;
+    // DEPLOY ↔ BATTLE 은 같은 위치·같은 컴포넌트 → 같은 인스턴스(Canvas 유지)로 심리스 전환
     case "DEPLOY":
-      return <DungeonStage mode="DEPLOY" />;
     case "BATTLE":
+      return <DungeonStage mode={scene} />;
     case "RESULT":
       return <PendingScene scene={scene} />;
   }

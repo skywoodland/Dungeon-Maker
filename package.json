@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "verify:store": "tsx scripts/verify-store.ts",
-    "verify:placement": "tsx scripts/verify-placement.ts"
+    "verify:placement": "tsx scripts/verify-placement.ts",
+    "verify:battle": "tsx scripts/verify-battle.ts"
   },
   "dependencies": {
     "lucide-react": "^1.86.0",
