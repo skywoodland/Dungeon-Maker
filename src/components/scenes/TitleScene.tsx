@@ -1,11 +1,36 @@
 "use client";
 
-import { Play, RotateCcw, Swords } from "lucide-react";
+import { Play, RotateCcw, Share, Swords, X } from "lucide-react";
+import { useState, useSyncExternalStore } from "react";
+
+import { canFullscreen, isIos, isStandalone } from "@/engine/pwa";
 
 import { useGameStore } from "@/store/useGameStore";
 
 import { Dialog, GameButton, OverlayButtons } from "../ui/GameUI";
 import { DungeonBackdrop, GameLogo } from "./DungeonBackdrop";
+
+const noSubscribe = () => () => {};
+
+/** iPhone Safari 는 전체 화면 API 가 없어 '홈 화면에 추가' 해야 주소창 없이 실행된다 */
+function IosInstallHint() {
+  const show = useSyncExternalStore(noSubscribe, () => isIos() && !isStandalone() && !canFullscreen(), () => false);
+  const [closed, setClosed] = useState(false);
+  if (!show || closed) return null;
+  return (
+    <div className="absolute top-3 left-3 z-10 flex max-w-[300px] items-start gap-2 rounded-lg border border-amber-700/50 bg-black/80 px-2.5 py-2 text-[10.5px] leading-snug text-bone shadow-lg">
+      <Share className="mt-0.5 size-3.5 shrink-0 text-amber-300" />
+      <p>
+        <b className="text-amber-200">전체 화면으로 하려면</b>
+        <br />
+        Safari 공유 버튼 → <b>홈 화면에 추가</b> 후 홈 화면 아이콘으로 실행하세요.
+      </p>
+      <button type="button" aria-label="닫기" className="-mt-0.5 -mr-1 p-0.5 text-ash" onClick={() => setClosed(true)}>
+        <X className="size-3.5" />
+      </button>
+    </div>
+  );
+}
 
 /** TITLE — [새 게임] / [이어하기] (세이브 없으면 비활성) */
 export function TitleScene() {
@@ -23,6 +48,7 @@ export function TitleScene() {
   return (
     <div className="absolute inset-0 flex flex-col items-center">
       <DungeonBackdrop />
+      <IosInstallHint />
 
       <div className="relative flex w-full justify-end p-3">
         <OverlayButtons />

@@ -5,9 +5,10 @@
  * (웹앱 카드/대시보드 스타일 금지: 돌판 패널, 금속 테두리, 불씨 하이라이트)
  */
 
-import { BookOpen, ChevronLeft, Coins, Gem, Settings } from "lucide-react";
-import { useCallback, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { BookOpen, ChevronLeft, Coins, Gem, Maximize, Minimize, Settings } from "lucide-react";
+import { useCallback, useRef, useState, useSyncExternalStore, type ButtonHTMLAttributes, type ReactNode } from "react";
 
+import { canFullscreen, isFullscreen, isStandalone, subscribeFullscreen, toggleFullscreen } from "@/engine/pwa";
 import { useGameStore } from "@/store/useGameStore";
 import type { UnitTier } from "@/types/game";
 
@@ -163,10 +164,25 @@ export function CurrencyHud({ compact }: { compact?: boolean }) {
 }
 
 /** 코덱스 / 설정 오버레이 버튼 (씬 이탈 없음) */
+const noSubscribe = () => () => {};
+
+/** 전체 화면 전환 버튼 — 설치 앱이거나 Fullscreen API 미지원(iPhone Safari)이면 숨김 */
+export function FullscreenButton() {
+  const supported = useSyncExternalStore(noSubscribe, () => canFullscreen() && !isStandalone(), () => false);
+  const on = useSyncExternalStore(subscribeFullscreen, isFullscreen, () => false);
+  if (!supported) return null;
+  return (
+    <IconButton label={on ? "전체 화면 끄기" : "전체 화면"} onClick={() => void toggleFullscreen()}>
+      {on ? <Minimize className="size-4" /> : <Maximize className="size-4" />}
+    </IconButton>
+  );
+}
+
 export function OverlayButtons() {
   const openOverlay = useGameStore((s) => s.openOverlay);
   return (
     <div className="flex items-center gap-1.5">
+      <FullscreenButton />
       <IconButton label="도감" onClick={() => openOverlay("CODEX")}>
         <BookOpen className="size-4" />
       </IconButton>
