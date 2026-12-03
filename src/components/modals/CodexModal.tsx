@@ -105,7 +105,11 @@ export function CodexModal() {
             {TIERS.map((tier) => (
               <div key={tier} className="flex flex-col gap-1.5">
                 <SectionTitle>
-                  <span className={TIER_STYLE[tier].text}>{TIER_LABEL[tier]}</span>
+                  <span className={TIER_STYLE[tier].text}>{TIER_LABEL[tier]}</span>{" "}
+                  <span className="font-mono text-ash">
+                    {MONSTER_IDS.filter((id) => MONSTERS[id].tier === tier && unitLevels[id] !== undefined).length}/
+                    {MONSTER_IDS.filter((id) => MONSTERS[id].tier === tier).length}
+                  </span>
                 </SectionTitle>
                 {MONSTER_IDS.filter((id) => MONSTERS[id].tier === tier).map((id) => {
                   const m = MONSTERS[id];
@@ -121,7 +125,11 @@ export function CodexModal() {
                         <>
                           <Chip>{ZONE_LABEL[m.zone]}</Chip>
                           <Chip>{m.role}</Chip>
-                          {!owned ? <Chip className="bg-red-950 text-red-300">{unlockText(m.unlock)}</Chip> : null}
+                          {owned ? (
+                            <Chip className="bg-emerald-950 text-emerald-200">보유 Lv.{unitLevels[id]}</Chip>
+                          ) : (
+                            <Chip className="bg-red-950 text-red-300">🔒 {unlockText(m.unlock)}</Chip>
+                          )}
                         </>
                       }
                       stats={`HP ${st.hp} · ATK ${st.atk} · ASPD ${m.base.aspd} · 이동 ${m.base.moveSpeed}`}
@@ -170,7 +178,13 @@ export function CodexModal() {
         {tab === "TRAP"
           ? CATEGORIES.map((cat) => (
               <div key={cat} className="flex flex-col gap-1.5">
-                <SectionTitle>{TRAP_CATEGORY_LABEL[cat]}</SectionTitle>
+                <SectionTitle>
+                  {TRAP_CATEGORY_LABEL[cat]}{" "}
+                  <span className="font-mono text-ash">
+                    {TRAP_IDS.filter((id) => TRAPS[id].category === cat && trapLevels[id] !== undefined).length}/
+                    {TRAP_IDS.filter((id) => TRAPS[id].category === cat).length}
+                  </span>
+                </SectionTitle>
                 {TRAP_IDS.filter((id) => TRAPS[id].category === cat).map((id) => {
                   const t = TRAPS[id];
                   const st = trapStatsAt(id, 1);
@@ -194,7 +208,11 @@ export function CodexModal() {
                         <>
                           <Chip>{ZONE_LABEL[t.zone]}</Chip>
                           {t.canHitAir ? <Chip>대공</Chip> : null}
-                          <Chip className={owned ? "bg-stone-800 text-ash" : "bg-red-950 text-red-300"}>{unlockText(t.unlock)}</Chip>
+                          {owned ? (
+                            <Chip className="bg-emerald-950 text-emerald-200">보유 Lv.{trapLevels[id]}</Chip>
+                          ) : (
+                            <Chip className="bg-red-950 text-red-300">🔒 {unlockText(t.unlock)}</Chip>
+                          )}
                         </>
                       }
                       stats={statParts.join(" · ")}

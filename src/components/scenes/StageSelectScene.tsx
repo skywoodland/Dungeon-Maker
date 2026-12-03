@@ -6,12 +6,14 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   ALLY_BOSSES,
   CHAPTER_COUNT,
+  DUNGEON_CORE_HP,
   FLOORS_PER_CHAPTER,
   rewardMultiplier,
   stageReward,
 } from "@/data/balance";
 import { MAPS } from "@/data/maps";
-import { getStage, isStageCleared, isStageUnlocked } from "@/data/stages";
+import { starCriteria } from "@/data/progression";
+import { getStage, isStageCleared, isStageUnlocked, stageKey } from "@/data/stages";
 import { useGameStore } from "@/store/useGameStore";
 import type { ChapterId, Difficulty, StageDef } from "@/types/game";
 
@@ -26,6 +28,7 @@ import {
   OverlayButtons,
   SceneTopBar,
   Segmented,
+  Stars,
   TIER_STYLE,
   cx,
   useToast,
@@ -158,8 +161,12 @@ export function StageSelectScene() {
               {chapter}장 · {map.name}
             </span>
           </div>
-          <p className="mt-0.5 font-mono text-[10px] text-ash">
+          <p className="mt-0.5 flex items-center gap-1.5 font-mono text-[10px] text-ash">
             진행 {clearedCount}/{FLOORS_PER_CHAPTER}
+            <span className="flex items-center gap-0.5 text-amber-300">
+              <Stars count={1} max={1} size={10} />
+              {FLOORS.reduce((n, f) => n + (save.stageRecords[stageKey(diff, indexOf(chapter, f))]?.stars ?? 0), 0)}/{FLOORS_PER_CHAPTER * 3}
+            </span>
           </p>
         </div>
         <Segmented<Difficulty>
@@ -243,12 +250,15 @@ export function StageSelectScene() {
                     {f === 1 ? <span className="rounded bg-amber-900/70 px-1.5 py-px text-[9px] font-bold text-amber-200">챕터 시작</span> : null}
                   </div>
                   <p className="font-mono text-[10px] text-ash">
-                    {f}층 · 웨이브 {getStage(diff, idx).waves.length}
+                    {f}층 · 웨이브 {getStage(diff, idx).waves.length} · 코어 {DUNGEON_CORE_HP[diff]}
                   </p>
                 </div>
                 {cleared ? (
-                  <span className="flex items-center gap-0.5 text-[10px] font-bold text-emerald-300">
-                    <Check className="size-3.5" /> 클리어
+                  <span className="flex flex-col items-end gap-0.5">
+                    <Stars count={save.stageRecords[stageKey(diff, idx)]?.stars ?? 1} size={13} />
+                    <span className="flex items-center gap-0.5 text-[9px] font-bold text-emerald-300">
+                      <Check className="size-3" /> 클리어
+                    </span>
                   </span>
                 ) : current ? (
                   <span className="rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-black text-amber-950">도전</span>
@@ -264,6 +274,7 @@ export function StageSelectScene() {
         <StagePreviewSheet
           stage={sheetStage}
           cleared={isStageCleared(save, sheetStage.difficulty, sheetStage.index)}
+          stars={save.stageRecords[stageKey(sheetStage.difficulty, sheetStage.index)]?.stars ?? 0}
           onClose={() => setOpenFloor(null)}
           onDepart={(t) => depart(sheetStage, t)}
         />
@@ -297,11 +308,13 @@ function SheetLabel({ children }: { children: ReactNode }) {
 function StagePreviewSheet({
   stage,
   cleared,
+  stars,
   onClose,
   onDepart,
 }: {
   stage: StageDef;
   cleared: boolean;
+  stars: number;
   onClose: () => void;
   onDepart: (t: "BARRACKS" | "DEPLOY") => void;
 }) {
@@ -328,6 +341,26 @@ function StagePreviewSheet({
             {stage.isBossStage ? " · 보스 HP x1.6" : ""}
           </p>
         </div>
+      </div>
+
+      {/* 코어 & 별점 */}
+      <div className="mt-2.5 rounded-lg border border-stone-800 bg-black/35 px-2 py-1.5">
+        <div className="flex items-center justify-between">
+          <span className="text-[10px] font-extrabold tracking-widest text-amber-300/80">별점 · 최고 기록</span>
+          <Stars count={stars} size={13} />
+        </div>
+        <ul className="mt-1 grid grid-cols-3 gap-1">
+          {starCriteria(stage.difficulty).map((c, i) => (
+            <li key={c} className={cx("rounded border px-1 py-0.5 text-center text-[9px] leading-tight font-bold", i < stars ? "border-amber-500/60 text-amber-200" : "border-stone-700 text-stone-400")}>
+              ★ {c}
+            </li>
+          ))}
+        </ul>
+        <p className="mt-1 text-[9.5px] leading-snug text-ash">
+          던전 코어 <span className="font-black text-red-300">{DUNGEON_CORE_HP[stage.difficulty]}</span>
+          {stage.difficulty === "ADVANCED" ? " — 모험가 1명이라도 통과하면 함락" : " — 모험가 3명 통과 시 함락"}
+          {stage.isBossStage ? " · 층 보스는 통과 즉시 함락" : ""}
+        </p>
       </div>
 
       {/* 드랍 보상 */}

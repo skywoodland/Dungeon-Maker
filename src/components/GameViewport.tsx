@@ -12,7 +12,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { LETTERBOX_COLOR, SCENE_FADE_SEC, VIRTUAL_HEIGHT, VIRTUAL_WIDTH } from "@/data/balance";
+import { initBgm, setBgm, syncBgmSettings, type BgmTrack } from "@/engine/bgm";
+import { initPwa } from "@/engine/pwa";
 import { initSound, syncSoundSettings } from "@/engine/sound";
+import type { Scene } from "@/types/game";
 import { useGameStore } from "@/store/useGameStore";
 
 import { CodexModal } from "./modals/CodexModal";
@@ -55,6 +58,17 @@ function guardTouchGestures(): () => void {
   };
 }
 
+/** 씬별 배경음 — 배치·전투는 같은 곡을 이어서 재생 */
+const SCENE_BGM: Record<Scene, BgmTrack | null> = {
+  LOADING: null,
+  TITLE: "LOBBY",
+  STAGE_SELECT: "LOBBY",
+  BARRACKS: "BARRACKS",
+  DEPLOY: "BATTLE",
+  BATTLE: "BATTLE",
+  RESULT: "RESULT",
+};
+
 export function GameViewport({ children }: { children: ReactNode }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState<number | null>(null);
@@ -63,11 +77,28 @@ export function GameViewport({ children }: { children: ReactNode }) {
   const overlay = useGameStore((s) => s.overlay);
   const muted = useGameStore((s) => s.settings.muted);
   const sfxVolume = useGameStore((s) => s.settings.sfxVolume);
+  const bgmVolume = useGameStore((s) => s.settings.bgmVolume);
+  const scene = useGameStore((s) => s.currentScene);
+  const closeOverlay = useGameStore((s) => s.closeOverlay);
 
   // Web Audio 효과음: 첫 입력 시 컨텍스트 해제 + 설정 모달 음소거/볼륨 연동
   useEffect(() => initSound(), []);
   useEffect(() => syncSoundSettings({ muted, sfxVolume }), [muted, sfxVolume]);
   useEffect(() => guardTouchGestures(), []);
+  useEffect(() => initBgm(), []);
+  useEffect(() => initPwa(), []);
+  useEffect(() => syncBgmSettings({ muted, bgmVolume }), [muted, bgmVolume]);
+  useEffect(() => setBgm(SCENE_BGM[scene]), [scene]);
+
+  // 데스크톱: Esc 로 도감/설정 모달 닫기 (씬 내부 시트는 각 씬이 처리)
+  useEffect(() => {
+    if (!overlay) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeOverlay();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [overlay, closeOverlay]);
 
   useLayoutEffect(() => {
     const el = rootRef.current;
@@ -115,6 +146,16 @@ export function GameViewport({ children }: { children: ReactNode }) {
             pointerEvents: transitioning ? "auto" : "none",
           }}
         />
+      </div>
+
+      {/* 모바일 가로 화면 안내 (세로 9:16 전용) */}
+      <div className="rotate-hint fixed inset-0 z-[200] flex-col items-center justify-center gap-3 bg-black/95 text-center">
+        <svg viewBox="0 0 48 48" className="size-16 animate-pulse text-amber-300" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden>
+          <rect x="14" y="4" width="20" height="36" rx="3" />
+          <path d="M8 30a16 16 0 0 0 10 12M40 18A16 16 0 0 0 30 6" strokeLinecap="round" />
+        </svg>
+        <p className="text-[18px] font-black text-bone">세로로 돌려 주세요</p>
+        <p className="text-[12px] text-ash">던전 메이커는 세로 화면 전용입니다</p>
       </div>
     </div>
   );

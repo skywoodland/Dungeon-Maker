@@ -289,6 +289,8 @@ export interface BattleState {
   waveStarts: number[];
   waveTotals: number[];
   waveResolved: number[];
+  /** 웨이브별 코어 통과 수 (보상: 통과 0 + 전원 처리된 웨이브만 쌓인다) */
+  waveLeaks: number[];
   totalWaves: number;
   phase: BattlePhase;
   /** 마지막으로 시작한 웨이브 (0-base, 시작 전 -1) */
@@ -482,14 +484,15 @@ export function createBattle(input: BattleInput): BattleState {
     traps: [],
     zones: [],
     fx: [],
-    coreHp: DUNGEON_CORE_HP,
-    coreMaxHp: DUNGEON_CORE_HP,
+    coreHp: DUNGEON_CORE_HP[stage.difficulty],
+    coreMaxHp: DUNGEON_CORE_HP[stage.difficulty],
     coreHitAt: -10,
     spawnQueue: [],
     waveEntries: [],
     waveStarts: [],
     waveTotals: [],
     waveResolved: [],
+    waveLeaks: [],
     totalWaves: stage.waves.length,
     phase: "WAVE",
     activeWave: -1,
@@ -526,6 +529,7 @@ export function createBattle(input: BattleInput): BattleState {
     s.waveStarts.push(Infinity);
     s.waveTotals.push(entries.length);
     s.waveResolved.push(0);
+    s.waveLeaks.push(0);
   });
 
   // 첫 웨이브는 [전투 시작]과 동시에 진행
@@ -1641,7 +1645,10 @@ function updateEnemy(s: BattleState, e: BattleUnit, dt: number) {
     e.alive = false;
     e.leaked = true;
     s.leaks++;
-    if (e.waveIndex >= 0) s.waveResolved[e.waveIndex]++;
+    if (e.waveIndex >= 0) {
+      s.waveResolved[e.waveIndex]++;
+      s.waveLeaks[e.waveIndex]++;
+    }
     const dmg = e.isBoss ? CORE_LEAK_DAMAGE.FLOOR_BOSS : e.isHero ? CORE_LEAK_DAMAGE.HERO : CORE_LEAK_DAMAGE.BASIC;
     s.coreHp = Math.max(0, s.coreHp - dmg);
     s.coreHitAt = s.time;
@@ -1887,12 +1894,19 @@ export function nextWaveIn(s: BattleState): number | null {
   return ws === undefined ? null : ws - s.time;
 }
 
-/** 패배 보상용: 모든 개체가 처리된 웨이브 비율 */
+/** 모험가를 하나도 통과시키지 않고 전원 처치한 웨이브 수 (보상이 쌓이는 웨이브) */
+export function wavesKilled(s: BattleState): number {
+  let n = 0;
+  for (let i = 0; i < s.totalWaves; i++) {
+    if (s.waveStarts[i] <= s.time && s.waveResolved[i] >= s.waveTotals[i] && (s.waveLeaks[i] ?? 0) === 0) n++;
+  }
+  return n;
+}
+
+/** 패배 보상용: 전원 처치한 웨이브 비율 (코어를 통과한 적이 있는 웨이브는 제외) */
 export function waveClearRatio(s: BattleState): number {
   if (!s.totalWaves) return 0;
-  let cleared = 0;
-  for (let i = 0; i < s.totalWaves; i++) if (s.waveStarts[i] <= s.time && s.waveResolved[i] >= s.waveTotals[i]) cleared++;
-  return cleared / s.totalWaves;
+  return wavesKilled(s) / s.totalWaves;
 }
 
 export function enemiesRemaining(s: BattleState): number {

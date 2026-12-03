@@ -92,6 +92,7 @@ export const ALLY_BOSS_ICON: Record<AllyBossId, LucideIcon> = {
 };
 
 const SIZE = {
+  xs: { box: "size-[25px] rounded-lg border", icon: "size-3.5" },
   sm: { box: "size-8", icon: "size-4" },
   md: { box: "size-11", icon: "size-5" },
   lg: { box: "size-14", icon: "size-7" },

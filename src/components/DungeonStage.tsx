@@ -23,7 +23,7 @@
  * - 배치된 개체 탭 → 스펙 미니 팝업 [이동 / 회수], 탭한 채 끌면 바로 이동
  */
 
-import { ChevronLeft, Crown, Flag, Gem, Hammer, ListOrdered, Move, PackageOpen, Pause, Play, Skull, Swords, Trophy, Undo2, X } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Crown, Flag, Gem, Hammer, Lightbulb, ListOrdered, Move, PackageOpen, Pause, Play, RotateCcw, Settings, Skull, Swords, Trophy, Undo2, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 
 import {
@@ -38,10 +38,14 @@ import {
   trapStatsAt,
 } from "@/data/balance";
 import { MAPS } from "@/data/maps";
-import { getStage, quotaAfterWaves } from "@/data/stages";
+import { getStage, isStageCleared, quotaAfterWaves } from "@/data/stages";
+import { TUTORIAL_SPOTS, TUTORIAL_STAGE_KEY, TUTORIAL_WAVE_SPOTS, type TutorialSpot } from "@/data/tutorial";
 import {
   INVALID_TEXT,
   QUOTA_GROUPS,
+  countByKey,
+  diversityAllows,
+  diversityCap,
   hitTest,
   previewPlacement,
   quotaLimit,
@@ -153,6 +157,23 @@ function hudOf(b: BattleState): BattleHud {
   };
 }
 
+/** 전투 하단 아군 현황 (소환수 제외) */
+interface AllyBar {
+  id: number;
+  ref: PlaceableRef;
+  name: string;
+  ratio: number;
+}
+
+function allyBarsOf(b: BattleState): AllyBar[] {
+  const out: AllyBar[] = [];
+  for (const u of b.units) {
+    if (u.side !== "ALLY" || !u.alive || !u.ref || u.ownerId !== null) continue;
+    out.push({ id: u.id, ref: u.ref, name: u.name, ratio: u.maxHp > 0 ? Math.max(0, u.hp / u.maxHp) : 0 });
+  }
+  return out;
+}
+
 const sameHud = (a: BattleHud | null, b: BattleHud) =>
   !!a && (Object.keys(b) as (keyof BattleHud)[]).every((k) => a[k] === b[k]);
 
@@ -205,7 +226,6 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
   const updateSettings = useGameStore((s) => s.updateSettings);
   const overlay = useGameStore((s) => s.overlay);
   const toast = useToast();
-  const showToast = toast.show;
   const [showWaves, setShowWaves] = useState(false);
 
   const stage = useMemo(
@@ -246,6 +266,9 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
   const [paused, setPaused] = useState(false);
   const [confirmQuit, setConfirmQuit] = useState(false);
   const [endBanner, setEndBanner] = useState<BattleOutcome | null>(null);
+  const [allyBars, setAllyBars] = useState<AllyBar[]>([]);
+  /** 정비 배너 접기 (통로를 가리지 않도록) */
+  const [bannerCollapsed, setBannerCollapsed] = useState(false);
   const endedRef = useRef(false);
   const endTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loopCtl = useRef({ speed: battleSpeed as number, paused: false });
@@ -261,13 +284,14 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
   const [placements, setPlacements] = useState<Placement[]>(() => {
     const saved = useGameStore.getState().lastDeployments[stage.key] ?? [];
     const keys = new Set(items.map((i) => i.spec.key));
-    return restorePlacements(MAPS[stage.mapId], saved, stage.quota, (ref) => keys.has(refKey(ref)), newUid);
+    const byGroup = (g: QuotaGroup) => items.filter((i) => i.spec.group === g).map((i) => i.spec.key);
+    return restorePlacements(MAPS[stage.mapId], saved, stage.quota, (ref) => keys.has(refKey(ref)), newUid, byGroup);
   });
   /** 정비 단계에서 추가한 배치 (전투 내내 누적, 프리셋에는 저장하지 않음) */
   const [extraPlacements, setExtraPlacements] = useState<Placement[]>([]);
   /** 이번 정비 단계에서 추가해 아직 되돌릴 수 있는 uid */
   const [freshUids, setFreshUids] = useState<ReadonlySet<string>>(() => new Set());
-  /** 전투에서 아직 살아 있는 배치 uid (정비 중 겹침 판정) */
+  /** 전투에서 아직 살아 있는 배치 uid (정비 중 겹침 판정 · 골고루 배치 규칙) */
   const [aliveUids, setAliveUids] = useState<ReadonlySet<string>>(() => new Set());
 
   const deployedAll = useMemo(() => (deploying ? placements : [...placements, ...extraPlacements]), [deploying, placements, extraPlacements]);
@@ -287,6 +311,26 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
   const used = useMemo(() => quotaUsage(deployedAll), [deployedAll]);
   const limit = (g: QuotaGroup) => quotaLimit(quota, g);
   const remaining = (g: QuotaGroup) => limit(g) - used[g];
+
+  /* ---------------- 골고루 배치 규칙 (SPEC §5.1) ---------------- */
+
+  /** 같은 그룹(함정 / 등급)에서 배치 가능한 종류 key 목록 */
+  const groupKeysMap = useMemo(() => {
+    const m = new Map<QuotaGroup, string[]>();
+    for (const i of items) {
+      if (i.spec.group === "boss") continue;
+      m.set(i.spec.group, [...(m.get(i.spec.group) ?? []), i.spec.key]);
+    }
+    return m;
+  }, [items]);
+  /** 규칙 판정용 개수: DEPLOY = 전체 배치, 정비 = 살아 있는 배치만 (죽은 개체는 빈자리로 채울 수 있다) */
+  const typeCounts = useMemo(() => countByKey(occupied), [occupied]);
+  const diversityBlocked = (spec: PlaceableSpec) =>
+    spec.group !== "boss" && !diversityAllows(spec.key, groupKeysMap.get(spec.group) ?? [], typeCounts);
+  const diversityText = (spec: PlaceableSpec) => {
+    const cap = diversityCap(spec.key, groupKeysMap.get(spec.group) ?? [], typeCounts);
+    return `${spec.name}은(는) 지금 최대 ${cap}기 — 같은 ${GROUP_LABEL[spec.group]} 중 가장 적은 종류 +2까지`;
+  };
 
   const commit = (next: Placement[]) => {
     setPlacements(next);
@@ -473,6 +517,12 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
         toast.show(shortageText(d.spec.group));
         return;
       }
+      if (diversityBlocked(d.spec)) {
+        fxRef.current.push({ kind: "INVALID", pos: pv.position, t0: t });
+        toast.show(diversityText(d.spec));
+        buzz([16, 40, 16]);
+        return;
+      }
       uid = newUid();
       const next: Placement = { uid, ref: d.spec.ref, ...patch };
       if (intermission) {
@@ -499,6 +549,8 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
 
   const dockPointerDown = (item: DockItem) => (e: ReactPointerEvent<HTMLButtonElement>) => {
     if (!editable || (e.pointerType === "mouse" && e.button !== 0)) return;
+    // 웨이브 정보 시트가 맵을 가린 채 배치되지 않도록 카드를 잡는 순간 닫는다
+    if (showWaves) setShowWaves(false);
     pressRef.current = {
       kind: "DOCK",
       pointerId: e.pointerId,
@@ -521,6 +573,12 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
       if (dy > DRAG_START_PX && dy > Math.abs(dx) * 0.8) {
         if (remaining(pr.item.spec.group) <= 0) {
           toast.show(shortageText(pr.item.spec.group));
+          pressRef.current = null;
+          return;
+        }
+        if (diversityBlocked(pr.item.spec)) {
+          toast.show(diversityText(pr.item.spec));
+          buzz([16, 40, 16]);
           pressRef.current = null;
           return;
         }
@@ -557,6 +615,11 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
       toast.show(shortageText(spec.group));
       return;
     }
+    if (diversityBlocked(spec)) {
+      toast.show(diversityText(spec));
+      buzz([16, 40, 16]);
+      return;
+    }
     setSelectedUid(null);
     setArmed({ spec, source: { type: "DOCK" } });
     buzz(6);
@@ -577,6 +640,11 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
     if (armed) {
       if (armed.source.type === "DOCK" && remaining(armed.spec.group) <= 0) {
         toast.show(shortageText(armed.spec.group));
+        setArmed(null);
+        return;
+      }
+      if (armed.source.type === "DOCK" && diversityBlocked(armed.spec)) {
+        toast.show(diversityText(armed.spec));
         setArmed(null);
         return;
       }
@@ -750,7 +818,24 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
     loopCtl.current.paused = paused || confirmQuit || overlay !== null;
   });
 
-  const finishBattle = useCallback((outcome: BattleOutcome, ratio: number) => {
+  /** 전투 종료 시점의 배치 (별점: 남긴 배치 칸 계산용) */
+  const deployedRef = useRef<Placement[]>([]);
+  useLayoutEffect(() => {
+    deployedRef.current = deployedAll;
+  });
+
+  /** 남긴 배치 칸 = 마지막 정비까지 열린 함정+몬스터 칸 − 사용한 칸 (보스 칸 제외) */
+  const leftoverSlots = useCallback(
+    (b: BattleState) => {
+      const q = quotaAfterWaves(stage, Math.min(wavesCleared(b), b.totalWaves - 1));
+      const total = q.trap + q.COMMON + q.ADVANCED + q.RARE + q.ELITE;
+      const usedSlots = deployedRef.current.filter((p) => specOf(p.ref).group !== "boss").length;
+      return Math.max(0, total - usedSlots);
+    },
+    [stage],
+  );
+
+  const finishBattle = useCallback((outcome: BattleOutcome, ratio: number, stats?: { leaks: number; leftover: number }) => {
     const store = useGameStore.getState();
     const b = battleRef.current;
     if (b) {
@@ -767,7 +852,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
         mvp: mvp ? { ref: mvp.ref, name: mvp.name, dealt: mvp.dealt, kills: mvp.kills } : null,
       });
     }
-    if (outcome === "VICTORY") store.completeStage();
+    if (outcome === "VICTORY") store.completeStage(undefined, stats);
     else store.failStage(ratio);
     // BATTLE → RESULT 는 Canvas 를 유지하는 심리스 전환 (정지된 전투 화면 위에 결과 팝업)
     store.changeScene("RESULT");
@@ -792,6 +877,8 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
     const battle = battleRef.current;
     if (mode !== "BATTLE" || !battle) return;
     let lastHud: BattleHud | null = null;
+    let lastAllyAt = 0;
+    setAllyBars(allyBarsOf(battle));
     const stop = createBattleLoop(battle, {
       getSpeed: () => loopCtl.current.speed,
       isPaused: () => loopCtl.current.paused,
@@ -801,13 +888,20 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
           for (const c of b.sounds) playSfx(c);
           b.sounds.length = 0;
         }
+        // 아군 체력 현황 — 4Hz 로만 갱신
+        const nowMs = performance.now();
+        if (nowMs - lastAllyAt > 250) {
+          lastAllyAt = nowMs;
+          setAllyBars(allyBarsOf(b));
+        }
         const next = hudOf(b);
         if (!sameHud(lastHud, next)) {
           // 웨이브 클리어 → 정비 단계 진입 알림
+          // (클리어 알림은 정비 배너가 표시 — 토스트와 겹치지 않도록 토스트는 띄우지 않는다)
           if (next.phase === "INTERMISSION" && lastHud?.phase !== "INTERMISSION" && !b.outcome) {
             setAliveUids(aliveDeployedUids(b));
             setFreshUids(new Set());
-            showToast(`웨이브 ${next.cleared} 클리어! 정비 시간 — ${bonusText(b.stage)}`);
+            setBannerCollapsed(false);
             playSfx("UNLOCK");
           }
           lastHud = next;
@@ -820,11 +914,42 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
         setEndBanner(outcome);
         playSfx(outcome === "VICTORY" ? "VICTORY" : "DEFEAT");
         const ratio = waveClearRatio(b);
-        endTimerRef.current = setTimeout(() => finishBattle(outcome, ratio), END_BANNER_MS);
+        const stats = { leaks: b.leaks, leftover: leftoverSlots(b) };
+        endTimerRef.current = setTimeout(() => finishBattle(outcome, ratio, stats), END_BANNER_MS);
       },
     });
     return () => stop();
-  }, [mode, finishBattle, showToast]);
+  }, [mode, finishBattle, leftoverSlots]);
+
+  // 탭 전환 / 앱 백그라운드 → 자동 일시정지 (돌아오면 일시정지 메뉴가 떠 있다)
+  useEffect(() => {
+    if (mode !== "BATTLE") return;
+    const onVis = () => {
+      if (document.hidden && !endedRef.current) setPaused(true);
+    };
+    document.addEventListener("visibilitychange", onVis);
+    window.addEventListener("pagehide", onVis);
+    return () => {
+      document.removeEventListener("visibilitychange", onVis);
+      window.removeEventListener("pagehide", onVis);
+    };
+  }, [mode]);
+
+  // 데스크톱 Esc: 시트/선택 닫기, 전투 중엔 일시정지 토글
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || useGameStore.getState().overlay) return;
+      if (showWaves) setShowWaves(false);
+      else if (armed) setArmed(null);
+      else if (selectedUid) setSelectedUid(null);
+      else if (mode === "BATTLE" && !endedRef.current) {
+        if (confirmQuit) setConfirmQuit(false);
+        else setPaused((p) => !p);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [showWaves, armed, selectedUid, mode, confirmQuit]);
 
   useEffect(
     () => () => {
@@ -851,6 +976,53 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
 
   const quotaGroups = QUOTA_GROUPS.filter((g) => limit(g) > 0);
   const dragging = dragUi !== null;
+
+  /* ---------------- 1-1 튜토리얼 ---------------- */
+
+  const stageRecords = useGameStore((s) => s.stageRecords);
+  const [tutorialHidden, setTutorialHidden] = useState(false);
+  const tutorialOn = stage.key === TUTORIAL_STAGE_KEY && !tutorialHidden && !isStageCleared({ stageRecords }, stage.difficulty, stage.index);
+  const tutorialSet: TutorialSpot[] | null = !tutorialOn
+    ? null
+    : deploying
+      ? TUTORIAL_SPOTS
+      : intermission && hud
+        ? (TUTORIAL_WAVE_SPOTS[hud.cleared - 1] ?? null)
+        : null;
+  const tutorial = useMemo(() => {
+    if (!tutorialSet) return null;
+    const pool = [...editPlacements];
+    const spots = tutorialSet.map((sp) => {
+      const spec = specOf(sp.ref);
+      const pos = previewPlacement(map, spec, sp.at, []).position;
+      // 같은 종류를 추천 위치 근처(26px)에 놓으면 완료 — 배치 1기는 마커 1개만 채운다
+      const hit = pool.findIndex((p) => refKey(p.ref) === spec.key && Math.hypot(p.position.x - pos.x, p.position.y - pos.y) <= 26);
+      if (hit >= 0) pool.splice(hit, 1);
+      return { ref: sp.ref, pos, done: hit >= 0 };
+    });
+    return { spots, total: spots.length, left: spots.filter((x) => !x.done).length };
+  }, [tutorialSet, editPlacements, map]);
+
+  /* ---------------- 도크 스크롤 ---------------- */
+
+  const sectionRefs = useRef(new Map<QuotaGroup, HTMLDivElement>());
+  const [dockEdge, setDockEdge] = useState({ left: false, right: false });
+  const syncDockEdge = useCallback(() => {
+    const el = dockScrollRef.current;
+    if (!el) return;
+    const left = el.scrollLeft > 4;
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 4;
+    setDockEdge((p) => (p.left === left && p.right === right ? p : { left, right }));
+  }, []);
+  useEffect(() => {
+    syncDockEdge();
+  }, [syncDockEdge, items, battling, intermission]);
+  const scrollDockTo = (g: QuotaGroup) => {
+    const el = dockScrollRef.current;
+    const sec = sectionRefs.current.get(g);
+    if (!el || !sec) return;
+    el.scrollTo({ left: sec.offsetLeft - 4, behavior: "smooth" });
+  };
 
   /* ---------------- 렌더 ---------------- */
 
@@ -888,16 +1060,18 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
         <div className="flex items-center gap-1 overflow-hidden">
           <span className="shrink-0 text-[9px] font-bold text-ash">남은 쿼터</span>
           {quotaGroups.map((g) => (
-            <span
+            <button
+              type="button"
               key={g}
+              onClick={() => scrollDockTo(g)}
               className={cx(
-                "shrink-0 rounded border px-1 py-px font-mono text-[9.5px] font-bold tabular-nums",
+                "shrink-0 rounded border px-1 py-px font-mono text-[9.5px] font-bold tabular-nums active:scale-95",
                 GROUP_CHIP[g],
                 remaining(g) === 0 && "opacity-45",
               )}
             >
               {GROUP_LABEL[g]} {remaining(g)}/{limit(g)}
-            </span>
+            </button>
           ))}
         </div>
         </div>
@@ -942,16 +1116,40 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
         {showWaves && deploying ? <WavePreviewSheet stage={stage} onClose={() => setShowWaves(false)} /> : null}
 
         {/* 정비 단계: 다음 웨이브 예고 */}
-        {intermission && hud && stage.waves[hud.activeWave + 1] ? (
-          <div className="pointer-events-none absolute inset-x-1.5 top-1.5 z-10 animate-pop-in rounded-lg border border-amber-400/60 bg-black/85 px-2 py-1.5 shadow-[0_0_16px_rgb(240_162_58/0.25)]">
-            <p className="mb-1 flex items-center justify-between text-[10px] font-black">
-              <span className="flex items-center gap-1 text-amber-200">
-                <Hammer className="size-3" /> 정비 시간 · 다음 웨이브 {hud.activeWave + 2}/{hud.totalWaves}
-              </span>
-              <span className="text-[9px] text-emerald-300">추가 배치 {bonusText(stage)}</span>
-            </p>
-            <WaveLineup wave={stage.waves[hud.activeWave + 1]} size="sm" />
-          </div>
+        {intermission && hud && stage.waves[hud.activeWave + 1] && !dragging ? (
+          bannerCollapsed ? (
+            <button
+              type="button"
+              onClick={() => setBannerCollapsed(false)}
+              className="absolute top-1.5 left-1.5 z-10 flex animate-pop-in items-center gap-1 rounded-md border border-amber-400/60 bg-black/85 px-1.5 py-1 text-[10px] font-black text-amber-200"
+            >
+              <Hammer className="size-3" /> 정비 · 다음 W{hud.activeWave + 2}
+              <ChevronDown className="size-3" />
+            </button>
+          ) : (
+            <div className="absolute inset-x-1.5 top-1.5 z-10 animate-pop-in rounded-lg border border-amber-400/60 bg-black/85 px-2 py-1.5 shadow-[0_0_16px_rgb(240_162_58/0.25)]">
+              <p className="flex items-center justify-between gap-1 text-[10px] font-black">
+                <span className="flex min-w-0 items-center gap-1 text-amber-200">
+                  <Trophy className="size-3 shrink-0 text-amber-300" /> 웨이브 {hud.cleared} 클리어! · 정비 시간
+                </span>
+                <button
+                  type="button"
+                  aria-label="정비 안내 접기"
+                  onClick={() => setBannerCollapsed(true)}
+                  className="-my-0.5 flex shrink-0 items-center gap-0.5 rounded border border-stone-600 bg-stone-900 px-1 py-0.5 text-[9px] text-stone-300 active:bg-stone-800"
+                >
+                  접기 <ChevronUp className="size-3" />
+                </button>
+              </p>
+              <p className="mt-0.5 mb-1 flex items-center justify-between text-[9px] font-bold">
+                <span className="text-ash">
+                  다음 웨이브 {hud.activeWave + 2}/{hud.totalWaves}
+                </span>
+                <span className="text-emerald-300">추가 배치 {bonusText(stage)}</span>
+              </p>
+              <WaveLineup wave={stage.waves[hud.activeWave + 1]} size="sm" />
+            </div>
+          )
         ) : null}
 
         {/* 전투: 일시정지 / 포기 확인 */}
@@ -963,7 +1161,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
                   <Flag className="mx-auto size-6 text-red-400" />
                   <p className="mt-1 text-[14px] font-extrabold text-bone">전투를 포기할까요?</p>
                   <p className="mt-1 text-[10.5px] leading-snug text-ash">
-                    패배로 처리되며 처치한 웨이브 비율의 50% 보상만 받습니다.
+                    패배로 처리되며 쌓인 보상(전원 처치한 웨이브 몫)의 70%만 받습니다.
                   </p>
                   <div className="mt-3 flex gap-1.5">
                     <GameButton className="h-9 flex-1 text-[12px]" onClick={() => setConfirmQuit(false)}>
@@ -979,6 +1177,15 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
                   <Pause className="mx-auto size-6 text-amber-300" />
                   <p className="mt-1 text-[14px] font-extrabold text-bone">일시정지</p>
                   <div className="mt-3 flex gap-1.5">
+                    <GameButton className="h-9 flex-1 text-[12px]" onClick={() => useGameStore.getState().openOverlay("SETTINGS")}>
+                      <Settings className="size-3.5" /> 설정
+                    </GameButton>
+                    <GameButton className="h-9 flex-1 text-[12px]" onClick={retry}>
+                      <RotateCcw className="size-3.5" /> 재배치
+                    </GameButton>
+                  </div>
+                  <p className="mt-1 text-[9.5px] leading-snug text-stone-500">재배치: 보상 없이 배치 화면으로 돌아갑니다</p>
+                  <div className="mt-1.5 flex gap-1.5">
                     <GameButton variant="danger" className="h-9 flex-1 text-[12px]" onClick={() => setConfirmQuit(true)}>
                       <Flag className="size-3.5" /> 포기
                     </GameButton>
@@ -1036,6 +1243,36 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
           </div>
         ) : null}
 
+        {/* 1-1 튜토리얼: 추천 위치 마커 + 안내 */}
+        {tutorial && cam && editable && !showWaves ? (
+          <>
+            {tutorial.spots.map((sp, i) =>
+              sp.done ? null : (
+                <TutorialMarker key={i} spot={sp} cam={cam} highlight={dragUi?.name === specOf(sp.ref).name || armed?.spec.key === specOf(sp.ref).key} />
+              ),
+            )}
+            {!armed && !dragging && !selected ? (
+              <div className="absolute inset-x-2 bottom-2 z-10 flex animate-pop-in items-center gap-2 rounded-lg border border-sky-400/60 bg-black/85 py-1.5 pr-1.5 pl-2.5 shadow-[0_0_16px_rgb(56_189_248/0.25)]">
+                <Lightbulb className="size-4 shrink-0 text-sky-300" />
+                <p className="min-w-0 flex-1 text-[10.5px] leading-tight font-bold text-sky-100">
+                  {tutorial.left > 0 ? (
+                    <>
+                      <span className="text-sky-300">튜토리얼</span> 점선 위치에 같은 카드를 끌어 놓아 보세요 ({tutorial.total - tutorial.left}/{tutorial.total})
+                    </>
+                  ) : intermission ? (
+                    "좋아요! [웨이브 시작]으로 다음 웨이브를 부르세요"
+                  ) : (
+                    "준비 완료! [전투 시작]을 누르세요 — 웨이브 사이에 추가 배치 안내가 나옵니다"
+                  )}
+                </p>
+                <GameButton className="h-7 px-2 text-[11px]" onClick={() => setTutorialHidden(true)}>
+                  숨기기
+                </GameButton>
+              </div>
+            ) : null}
+          </>
+        ) : null}
+
         {/* 배치 개체 미니 팝업 */}
         {selected && cam && editable ? (
           <EntityPopup
@@ -1053,7 +1290,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
       </div>
 
       {/* ── 전투 중 하단: 전황 요약 (도크가 슬라이드 아웃된 자리) ── */}
-      <BattleSummary visible={battling && !intermission} hud={hud} stage={stage} />
+      <BattleSummary visible={battling && !intermission} hud={hud} stage={stage} allies={allyBars} />
 
       {/* ── 하단 22%: 도크 (전투 시작 시 아래로 슬라이드 아웃) ── */}
       <footer
@@ -1090,8 +1327,10 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
         </div>
 
         <div className="flex min-h-0 flex-1 gap-1.5 px-1.5 pb-2">
+          <div className="relative flex min-w-0 flex-1">
           <div
             ref={dockScrollRef}
+            onScroll={syncDockEdge}
             className={cx(
               "dock-scroll relative flex min-w-0 flex-1 items-stretch gap-1 overflow-x-auto overflow-y-hidden rounded-lg border bg-black/40 p-1 transition-colors",
               dragging && !dragUi?.overMap ? "border-red-500/70 bg-red-950/30" : "border-stone-800",
@@ -1099,13 +1338,21 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
             style={{ touchAction: "pan-x" }}
           >
             {sections.map(({ group, items: groupItems }) => (
-              <div key={group} className="flex shrink-0 items-stretch gap-1">
+              <div
+                key={group}
+                ref={(el) => {
+                  if (el) sectionRefs.current.set(group, el);
+                  else sectionRefs.current.delete(group);
+                }}
+                className="flex shrink-0 items-stretch gap-1"
+              >
                 <QuotaPill group={group} remaining={remaining(group)} limit={limit(group)} />
                 {groupItems.map((item) => (
                   <DockCard
                     key={item.spec.key}
                     item={item}
                     disabled={remaining(group) <= 0}
+                    limited={remaining(group) > 0 && editable && diversityBlocked(item.spec)}
                     remaining={remaining(group)}
                     total={limit(group)}
                     armed={armed?.source.type === "DOCK" && armed.spec.key === item.spec.key}
@@ -1117,6 +1364,24 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
                 ))}
               </div>
             ))}
+          </div>
+          {/* 가로 스크롤 힌트: 양 끝 페이드 + 화살표 */}
+          <div
+            aria-hidden
+            className={cx(
+              "pointer-events-none absolute inset-y-px left-px w-5 rounded-l-lg bg-gradient-to-r from-black/90 to-transparent transition-opacity",
+              dockEdge.left ? "opacity-100" : "opacity-0",
+            )}
+          />
+          <div
+            aria-hidden
+            className={cx(
+              "pointer-events-none absolute inset-y-px right-px flex w-7 items-center justify-end rounded-r-lg bg-gradient-to-l from-black/95 to-transparent pr-0.5 transition-opacity",
+              dockEdge.right ? "opacity-100" : "opacity-0",
+            )}
+          >
+            <ChevronRight className="size-4 animate-pulse text-amber-300" />
+          </div>
           </div>
 
           {intermission && hud ? (
@@ -1256,7 +1521,17 @@ function BattleHudBar({
   );
 }
 
-function BattleSummary({ visible, hud, stage }: { visible: boolean; hud: BattleHud | null; stage: ReturnType<typeof getStage> }) {
+function BattleSummary({
+  visible,
+  hud,
+  stage,
+  allies,
+}: {
+  visible: boolean;
+  hud: BattleHud | null;
+  stage: ReturnType<typeof getStage>;
+  allies: AllyBar[];
+}) {
   const cells: [string, string][] = hud
     ? [
         ["처치", `${hud.kills}`],
@@ -1268,7 +1543,7 @@ function BattleSummary({ visible, hud, stage }: { visible: boolean; hud: BattleH
   return (
     <div
       className={cx(
-        "absolute inset-x-0 bottom-0 z-10 flex h-[22%] flex-col justify-center gap-1.5 border-t border-red-900/40 bg-gradient-to-t from-black to-[#120c0e] px-3 transition-opacity duration-300",
+        "absolute inset-x-0 bottom-0 z-10 flex h-[22%] flex-col justify-center gap-1 border-t border-red-900/40 bg-gradient-to-t from-black to-[#120c0e] px-3 transition-opacity duration-300",
         visible ? "opacity-100 delay-200" : "pointer-events-none opacity-0",
       )}
     >
@@ -1279,6 +1554,24 @@ function BattleSummary({ visible, hud, stage }: { visible: boolean; hud: BattleH
             <p className="font-mono text-[14px] leading-tight font-black text-bone tabular-nums">{v}</p>
           </div>
         ))}
+      </div>
+      <div className="flex min-w-0 items-center gap-1">
+        <span className="shrink-0 text-[9px] font-black text-emerald-300">아군 {allies.length}</span>
+        <div className="flex min-w-0 flex-1 gap-0.5 overflow-hidden">
+          {allies.length === 0 ? <span className="text-[9px] text-stone-500">생존한 아군이 없습니다</span> : null}
+          {allies.slice(0, 11).map((a) => (
+            <div key={a.id} className="w-[25px] shrink-0" title={a.name}>
+              <Token icon={iconOf(a.ref)} tone={a.ref.kind === "TRAP" ? "trap" : a.ref.kind === "BOSS" ? "boss" : undefined} size="xs" />
+              <div className="mt-px h-[3px] overflow-hidden rounded-full bg-black/80">
+                <div
+                  className={cx("h-full", a.ratio > 0.5 ? "bg-emerald-400" : a.ratio > 0.25 ? "bg-amber-400" : "bg-red-500")}
+                  style={{ width: `${a.ratio * 100}%` }}
+                />
+              </div>
+            </div>
+          ))}
+          {allies.length > 11 ? <span className="self-center text-[9px] font-bold text-stone-400">+{allies.length - 11}</span> : null}
+        </div>
       </div>
       {hud && stage.waves[hud.activeWave] ? (
         <div className="flex min-w-0 items-start gap-1">
@@ -1323,6 +1616,7 @@ function QuotaPill({ group, remaining, limit }: { group: QuotaGroup; remaining: 
 function DockCard({
   item,
   disabled,
+  limited,
   remaining,
   total,
   armed,
@@ -1333,6 +1627,8 @@ function DockCard({
 }: {
   item: DockItem;
   disabled: boolean;
+  /** 골고루 배치 규칙으로 지금은 더 놓을 수 없음 */
+  limited: boolean;
   remaining: number;
   total: number;
   armed: boolean;
@@ -1361,8 +1657,14 @@ function DockCard({
           : "border-stone-700/80 bg-gradient-to-b from-stone-800/80 to-stone-950",
         armed && "-translate-y-1 border-amber-300 shadow-[0_0_14px_rgb(251_191_36/0.6)]",
         disabled && "opacity-40 grayscale",
+        limited && "opacity-55",
       )}
     >
+      {limited ? (
+        <span className="absolute top-0.5 right-0.5 z-10 rounded bg-red-600/90 px-0.5 text-[7.5px] leading-tight font-black text-white">
+          제한
+        </span>
+      ) : null}
       {boss ? (
         <span className="absolute -top-px left-1/2 -translate-x-1/2 rounded-b bg-yellow-400 px-1 text-[8px] leading-tight font-black whitespace-nowrap text-yellow-950">
           보스 {remaining}/{total}
@@ -1418,8 +1720,22 @@ function EntityPopup({
   const ref = placement.ref;
   const c = worldToCss(cam, visualCenter(placement));
   const r = spec.footprint * spec.spriteScale * cam.scale;
-  const above = c.y > 150;
   const left = Math.min(Math.max(4, c.x - POPUP_W / 2), cam.cssW - POPUP_W - 4);
+  // 실제 높이를 재서 위(우선) → 아래 → 맵 안쪽으로 클램핑 (하단 배치 개체의 [이동/회수] 가 잘리지 않게)
+  const boxRef = useRef<HTMLDivElement>(null);
+  const [h, setH] = useState(170);
+  useLayoutEffect(() => {
+    if (boxRef.current) setH(boxRef.current.offsetHeight);
+  }, [placement.uid]);
+  const gap = 10;
+  const aboveTop = c.y - r - gap - h;
+  const belowTop = c.y + r + gap;
+  const top =
+    aboveTop >= 4
+      ? aboveTop
+      : belowTop + h <= cam.cssH - 4
+        ? belowTop
+        : Math.max(4, Math.min(cam.cssH - h - 4, aboveTop));
 
   let stats: [string, string][] = [];
   let tag = "";
@@ -1460,16 +1776,9 @@ function EntityPopup({
   const tier = spec.group !== "trap" && spec.group !== "boss" ? spec.group : undefined;
 
   return (
-    <div
-      className="panel-stone absolute z-20 animate-pop-in rounded-lg p-2"
-      style={{
-        width: POPUP_W,
-        left,
-        top: above ? c.y - r - 10 : c.y + r + 10,
-        transform: above ? "translateY(-100%)" : undefined,
-      }}
-      onPointerDown={(e) => e.stopPropagation()}
-    >
+    // 위치는 바깥 div, 등장 애니메이션(transform)은 안쪽 div — 애니메이션이 위치 transform 을 덮어쓰지 않도록 분리
+    <div ref={boxRef} className="absolute z-20" style={{ width: POPUP_W, left, top }} onPointerDown={(e) => e.stopPropagation()}>
+    <div className="panel-stone animate-pop-in rounded-lg p-2">
       <div className="flex items-start gap-1.5">
         <Token icon={iconOf(ref)} tier={tier} tone={spec.group === "boss" ? "boss" : spec.group === "trap" ? "trap" : undefined} size="sm" />
         <div className="min-w-0 flex-1">
@@ -1506,6 +1815,35 @@ function EntityPopup({
           <Undo2 className="size-3.5" /> 회수
         </GameButton>
       </div>
+    </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 튜토리얼 마커                                                         */
+/* ------------------------------------------------------------------ */
+
+function TutorialMarker({ spot, cam, highlight }: { spot: { ref: PlaceableRef; pos: Vec2 }; cam: Camera; highlight: boolean }) {
+  const spec = specOf(spot.ref);
+  const c = worldToCss(cam, spot.pos);
+  const d = Math.max(30, spec.footprint * 2 * cam.scale + 8);
+  return (
+    <div className="pointer-events-none absolute z-[5]" style={{ left: c.x, top: c.y }}>
+      <div
+        className={cx(
+          "absolute -translate-x-1/2 -translate-y-1/2 animate-pulse rounded-full border-2 border-dashed",
+          highlight ? "border-amber-300 bg-amber-400/25" : "border-sky-300/90 bg-sky-400/15",
+        )}
+        style={{ width: d, height: d }}
+      />
+      {/* 아이콘은 원 중앙에, 이름은 같은 카드를 집었을 때만 (마커가 겹쳐도 읽히도록) */}
+      <Token icon={iconOf(spot.ref)} tone={spot.ref.kind === "TRAP" ? "trap" : undefined} tier={spot.ref.kind === "MONSTER" ? MONSTERS[spot.ref.id].tier : undefined} size="xs" className="absolute size-[16px]! -translate-x-1/2 -translate-y-1/2 border opacity-90" />
+      {highlight && (
+        <div className="absolute -translate-x-1/2 rounded bg-black/85 px-1 py-px text-[8.5px] font-black whitespace-nowrap text-amber-200" style={{ top: d / 2 + 1 }}>
+          {spec.name}
+        </div>
+      )}
     </div>
   );
 }

@@ -521,6 +521,8 @@ export interface StageRecord {
   cleared: boolean;
   clearCount: number;
   firstClearedAt?: string;
+  /** 최고 별점 (0~3) */
+  stars?: number;
 }
 
 export interface GameSettings {
@@ -538,7 +540,7 @@ export interface SaveData {
   updatedAt: string;
   gold: number;
   magicStone: number;
-  /** 해금된 유닛과 레벨 (1~10). 키가 없으면 미해금 */
+  /** 해금된 유닛과 레벨 (1~10, 정예 1~20). 키가 없으면 미해금 */
   unitLevels: Partial<Record<MonsterId, number>>;
   /** 해금된 함정과 레벨 (1~10). 키가 없으면 미해금 */
   trapLevels: Partial<Record<TrapId, number>>;

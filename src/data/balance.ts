@@ -41,15 +41,23 @@ export const LARGE_BOSS_SPRITE_SCALE = 1.4;
 export const DRAG_GHOST_OFFSET_Y = 45;
 
 export const MAX_LEVEL = 10;
+/** 정예 등급만 Lv.20 까지 강화 가능 (Lv.10 각성은 그대로) */
+export const ELITE_MAX_LEVEL = 20;
+
+/** 등급별 최대 레벨 */
+export function maxUnitLevel(tier: UnitTier): number {
+  return tier === "ELITE" ? ELITE_MAX_LEVEL : MAX_LEVEL;
+}
 /** 상위 유닛 해금 / 정예 각성 레벨 — 하위 유닛을 최대 레벨(Lv.10)까지 키워야 다음 단계가 열린다 */
 export const UNLOCK_LEVEL = 10;
 
 /**
- * 던전 코어 HP & 모험가 도달 시 코어 피해.
- * SPEC 에 수치 규정이 없어 엔진 기본값으로 둔다 (SPEC 개정 시 함께 수정).
+ * 던전 코어 HP (SPEC §4.1.3) — 챕터·스테이지와 무관하게 고정.
+ * 일반 3 (모험가 3명 통과 시 함락) / 고급 1 (1명이라도 통과하면 함락)
  */
-export const DUNGEON_CORE_HP = 20;
-export const CORE_LEAK_DAMAGE = { BASIC: 1, HERO: 3, FLOOR_BOSS: 5 } as const;
+export const DUNGEON_CORE_HP: Record<Difficulty, number> = { NORMAL: 3, ADVANCED: 1 };
+/** 모험가 코어 도달 피해 — 일반·영웅 1, X-10 층 보스 3 (일반 난이도에서도 통과 즉시 함락) */
+export const CORE_LEAK_DAMAGE = { BASIC: 1, HERO: 1, FLOOR_BOSS: 3 } as const;
 
 export const CHAPTER_COUNT = 5;
 export const FLOORS_PER_CHAPTER = 10;
@@ -120,13 +128,13 @@ export function atkDotDps(status: Extract<DotStatusId, "POISON" | "BURN">, caste
 /* 성장 공식 (SPEC §4.3)                                                */
 /* ------------------------------------------------------------------ */
 
-function clampLevel(lv: number): number {
-  return Math.min(MAX_LEVEL, Math.max(1, Math.floor(lv)));
+function clampLevel(lv: number, max: number = MAX_LEVEL): number {
+  return Math.min(max, Math.max(1, Math.floor(lv)));
 }
 
-/** 유닛 Lv.1~10: base * (1 + (lv - 1) * 0.22) */
+/** 유닛 Lv.1~10 (정예 ~20): base * (1 + (lv - 1) * 0.22) */
 export function unitLevelMultiplier(lv: number): number {
-  return 1 + (clampLevel(lv) - 1) * 0.22;
+  return 1 + (clampLevel(lv, ELITE_MAX_LEVEL) - 1) * 0.22;
 }
 
 /** 함정 Lv.1~10: base * 1.42^(lv - 1) */
@@ -218,11 +226,10 @@ export function baseReward(stage: number): Reward {
   };
 }
 
-export const FIRST_CLEAR_MULTIPLIER = 2;
-export const ADVANCED_REWARD_MULTIPLIER = 1.8;
-/** 고급 최초 클리어 = 1.8 x 2 */
-export const ADVANCED_FIRST_CLEAR_MULTIPLIER = 3.6;
-export const DEFEAT_REWARD_RATIO = 0.5;
+/** 최초 클리어 배수 (일반·고급 공통) — 이후 반복 클리어는 1배 */
+export const FIRST_CLEAR_MULTIPLIER = 2.5;
+/** 패배: 쌓인 보상(전원 처치한 웨이브 몫)의 70% */
+export const DEFEAT_REWARD_RATIO = 0.7;
 
 export interface RewardInput {
   stage: number;
@@ -230,18 +237,16 @@ export interface RewardInput {
   victory: boolean;
   /** 이번 승리가 최초 클리어인지 */
   firstClear: boolean;
-  /** 패배 시: 처치 완료한 웨이브 수 / 전체 웨이브 수 (0~1) */
+  /** 패배 시: 모험가를 하나도 통과시키지 않고 전원 처치한 웨이브 수 / 전체 웨이브 수 (0~1) */
   waveClearRatio?: number;
 }
 
+/** 고급 난이도는 해금용 — 보상 배율은 일반과 동일 */
 export function rewardMultiplier(input: RewardInput): number {
-  const advanced = input.difficulty === "ADVANCED";
   if (!input.victory) {
-    // 패배: 처치 웨이브 비율의 50% (최초 보너스 없음, 난이도 배율 유지)
     const ratio = Math.min(1, Math.max(0, input.waveClearRatio ?? 0));
-    return ratio * DEFEAT_REWARD_RATIO * (advanced ? ADVANCED_REWARD_MULTIPLIER : 1);
+    return ratio * DEFEAT_REWARD_RATIO;
   }
-  if (advanced) return input.firstClear ? ADVANCED_FIRST_CLEAR_MULTIPLIER : ADVANCED_REWARD_MULTIPLIER;
   return input.firstClear ? FIRST_CLEAR_MULTIPLIER : 1;
 }
 
@@ -270,8 +275,9 @@ export interface UpgradeCost {
 
 /** 현재 레벨 lv → lv+1 강화 비용. 최대 레벨이면 null */
 export function unitUpgradeCost(tier: UnitTier, lv: number): UpgradeCost | null {
-  if (lv >= MAX_LEVEL) return null;
-  const g = Math.pow(1.5, clampLevel(lv) - 1) * TIER_COST_MULTIPLIER[tier];
+  const max = maxUnitLevel(tier);
+  if (lv >= max) return null;
+  const g = Math.pow(1.5, clampLevel(lv, max) - 1) * TIER_COST_MULTIPLIER[tier];
   return { gold: Math.round(60 * g), magicStone: Math.round(6 * g) };
 }
 

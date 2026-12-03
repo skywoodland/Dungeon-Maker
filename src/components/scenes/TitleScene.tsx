@@ -33,17 +33,26 @@ export function TitleScene() {
       </div>
 
       <div className="relative mt-auto mb-[64px] flex w-[248px] flex-col gap-3">
-        <GameButton
-          variant="primary"
-          className="h-[52px] w-full text-[17px] animate-pulse-glow"
-          disabled={!hasSave}
-          onClick={() => changeScene("STAGE_SELECT")}
-        >
-          <Play className="size-4 fill-current" /> 이어하기
-        </GameButton>
-        <GameButton variant={hasSave ? "secondary" : "primary"} className="h-[52px] w-full text-[17px]" onClick={onNewGame}>
-          <Swords className="size-4" /> 새 게임
-        </GameButton>
+        {hasSave ? (
+          <>
+            <GameButton variant="primary" className="h-[52px] w-full text-[17px] animate-pulse-glow" onClick={() => changeScene("STAGE_SELECT")}>
+              <Play className="size-4 fill-current" /> 이어하기
+            </GameButton>
+            <GameButton className="h-[52px] w-full text-[17px]" onClick={onNewGame}>
+              <Swords className="size-4" /> 새 게임
+            </GameButton>
+          </>
+        ) : (
+          <>
+            {/* 저장 데이터가 없으면 [새 게임]이 주 버튼, [이어하기]는 아래에 비활성 */}
+            <GameButton variant="primary" className="h-[52px] w-full text-[17px] animate-pulse-glow" onClick={onNewGame}>
+              <Swords className="size-4" /> 새 게임
+            </GameButton>
+            <GameButton className="h-[44px] w-full text-[15px]" disabled>
+              <Play className="size-4 fill-current" /> 이어하기
+            </GameButton>
+          </>
+        )}
         <p className="text-center text-[10px] text-ash/70">{hasSave ? "저장된 던전이 있습니다" : "저장된 던전이 없습니다"}</p>
       </div>
 

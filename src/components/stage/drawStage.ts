@@ -854,7 +854,7 @@ function drawDrag(ctx: CanvasRenderingContext2D, map: MapDef, drag: DragView, t:
 /* 이펙트                                                               */
 /* ------------------------------------------------------------------ */
 
-const FX_LIFE = { PLACE: 0.4, INVALID: 0.45, RECALL: 0.4 };
+const FX_LIFE = { PLACE: 0.4, INVALID: 0.8, RECALL: 0.4 };
 
 function drawFx(ctx: CanvasRenderingContext2D, fx: Fx[], t: number) {
   for (const f of fx) {
@@ -873,10 +873,20 @@ function drawFx(ctx: CanvasRenderingContext2D, fx: Fx[], t: number) {
         ctx.fillRect(f.pos.x + Math.cos(a) * (10 + k * 22) - 1, f.pos.y + Math.sin(a) * (10 + k * 22) - 1, 2, 2);
       }
     } else if (f.kind === "INVALID") {
-      const shake = Math.sin(k * 40) * 3 * (1 - k);
-      ctx.strokeStyle = `rgba(${BAD},${1 - k})`;
-      ctx.lineWidth = 2.5;
-      const q = 7;
+      // 설치 실패: 붉은 원 + 크게 흔들리는 X (손을 뗀 지점에 명확히)
+      const shake = Math.sin(k * 46) * 5 * (1 - k);
+      const a = 1 - k * k;
+      ctx.fillStyle = `rgba(${BAD},${0.22 * a})`;
+      ctx.strokeStyle = `rgba(${BAD},${0.9 * a})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(f.pos.x + shake, f.pos.y, 16 + k * 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = `rgba(255,235,235,${a})`;
+      ctx.lineWidth = 3.5;
+      ctx.lineCap = "round";
+      const q = 9;
       line(ctx, { x: f.pos.x - q + shake, y: f.pos.y - q }, { x: f.pos.x + q + shake, y: f.pos.y + q });
       line(ctx, { x: f.pos.x + q + shake, y: f.pos.y - q }, { x: f.pos.x - q + shake, y: f.pos.y + q });
     } else {

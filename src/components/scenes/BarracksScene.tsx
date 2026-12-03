@@ -1,10 +1,11 @@
 "use client";
 
-import { ArrowRight, ChevronsUp, Crown, Lock, Sparkles } from "lucide-react";
+import { ArrowRight, ChevronsUp, Coins, Crown, Gem, Hourglass, Lock, Sparkles } from "lucide-react";
 import { Fragment, useState } from "react";
 
 import {
   MAX_LEVEL,
+  maxUnitLevel,
   MONSTERS,
   MONSTER_IDS,
   TRAPS,
@@ -17,6 +18,7 @@ import {
   unitUpgradeCost,
   type UpgradeCost,
 } from "@/data/balance";
+import { trapLevelCap, trapUpgradeBlock, unitUpgradeBlock, type UpgradeBlock } from "@/data/progression";
 import { playSfx } from "@/engine/sound";
 import { useGameStore, type ActionFailReason, type UnlockNotice } from "@/store/useGameStore";
 import type { MonsterId, TrapCategory, TrapId } from "@/types/game";
@@ -56,12 +58,62 @@ const TRAP_GROUPS: TrapCategory[] = ["TURRET", "AMBUSH", "INSTALL"];
 const FAIL_TEXT: Record<ActionFailReason, string> = {
   LOCKED: "아직 해금되지 않았습니다",
   MAX_LEVEL: "최대 레벨입니다",
+  TIER_BALANCE: "같은 등급의 다른 유닛을 먼저 같은 레벨로 올려야 합니다",
+  TRAP_CAP: "함정 강화 한도입니다 — 새 함정을 해금하면 한도가 1 오릅니다",
   NOT_ENOUGH_GOLD: "골드가 부족합니다",
   NOT_ENOUGH_MAGIC_STONE: "마력석이 부족합니다",
   NO_STAGE: "스테이지를 먼저 선택하세요",
   STAGE_LOCKED: "잠긴 스테이지입니다",
   NOT_CLEARED: "클리어하지 않은 스테이지입니다",
 };
+
+/** 강화 막힘 사유 한 줄 */
+function blockText(b: UpgradeBlock | null): string | null {
+  if (!b) return null;
+  if (b.reason === "TIER_BALANCE") {
+    const names = b.laggards.map((k) => (k in MONSTERS ? MONSTERS[k as MonsterId].name : TRAPS[k as TrapId].name));
+    return `${names.slice(0, 3).join("·")}${names.length > 3 ? ` 외 ${names.length - 3}` : ""} 을(를) Lv.${b.targetLevel}로 먼저 강화`;
+  }
+  if (b.reason === "TRAP_CAP") return `강화 한도 Lv.${b.cap} — 다음 함정 해금 시 +1`;
+  return null;
+}
+
+/** 지금 바로 강화할 수 있는지 (배지용) */
+function useCanUpgradeUnit(id: MonsterId): boolean {
+  return useGameStore((s) => {
+    const lv = s.unitLevels[id];
+    if (lv === undefined || unitUpgradeBlock(s.unitLevels, id)) return false;
+    const c = unitUpgradeCost(MONSTERS[id].tier, lv);
+    return !!c && s.gold >= c.gold && s.magicStone >= c.magicStone;
+  });
+}
+
+function canUpgradeCount(kind: Tab) {
+  const s = useGameStore.getState();
+  if (kind === "UNIT") {
+    return MONSTER_IDS.filter((id) => {
+      const lv = s.unitLevels[id];
+      if (lv === undefined || unitUpgradeBlock(s.unitLevels, id)) return false;
+      const c = unitUpgradeCost(MONSTERS[id].tier, lv);
+      return !!c && s.gold >= c.gold && s.magicStone >= c.magicStone;
+    }).length;
+  }
+  return TRAP_IDS.filter((id) => {
+    const lv = s.trapLevels[id];
+    if (lv === undefined || trapUpgradeBlock(s.trapLevels, id)) return false;
+    const c = trapUpgradeCost(lv);
+    return !!c && s.gold >= c.gold && s.magicStone >= c.magicStone;
+  }).length;
+}
+
+function TabLabel({ text, count }: { text: string; count: number }) {
+  return (
+    <>
+      {text}
+      {count > 0 ? <span className="rounded-full bg-red-500 px-1 font-mono text-[9px] leading-[14px] text-white">{count}</span> : null}
+    </>
+  );
+}
 
 function noticeText(n: UnlockNotice): string {
   if (n.kind === "MONSTER") return `${MONSTERS[n.id].name} 해금!`;
@@ -77,6 +129,10 @@ export function BarracksScene() {
   const [tab, setTab] = useState<Tab>("UNIT");
   const [unitSheet, setUnitSheet] = useState<MonsterId | null>(null);
   const toast = useToast();
+  // 재화 / 레벨이 바뀌면 다시 계산되도록 구독
+  useGameStore((s) => `${s.gold}|${s.magicStone}|${JSON.stringify(s.unitLevels)}|${JSON.stringify(s.trapLevels)}`);
+  const unitCount = canUpgradeCount("UNIT");
+  const trapCount = canUpgradeCount("TRAP");
 
   const stageText = selectedStage
     ? `${selectedStage.difficulty === "ADVANCED" ? "고급 " : ""}${Math.ceil(selectedStage.index / 10)}-${((selectedStage.index - 1) % 10) + 1}`
@@ -106,8 +162,8 @@ export function BarracksScene() {
           value={tab}
           onChange={setTab}
           options={[
-            { value: "UNIT", label: "유닛" },
-            { value: "TRAP", label: "함정" },
+            { value: "UNIT", label: <TabLabel text="유닛" count={unitCount} /> },
+            { value: "TRAP", label: <TabLabel text="함정" count={trapCount} /> },
           ]}
         />
       </div>
@@ -144,10 +200,12 @@ function UnitNode({ id, onOpen }: { id: MonsterId; onOpen: (id: MonsterId) => vo
   const m = MONSTERS[id];
   const owned = lv !== undefined;
   const t = TIER_STYLE[m.tier];
+  const can = useCanUpgradeUnit(id);
   return (
     <button type="button" onClick={() => onOpen(id)} className="flex w-[74px] shrink-0 flex-col items-center gap-0.5 active:scale-95">
       <div className="relative">
         <Token icon={MONSTER_ICON[id]} tier={m.tier} locked={!owned} />
+        {can ? <span className="absolute -top-1 -right-1 size-3 animate-pulse rounded-full border-2 border-black bg-red-500" aria-label="강화 가능" /> : null}
         {owned ? (
           <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 rounded-full border border-black bg-stone-950 px-1.5 font-mono text-[9px] leading-[14px] font-black text-amber-100">
             Lv.{lv}
@@ -170,7 +228,7 @@ function ProgressLink({ from, to }: { from: MonsterId; to: MonsterId }) {
   return (
     <div className="relative -mx-2 mb-4 flex flex-1 flex-col items-center">
       <span className={cx("mb-0.5 font-mono text-[9px] font-bold", unlocked ? toTier.text : "text-ash")}>
-        {unlocked ? "해금" : lv === undefined ? "—" : `Lv.${lv}/${UNLOCK_LEVEL}`}
+        {unlocked ? "해금" : lv === undefined ? "—" : `해금까지 Lv.${lv}/${UNLOCK_LEVEL}`}
       </span>
       <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-black/80 shadow-[inset_0_1px_2px_black]">
         <div
@@ -218,6 +276,12 @@ function UnitTree({ onOpen }: { onOpen: (id: MonsterId) => void }) {
           const lv = unitLevels[id];
           const owned = lv !== undefined;
           const isAwake = awakened.includes(id);
+          const can = (() => {
+            const st = useGameStore.getState();
+            if (!owned || unitUpgradeBlock(st.unitLevels, id)) return false;
+            const c = unitUpgradeCost("ELITE", lv);
+            return !!c && st.gold >= c.gold && st.magicStone >= c.magicStone;
+          })();
           return (
             <button
               key={id}
@@ -230,6 +294,7 @@ function UnitTree({ onOpen }: { onOpen: (id: MonsterId) => void }) {
             >
               <div className="relative">
                 <Token icon={MONSTER_ICON[id]} tier="ELITE" locked={!owned} />
+                {can ? <span className="absolute -top-1 -right-1 size-3 animate-pulse rounded-full border-2 border-black bg-red-500" aria-label="강화 가능" /> : null}
                 {owned ? (
                   <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 rounded-full border border-black bg-stone-950 px-1.5 font-mono text-[9px] leading-[14px] font-black text-amber-100">
                     Lv.{lv}
@@ -264,13 +329,34 @@ function UnitTree({ onOpen }: { onOpen: (id: MonsterId) => void }) {
 /* 강화 비용 버튼                                                         */
 /* ------------------------------------------------------------------ */
 
-function UpgradeButton({ cost, onClick, className }: { cost: UpgradeCost | null; onClick: () => void; className?: string }) {
+function UpgradeButton({
+  cost,
+  block,
+  onClick,
+  className,
+}: {
+  cost: UpgradeCost | null;
+  block: UpgradeBlock | null;
+  onClick: () => void;
+  className?: string;
+}) {
   const gold = useGameStore((s) => s.gold);
   const magicStone = useGameStore((s) => s.magicStone);
-  if (!cost) {
+  if (!cost || block?.reason === "MAX_LEVEL") {
     return (
       <GameButton disabled className={cx("h-9 text-[11px]", className)}>
         MAX
+      </GameButton>
+    );
+  }
+  const waiting = blockText(block);
+  if (waiting) {
+    return (
+      <GameButton className={cx("h-9 flex-col gap-0 leading-tight opacity-80", className)} onClick={onClick}>
+        <span className="flex items-center gap-1 text-[10.5px] text-stone-300">
+          <Hourglass className="size-3" /> 강화 대기
+        </span>
+        <span className="mt-0.5 line-clamp-1 px-1 text-[9px] font-bold text-amber-300/90">{waiting}</span>
       </GameButton>
     );
   }
@@ -278,10 +364,16 @@ function UpgradeButton({ cost, onClick, className }: { cost: UpgradeCost | null;
   const lackMana = magicStone < cost.magicStone;
   return (
     <GameButton variant={lackGold || lackMana ? "secondary" : "primary"} className={cx("h-9 flex-col gap-0 leading-none", className)} onClick={onClick}>
-      <span className="text-[11px]">강화</span>
-      <span className="mt-0.5 flex gap-1.5 font-mono text-[9.5px]">
-        <span className={lackGold ? "text-red-300" : "text-amber-100"}>●{fmt(cost.gold)}</span>
-        <span className={lackMana ? "text-red-300" : "text-violet-200"}>◆{fmt(cost.magicStone)}</span>
+      <span className="text-[11px]">{lackGold || lackMana ? "재화 부족" : "강화"}</span>
+      <span className="mt-0.5 flex items-center gap-1.5 font-mono text-[9.5px]">
+        <span className={cx("flex items-center gap-0.5", lackGold ? "font-black text-red-400" : "text-amber-100")}>
+          <Coins className="size-2.5" />
+          {fmt(cost.gold)}
+        </span>
+        <span className={cx("flex items-center gap-0.5", lackMana ? "font-black text-red-400" : "text-violet-200")}>
+          <Gem className="size-2.5" />
+          {fmt(cost.magicStone)}
+        </span>
       </span>
     </GameButton>
   );
@@ -299,8 +391,11 @@ function UnitSheet({ id, onClose, onResult }: { id: MonsterId; onClose: () => vo
   const owned = lv !== undefined;
   const level = lv ?? 1;
   const cur = monsterStatsAt(id, level);
-  const nxt = owned && level < MAX_LEVEL ? monsterStatsAt(id, level + 1) : null;
+  const maxLv = maxUnitLevel(m.tier);
+  const nxt = owned && level < maxLv ? monsterStatsAt(id, level + 1) : null;
   const cost = owned ? unitUpgradeCost(m.tier, level) : null;
+  const unitLevels = useGameStore((s) => s.unitLevels);
+  const block = owned ? unitUpgradeBlock(unitLevels, id) : null;
   const next = nextEvolution(id);
 
   const onUpgrade = () => {
@@ -326,7 +421,7 @@ function UnitSheet({ id, onClose, onResult }: { id: MonsterId; onClose: () => vo
             </span>
           </div>
           <p className="text-[10.5px] text-ash">
-            {ZONE_LABEL[m.zone]} · {m.role} · {owned ? `Lv.${level}/${MAX_LEVEL}` : "미해금"}
+            {ZONE_LABEL[m.zone]} · {m.role} · {owned ? `Lv.${level}/${maxLv}` : "미해금"}
           </p>
         </div>
       </div>
@@ -359,9 +454,14 @@ function UnitSheet({ id, onClose, onResult }: { id: MonsterId; onClose: () => vo
         </p>
       ) : null}
 
+      {owned ? (
+        <p className="mt-2 text-[10px] leading-snug text-stone-400">
+          같은 {TIER_LABEL[m.tier]} 등급 유닛은 골고루 — 가장 낮은 레벨의 유닛부터 강화할 수 있습니다 (최대 Lv.{maxLv})
+        </p>
+      ) : null}
       <div className="mt-3">
         {owned ? (
-          <UpgradeButton cost={cost} onClick={onUpgrade} className="h-12 w-full" />
+          <UpgradeButton cost={cost} block={block} onClick={onUpgrade} className="h-12 w-full" />
         ) : (
           <div className="flex h-12 items-center justify-center gap-1.5 rounded-lg border border-red-900/60 bg-red-950/30 text-[12px] font-bold text-red-200">
             <Lock className="size-4" /> 해금 조건: {unlockText(m.unlock)}
@@ -384,6 +484,13 @@ function TrapCard({ id, onResult }: { id: TrapId; onResult: (t: string) => void 
   const level = lv ?? 1;
   const st = trapStatsAt(id, level);
   const nx = owned && level < MAX_LEVEL ? trapStatsAt(id, level + 1) : null;
+  const trapLevels = useGameStore((s) => s.trapLevels);
+  const block = owned ? trapUpgradeBlock(trapLevels, id) : null;
+  const can = useGameStore((s) => {
+    if (!owned || block) return false;
+    const c = trapUpgradeCost(level);
+    return !!c && s.gold >= c.gold && s.magicStone >= c.magicStone;
+  });
 
   const onUpgrade = () => {
     const r = upgradeTrap(id);
@@ -399,7 +506,10 @@ function TrapCard({ id, onResult }: { id: TrapId; onResult: (t: string) => void 
       )}
     >
       <div className="flex items-center gap-2">
-        <Token icon={TRAP_ICON[id]} tone="trap" size="sm" locked={!owned} />
+        <div className="relative">
+          <Token icon={TRAP_ICON[id]} tone="trap" size="sm" locked={!owned} />
+          {can ? <span className="absolute -top-1 -right-1 size-2.5 animate-pulse rounded-full border-2 border-black bg-red-500" aria-label="강화 가능" /> : null}
+        </div>
         <div className="min-w-0 flex-1">
           <p className={cx("truncate text-[12px] font-extrabold", owned ? "text-bone" : "text-stone-500")}>{t.name}</p>
           <p className="font-mono text-[9.5px] text-ash">
@@ -421,7 +531,7 @@ function TrapCard({ id, onResult }: { id: TrapId; onResult: (t: string) => void 
         ) : null}
       </div>
       {owned ? (
-        <UpgradeButton cost={trapUpgradeCost(level)} onClick={onUpgrade} className="w-full" />
+        <UpgradeButton cost={trapUpgradeCost(level)} block={block} onClick={onUpgrade} className="w-full" />
       ) : (
         <div className="flex h-9 items-center justify-center gap-1 rounded-lg border border-stone-800 bg-black/50 text-[10px] font-bold text-red-300/80">
           <Lock className="size-3" /> {unlockText(t.unlock)}
@@ -432,8 +542,16 @@ function TrapCard({ id, onResult }: { id: TrapId; onResult: (t: string) => void 
 }
 
 function TrapList({ onResult }: { onResult: (t: string) => void }) {
+  const cap = useGameStore((s) => trapLevelCap(s.trapLevels));
+  const unlocked = useGameStore((s) => TRAP_IDS.filter((k) => s.trapLevels[k] !== undefined).length);
   return (
     <div className="flex flex-col gap-2.5">
+      <div className="rounded-lg border border-orange-900/50 bg-orange-950/20 px-2.5 py-1.5 text-[10px] leading-snug text-orange-100/90">
+        <span className="font-black text-orange-200">강화 한도 Lv.{cap}</span>
+        {unlocked < TRAP_IDS.length ? ` · 해금 함정 ${unlocked}/${TRAP_IDS.length} — 새 함정이 해금될 때마다 한도 +1 (새 함정은 Lv.${cap}로 지급)` : " · 모든 함정 해금 — Lv.10 까지 강화 가능"}
+        <br />
+        <span className="text-stone-400">함정끼리도 골고루 — 가장 낮은 레벨의 함정부터 강화할 수 있습니다</span>
+      </div>
       {TRAP_GROUPS.map((cat) => {
         const ids = TRAP_IDS.filter((id) => TRAPS[id].category === cat);
         return (

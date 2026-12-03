@@ -88,6 +88,11 @@ function ensureContext(): AudioContext | null {
   return ctx;
 }
 
+/** BGM 등 다른 오디오 모듈과 AudioContext 공유 (첫 입력 전에는 null 일 수 있음) */
+export function getAudioContext(): AudioContext | null {
+  return ensureContext();
+}
+
 /** 첫 사용자 입력 시 AudioContext 를 깨운다 (앱 시작 시 1회 호출) */
 export function initSound() {
   if (unlockBound || typeof window === "undefined") return;
