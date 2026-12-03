@@ -1,26 +1,100 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
+/* Dungeon Maker v2 — 다크 판타지 모바일 게임 테마 (웹앱 라이트 테마 없음) */
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
+  --font-sans: var(--font-geist-sans), "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
   --font-mono: var(--font-geist-mono);
-}
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+  --color-abyss: #0a0a0c;
+  --color-crypt: #121117;
+  --color-stone: #1b1a22;
+  --color-stone-hi: #2a2833;
+  --color-bone: #e9e2d0;
+  --color-ash: #8f8a80;
+  --color-ember: #f0a23a;
+  --color-ember-hi: #ffd27a;
+  --color-blood: #b3261e;
+  --color-mana: #7c6cff;
+
+  --animate-flicker: flicker 2.4s ease-in-out infinite;
+  --animate-ember-rise: ember-rise 6s linear infinite;
+  --animate-sheet-up: sheet-up 0.22s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  --animate-pop-in: pop-in 0.18s ease-out both;
+  --animate-shimmer: shimmer 1.4s linear infinite;
+  --animate-toast: toast 1.8s ease-out both;
+  --animate-pulse-glow: pulse-glow 1.8s ease-in-out infinite;
+
+  @keyframes flicker {
+    0%, 100% { opacity: 0.85; transform: scale(1); }
+    20% { opacity: 1; transform: scale(1.06); }
+    45% { opacity: 0.7; transform: scale(0.96); }
+    70% { opacity: 0.95; transform: scale(1.03); }
+  }
+  @keyframes ember-rise {
+    0% { transform: translateY(0) translateX(0); opacity: 0; }
+    10% { opacity: 0.9; }
+    100% { transform: translateY(-420px) translateX(24px); opacity: 0; }
+  }
+  @keyframes sheet-up {
+    from { transform: translateY(100%); }
+    to { transform: translateY(0); }
+  }
+  @keyframes pop-in {
+    from { transform: scale(0.92); opacity: 0; }
+    to { transform: scale(1); opacity: 1; }
+  }
+  @keyframes shimmer {
+    from { transform: translateX(-100%); }
+    to { transform: translateX(250%); }
+  }
+  @keyframes toast {
+    0% { transform: translate(-50%, 8px); opacity: 0; }
+    12% { transform: translate(-50%, 0); opacity: 1; }
+    80% { opacity: 1; }
+    100% { transform: translate(-50%, -6px); opacity: 0; }
+  }
+  @keyframes pulse-glow {
+    0%, 100% { box-shadow: 0 0 0 0 rgb(240 162 58 / 0.0); }
+    50% { box-shadow: 0 0 14px 2px rgb(240 162 58 / 0.45); }
   }
 }
 
+html,
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: #0a0a0c;
+  color: #e9e2d0;
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+}
+
+body {
+  font-family: var(--font-sans);
+}
+
+/* 게임 내부 스크롤 영역 — 스크롤바 숨김 */
+.game-scroll {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.game-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+/* 판타지 패널 — 돌판 질감 + 얇은 금속 테두리 */
+.panel-stone {
+  background:
+    linear-gradient(180deg, rgb(255 255 255 / 0.04), rgb(0 0 0 / 0.25)),
+    #17161d;
+  border: 1px solid rgb(120 104 80 / 0.35);
+  box-shadow:
+    inset 0 1px 0 rgb(255 240 210 / 0.06),
+    0 6px 18px rgb(0 0 0 / 0.55);
+}
+
+.text-glow {
+  text-shadow: 0 0 12px rgb(240 162 58 / 0.55), 0 2px 0 rgb(0 0 0 / 0.8);
 }

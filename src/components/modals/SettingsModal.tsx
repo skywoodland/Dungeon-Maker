@@ -1,0 +1,107 @@
+"use client";
+
+import { AudioLines, AudioWaveform, Settings, Trash2, Vibrate, Volume2, VolumeX } from "lucide-react";
+import { useState, type ReactNode } from "react";
+
+import { useGameStore } from "@/store/useGameStore";
+
+import { GameButton, cx } from "../ui/GameUI";
+import { ModalFrame } from "./ModalFrame";
+
+function Row({ icon, label, children, dim }: { icon: ReactNode; label: string; children: ReactNode; dim?: boolean }) {
+  return (
+    <div className={cx("flex items-center gap-3 rounded-lg bg-black/35 px-3 py-2.5", dim && "opacity-40")}>
+      <span className="text-amber-300/90">{icon}</span>
+      <span className="flex-1 text-[13px] font-bold text-bone">{label}</span>
+      {children}
+    </div>
+  );
+}
+
+function Toggle({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label: string }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      onClick={() => onChange(!on)}
+      className={cx(
+        "relative h-6 w-11 rounded-full border transition-colors",
+        on ? "border-amber-400/70 bg-amber-700" : "border-stone-600 bg-stone-900",
+      )}
+    >
+      <span
+        className={cx(
+          "absolute top-0.5 size-[18px] rounded-full bg-gradient-to-b from-stone-100 to-stone-400 shadow transition-[left]",
+          on ? "left-[22px]" : "left-0.5",
+        )}
+      />
+    </button>
+  );
+}
+
+function Slider({ value, onChange, disabled, label }: { value: number; onChange: (v: number) => void; disabled?: boolean; label: string }) {
+  return (
+    <input
+      type="range"
+      aria-label={label}
+      min={0}
+      max={100}
+      step={5}
+      value={Math.round(value * 100)}
+      disabled={disabled}
+      onChange={(e) => onChange(Number(e.target.value) / 100)}
+      className="w-28 accent-amber-500"
+    />
+  );
+}
+
+export function SettingsModal() {
+  const settings = useGameStore((s) => s.settings);
+  const updateSettings = useGameStore((s) => s.updateSettings);
+  const closeOverlay = useGameStore((s) => s.closeOverlay);
+  const resetSave = useGameStore((s) => s.resetSave);
+  const [confirmReset, setConfirmReset] = useState(false);
+
+  return (
+    <ModalFrame title="설정" icon={<Settings className="size-4" />} onClose={closeOverlay}>
+      <div className="flex flex-col gap-2 p-3">
+        <Row icon={settings.muted ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />} label="음소거">
+          <Toggle label="음소거" on={settings.muted} onChange={(muted) => updateSettings({ muted })} />
+        </Row>
+        <Row icon={<AudioLines className="size-4" />} label="배경음" dim={settings.muted}>
+          <Slider label="배경음" value={settings.bgmVolume} disabled={settings.muted} onChange={(bgmVolume) => updateSettings({ bgmVolume })} />
+        </Row>
+        <Row icon={<AudioWaveform className="size-4" />} label="효과음" dim={settings.muted}>
+          <Slider label="효과음" value={settings.sfxVolume} disabled={settings.muted} onChange={(sfxVolume) => updateSettings({ sfxVolume })} />
+        </Row>
+        <Row icon={<Vibrate className="size-4" />} label="진동">
+          <Toggle label="진동" on={settings.vibration} onChange={(vibration) => updateSettings({ vibration })} />
+        </Row>
+
+        <div className="mt-2 rounded-lg border border-red-900/60 bg-red-950/30 p-3">
+          <p className="text-[12px] font-bold text-red-200">세이브 초기화</p>
+          <p className="mt-0.5 text-[11px] leading-snug text-red-200/60">
+            모든 진행(스테이지, 재화, 유닛·함정 레벨)이 삭제되고 타이틀로 돌아갑니다.
+          </p>
+          {confirmReset ? (
+            <div className="mt-2.5 flex gap-2">
+              <GameButton className="h-9 flex-1 text-xs" onClick={() => setConfirmReset(false)}>
+                취소
+              </GameButton>
+              <GameButton variant="danger" className="h-9 flex-1 text-xs" onClick={resetSave}>
+                <Trash2 className="size-3.5" /> 정말 초기화
+              </GameButton>
+            </div>
+          ) : (
+            <GameButton variant="danger" className="mt-2.5 h-9 w-full text-xs" onClick={() => setConfirmReset(true)}>
+              <Trash2 className="size-3.5" /> 세이브 초기화
+            </GameButton>
+          )}
+        </div>
+        <p className="pt-1 text-center font-mono text-[10px] text-ash/60">Dungeon Maker v2 · 자동 저장</p>
+      </div>
+    </ModalFrame>
+  );
+}

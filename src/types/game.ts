@@ -523,6 +523,8 @@ export interface StageRecord {
 
 export interface GameSettings {
   battleSpeed: BattleSpeed;
+  /** 전체 음소거 */
+  muted: boolean;
   bgmVolume: number;
   sfxVolume: number;
   vibration: boolean;

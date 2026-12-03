@@ -78,6 +78,7 @@ const SEAMLESS_TRANSITIONS: ReadonlyArray<[Scene, Scene]> = [["DEPLOY", "BATTLE"
 
 const DEFAULT_SETTINGS: GameSettings = {
   battleSpeed: 1,
+  muted: false,
   bgmVolume: 0.7,
   sfxVolume: 0.8,
   vibration: true,
@@ -164,6 +165,8 @@ export interface GameState extends SaveFields {
   requestNewGame: () => boolean;
   confirmNewGame: () => void;
   cancelNewGame: () => void;
+  /** 설정 모달의 세이브 초기화 — 진행을 지우고 어느 씬에서든 TITLE 로 페이드 */
+  resetSave: () => void;
   updateSettings: (patch: Partial<GameSettings>) => void;
   saveDeployment: (key: StageKey, entities: PlacedEntity[]) => void;
   markStoryCardSeen: (key: StageKey) => void;
@@ -284,6 +287,16 @@ export const useGameStore = create<GameState>()(
         return isValidStage(s) ? s : null;
       };
 
+      /** 페이드 아웃(0.2초) → 씬 교체 → transitioning 해제 시 뷰가 페이드 인 */
+      const fadeTo = (scene: Scene) => {
+        set({ pendingScene: scene, transitioning: true });
+        if (fadeTimer) clearTimeout(fadeTimer);
+        fadeTimer = setTimeout(() => {
+          fadeTimer = null;
+          set({ currentScene: scene, pendingScene: null, transitioning: false, overlay: null });
+        }, SCENE_FADE_MS);
+      };
+
       return {
         ...createInitialSave(),
 
@@ -311,13 +324,7 @@ export const useGameStore = create<GameState>()(
             set({ currentScene: scene, pendingScene: null, transitioning: false, overlay: null });
             return true;
           }
-          // 페이드 아웃(0.2초) → 씬 교체 → transitioning 해제 시 뷰가 페이드 인
-          set({ pendingScene: scene, transitioning: true });
-          if (fadeTimer) clearTimeout(fadeTimer);
-          fadeTimer = setTimeout(() => {
-            fadeTimer = null;
-            set({ currentScene: scene, pendingScene: null, transitioning: false, overlay: null });
-          }, SCENE_FADE_MS);
+          fadeTo(scene);
           return true;
         },
 
@@ -363,6 +370,11 @@ export const useGameStore = create<GameState>()(
           }),
 
         cancelNewGame: () => set({ confirmingNewGame: false }),
+        resetSave: () => {
+          get().confirmNewGame();
+          if (get().currentScene === "TITLE") set({ overlay: null });
+          else fadeTo("TITLE");
+        },
 
         updateSettings: (patch) => set((s) => ({ settings: { ...s.settings, ...patch }, ...touch() })),
 
