@@ -12,5 +12,5 @@
 
 1. 변경 사항을 커밋하고 작업 브랜치에 푸시
 2. 열린 PR이 없거나 기존 PR이 이미 머지됐으면 새 PR 생성
-3. `gh pr merge <번호> --merge`로 main에 머지 (gh api로 머지하지 않는다)
+3. `gh api -X PUT repos/skywoodland/dungeon-maker/pulls/<번호>/merge -f merge_method=merge`로 main에 머지
 4. Vercel의 main 배포가 성공했는지 확인하고, 배포 주소와 반영된 변경을 보고
