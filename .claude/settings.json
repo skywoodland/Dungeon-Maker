@@ -1,10 +1,13 @@
 {
   "permissions": {
     "allow": [
+      "Bash(bash scripts/merge-pr.sh:*)",
+      "Bash(git add:*)",
+      "Bash(git commit:*)",
       "Bash(git push:*)",
-      "Bash(gh pr create:*)",
-      "Bash(gh pr view:*)",
-      "Bash(gh pr merge:*)"
+      "Bash(git fetch:*)",
+      "Bash(git merge:*)",
+      "Bash(gh api:*)"
     ]
   }
 }
