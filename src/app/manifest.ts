@@ -4,11 +4,11 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: "던전 메이커",
     short_name: "던전 메이커",
-    description: "모험가를 심층으로 유인해 코어를 지키는 모바일 세로형 던전 디펜스",
+    description: "모험가를 심층으로 유인해 코어를 지키는 모바일 가로형 던전 디펜스",
     start_url: "/",
     scope: "/",
     display: "standalone",
-    orientation: "portrait",
+    orientation: "landscape",
     background_color: "#0a0a0c",
     theme_color: "#0a0a0c",
     lang: "ko",

@@ -20,10 +20,9 @@ import {
   ALLY_BOSSES,
   MONSTERS,
   TRAPS,
-  VIRTUAL_WIDTH,
   layerForUnitZone,
 } from "../data/balance";
-import { MAP_BOTTOM_LIMIT, clearance, isOnFloor, nearestWall, raycastWalls } from "../data/maps";
+import { MAP_HEIGHT, MAP_WIDTH, clearance, isOnFloor, nearestWall, raycastWalls } from "../data/maps";
 import { add, distance, distanceToSegment, normalize, scale, sub } from "../lib/geometry";
 import type {
   AllyBossId,
@@ -196,7 +195,7 @@ const clampN = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, 
 
 /** 맵이 존재하는 가상 좌표 범위 */
 export function mapBounds(r = 0) {
-  return { x0: r, y0: r, x1: VIRTUAL_WIDTH - r, y1: MAP_BOTTOM_LIMIT - r };
+  return { x0: r, y0: r, x1: MAP_WIDTH - r, y1: MAP_HEIGHT - r };
 }
 
 function clampToBounds(p: Vec2, r: number): Vec2 {

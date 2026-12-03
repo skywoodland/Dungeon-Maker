@@ -196,12 +196,12 @@ export function ResultOverlay({ onRetry }: { onRetry: () => void }) {
 
       <div
         className={cx(
-          "panel-stone relative flex max-h-full w-full animate-pop-in flex-col overflow-hidden rounded-2xl border-2",
+          "panel-stone relative flex max-h-full w-[620px] animate-pop-in flex-col overflow-hidden rounded-2xl border-2",
           victory ? "border-amber-400/70 shadow-[0_0_40px_rgb(250_204_21/0.25)]" : "border-red-600/70 shadow-[0_0_40px_rgb(220_38_38/0.3)]",
         )}
       >
         {/* ── 상단 배너 ── */}
-        <div className={cx("relative shrink-0 px-3 pt-3 pb-2.5 text-center", victory ? "bg-gradient-to-b from-amber-700/45 to-transparent" : "bg-gradient-to-b from-red-900/55 to-transparent")}>
+        <div className={cx("relative shrink-0 px-3 pt-2.5 pb-2 text-center", victory ? "bg-gradient-to-b from-amber-700/45 to-transparent" : "bg-gradient-to-b from-red-900/55 to-transparent")}>
           <div className="flex items-center justify-center gap-2">
             {victory ? <Trophy className="size-7 text-amber-300 drop-shadow-[0_0_8px_rgb(250_204_21/0.8)]" /> : <Skull className="size-7 text-red-400" />}
             <div className="text-left">
@@ -229,7 +229,8 @@ export function ResultOverlay({ onRetry }: { onRetry: () => void }) {
           {!victory ? <p className="mt-1.5 text-[10.5px] font-bold text-red-200/80">배치는 그대로 남아 있습니다. 강화 후 다시 도전하세요.</p> : null}
         </div>
 
-        <div className="game-scroll min-h-0 flex-1 px-3 pb-2">
+        <div className="game-scroll grid min-h-0 flex-1 grid-cols-2 content-start gap-x-2.5 px-3 pb-2">
+          <div className="min-w-0">
           {/* ── 별점 ── */}
           {victory && result.starChecks ? (
             <div className="mt-1 rounded-xl border border-amber-500/40 bg-amber-950/25 px-2 py-1.5">
@@ -252,6 +253,8 @@ export function ResultOverlay({ onRetry }: { onRetry: () => void }) {
 
           {/* ── 전투 통계 ── */}
           <StatsBlock battle={battle} victory={victory} />
+          </div>
+          <div className="min-w-0">
 
           {/* ── 보상 ── */}
           <div className="mt-2 rounded-xl border border-stone-700/80 bg-black/40 p-2">
@@ -295,10 +298,11 @@ export function ResultOverlay({ onRetry }: { onRetry: () => void }) {
               ))}
             </div>
           ) : null}
+          </div>
         </div>
 
         {/* ── 하단 분기 버튼 ── */}
-        <div className="grid shrink-0 grid-cols-2 gap-1.5 border-t border-stone-700/70 bg-black/40 p-2">
+        <div className="grid shrink-0 grid-cols-4 gap-1.5 border-t border-stone-700/70 bg-black/40 p-2">
           <GameButton className="h-11 flex-col gap-0 text-[12.5px] leading-tight" onClick={() => go(() => changeScene("BARRACKS"))}>
             <span className="flex items-center gap-1">
               <Hammer className="size-3.5" /> 강화하러 가기

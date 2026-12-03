@@ -28,8 +28,9 @@ import type {
 /* 전역 상수                                                            */
 /* ------------------------------------------------------------------ */
 
-export const VIRTUAL_WIDTH = 360;
-export const VIRTUAL_HEIGHT = 640;
+/** 가로형 16:9 가상 뷰포트 */
+export const VIRTUAL_WIDTH = 720;
+export const VIRTUAL_HEIGHT = 405;
 export const LETTERBOX_COLOR = "#0a0a0c";
 export const SCENE_FADE_SEC = 0.2;
 

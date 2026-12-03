@@ -58,11 +58,11 @@ export function LoadingScene() {
   return (
     <div className="absolute inset-0 flex flex-col items-center">
       <DungeonBackdrop intensity={0.55} />
-      <div className="relative mt-[150px]">
+      <div className="relative mt-[96px]">
         <GameLogo />
       </div>
 
-      <div className="relative mt-auto mb-[86px] w-[264px]">
+      <div className="relative mt-auto mb-[40px] w-[340px]">
         <div className="mb-1.5 flex justify-between font-mono text-[10px] text-amber-200/70">
           <span>{pct < 40 ? "던전 문을 여는 중" : pct < 80 ? "몬스터 소집 중" : "횃불 점화 중"}...</span>
           <span className="tabular-nums">{pct}%</span>

@@ -14,7 +14,7 @@ const geistMono = Geist_Mono({
 });
 
 const SITE_URL = "https://dungeon-maker-mu.vercel.app";
-const DESCRIPTION = "모험가를 심층으로 유인해 코어를 지켜라 — 모바일 세로형 자유 배치 성장형 던전 디펜스";
+const DESCRIPTION = "모험가를 심층으로 유인해 코어를 지켜라 — 모바일 가로형 자유 배치 성장형 던전 디펜스";
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),

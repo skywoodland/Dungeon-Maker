@@ -62,7 +62,7 @@ console.log("공중 저지 규칙");
 {
   const at = routePoint(1, 0.35);
   const pl = place(1, "NORMAL", [{ ref: { kind: "MONSTER", id: "bat" }, at }]);
-  const s = createBattle({ map: MAPS["s-cave"], stage: getStage("NORMAL", 1), placements: pl, ...ALL_LV(1), awakenedUnits: [], seed: 1 });
+  const s = createBattle({ map: MAPS[getStage("NORMAL", 1).mapId], stage: getStage("NORMAL", 1), placements: pl, ...ALL_LV(1), awakenedUnits: [], seed: 1 });
   let everBlocked = false;
   run(s, 200, (st) => {
     if (st.units.some((u) => u.side === "ENEMY" && u.blockerId !== null)) everBlocked = true;
@@ -76,7 +76,7 @@ console.log("지상 저지 규칙");
 {
   const at = routePoint(1, 0.4);
   const pl = place(1, "NORMAL", [{ ref: { kind: "MONSTER", id: "iron-golem" }, at }]);
-  const s = createBattle({ map: MAPS["s-cave"], stage: getStage("NORMAL", 1), placements: pl, ...ALL_LV(10), awakenedUnits: [], seed: 2 });
+  const s = createBattle({ map: MAPS[getStage("NORMAL", 1).mapId], stage: getStage("NORMAL", 1), placements: pl, ...ALL_LV(10), awakenedUnits: [], seed: 2 });
   let blocked = false;
   run(s, 200, (st) => {
     if (st.units.some((u) => u.side === "ENEMY" && u.blockerId !== null)) blocked = true;
@@ -90,7 +90,7 @@ console.log("리치 소환");
 {
   const at = routePoint(10, 0.6);
   const pl = place(10, "NORMAL", [{ ref: { kind: "MONSTER", id: "lich" }, at }]);
-  const s = createBattle({ map: MAPS["s-cave"], stage: getStage("NORMAL", 10), placements: pl, ...ALL_LV(5), awakenedUnits: [], seed: 3 });
+  const s = createBattle({ map: MAPS[getStage("NORMAL", 10).mapId], stage: getStage("NORMAL", 10), placements: pl, ...ALL_LV(5), awakenedUnits: [], seed: 3 });
   let maxSk = 0;
   let maxMg = 0;
   run(s, 120, (st) => {
@@ -105,7 +105,7 @@ console.log("거미 매복");
 {
   const at = routePoint(1, 0.3);
   const pl = place(1, "NORMAL", [{ ref: { kind: "MONSTER", id: "spider" }, at: { x: at.x + 60, y: at.y } }]);
-  const s = createBattle({ map: MAPS["s-cave"], stage: getStage("NORMAL", 1), placements: pl, ...ALL_LV(3), awakenedUnits: [], seed: 4 });
+  const s = createBattle({ map: MAPS[getStage("NORMAL", 1).mapId], stage: getStage("NORMAL", 1), placements: pl, ...ALL_LV(3), awakenedUnits: [], seed: 4 });
   const startHidden = s.units[0]?.state === "HIDDEN";
   let leaped = false;
   run(s, 60, (st) => {
@@ -125,7 +125,7 @@ console.log("함정");
     { ref: { kind: "TRAP", id: "arrow-turret" }, at },
     { ref: { kind: "TRAP", id: "mine" }, at: at2 },
   ]);
-  const s = createBattle({ map: MAPS["s-cave"], stage: getStage("NORMAL", 1), placements: pl, ...ALL_LV(1), awakenedUnits: [], seed: 5 });
+  const s = createBattle({ map: MAPS[getStage("NORMAL", 1).mapId], stage: getStage("NORMAL", 1), placements: pl, ...ALL_LV(1), awakenedUnits: [], seed: 5 });
   check(s.units.some((u) => u.kind === "TURRET") && s.traps.length === 1, "터렛은 HP 개체, 지뢰는 함정 목록");
   let mineGone = -1;
   run(s, 300, (st) => {
@@ -171,7 +171,7 @@ function solo(id: MonsterId | "fenrir", stageIndex: number, frac: number, maxSec
 }
 {
   let undying = false;
-  solo("dullahan", 45, 0.3, 300, (st) => {
+  solo("dullahan", 45, 0.88, 300, (st) => {
     if (st.units.some((u) => u.defId === "dullahan" && u.undyingUntil > st.time)) undying = true;
   });
   check(undying, "듀라한 Lv.10: 4초 불사 발동");
@@ -189,7 +189,7 @@ console.log("웨이브 정비");
 {
   const stage = getStage("NORMAL", 1);
   const pl = place(1, "NORMAL", [{ ref: { kind: "MONSTER", id: "iron-golem" }, at: routePoint(1, 0.4) }]);
-  const s = createBattle({ map: MAPS["s-cave"], stage, placements: pl, ...ALL_LV(10), awakenedUnits: [], seed: 9 });
+  const s = createBattle({ map: MAPS[stage.mapId], stage, placements: pl, ...ALL_LV(10), awakenedUnits: [], seed: 9 });
   let t = 0;
   while (s.phase === "WAVE" && !s.outcome && t < 200) {
     stepBattle(s, FIXED_DT);
@@ -210,7 +210,7 @@ console.log("웨이브 정비");
 console.log("벽 시야");
 {
   const stage = getStage("NORMAL", 1);
-  const s = createBattle({ map: MAPS["s-cave"], stage, placements: [], ...ALL_LV(1), awakenedUnits: [], seed: 1 });
+  const s = createBattle({ map: MAPS[stage.mapId], stage, placements: [], ...ALL_LV(1), awakenedUnits: [], seed: 1 });
   // 벽 하나를 골라 그 양쪽(법선 ±) 두 점 사이 시야가 막히는지 확인
   const w = s.map.wallSegments[0];
   const mid = { x: (w.a.x + w.b.x) / 2, y: (w.a.y + w.b.y) / 2 };
@@ -239,7 +239,7 @@ for (const [idx, diff] of [
   const routes = Object.values(map.waypoints);
   const items: { ref: PlaceableRef; at: Vec2 }[] = [];
   const pick = (r: number, f: number) => routes[r % routes.length][Math.floor((routes[r % routes.length].length - 1) * f)];
-  if (stage.allyBossId) items.push({ ref: { kind: "BOSS", id: stage.allyBossId }, at: pick(0, 0.75) });
+  if (stage.allyBossId) items.push({ ref: { kind: "BOSS", id: stage.allyBossId }, at: pick(0, 0.88) }); // 다중 경로 맵은 합류 지점 근처
   const roster: MonsterId[] = ["iron-golem", "troll", "dullahan", "lich", "balrog", "vampire", "gargoyle", "giant-spider", "stone-golem", "hobgoblin", "skeleton", "goblin"];
   roster.forEach((id, i) => items.push({ ref: { kind: "MONSTER", id }, at: pick(i, 0.25 + (i % 6) * 0.1) }));
   (["arrow-turret", "flame-turret", "mine", "spike-floor", "poison-gas", "lightning-trap", "fire-tripwire", "crusher-wall"] as TrapId[]).forEach((id, i) =>

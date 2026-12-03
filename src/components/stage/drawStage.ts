@@ -1,13 +1,12 @@
 /**
  * DungeonStage Canvas 2D 렌더러 — DEPLOY / BATTLE 공용
  *
- * - 월드 좌표 = 가상 좌표계 360 x 640 (맵 기하는 y ≤ 540)
+ * - 월드 좌표 = 가로형 맵 좌표 1000 x 400
  * - 카메라: 캔버스 CSS 영역에 WORLD_VIEW 를 contain 으로 맞추고, 백버퍼는 (뷰포트 scale x devicePixelRatio) 해상도
  * - 정적 지형(암반·통로·벽·경로 힌트)은 오프스크린 캔버스에 1회 렌더 후 매 프레임 drawImage
  */
 
-import { MAP_BOTTOM_LIMIT } from "@/data/maps";
-import { VIRTUAL_WIDTH } from "@/data/balance";
+import { MAP_HEIGHT, MAP_WIDTH } from "@/data/maps";
 import {
   AIR_ELEVATION,
   CORE_RADIUS,
@@ -26,12 +25,27 @@ import { drawSprite } from "./sprites";
 /* 카메라                                                               */
 /* ------------------------------------------------------------------ */
 
-/** 화면에 보여 줄 월드 범위 (하단 UI 예약 영역 y 540~640 은 DOM 도크가 대신한다) */
-export const WORLD_VIEW = { x0: 0, y0: 0, x1: VIRTUAL_WIDTH, y1: MAP_BOTTOM_LIMIT + 8 };
+/** 화면에 보여 줄 월드 범위 (가로형 맵 전체 + 약간의 여백) */
+export const WORLD_VIEW = { x0: -4, y0: -4, x1: MAP_WIDTH + 4, y1: MAP_HEIGHT + 4 };
+
+/** 확대/이동 상태 — zoom 1 = 맵 전체 맞춤, (cx, cy) = 화면 중앙의 월드 좌표 */
+export interface CameraView {
+  zoom: number;
+  cx?: number;
+  cy?: number;
+}
+
+export const MIN_ZOOM = 1;
+export const MAX_ZOOM = 2.6;
 
 export interface Camera {
   /** CSS px / world px */
   scale: number;
+  /** 맞춤 대비 확대 배율 */
+  zoom: number;
+  /** 화면 중앙의 월드 좌표 (클램핑 후) */
+  cx: number;
+  cy: number;
   offX: number;
   offY: number;
   /** 백버퍼 px / CSS px (뷰포트 transform scale x devicePixelRatio) */
@@ -40,18 +54,28 @@ export interface Camera {
   cssH: number;
 }
 
-export function makeCamera(cssW: number, cssH: number, pxRatio: number): Camera {
-  const vw = WORLD_VIEW.x1 - WORLD_VIEW.x0;
-  const vh = WORLD_VIEW.y1 - WORLD_VIEW.y0;
-  const scale = Math.min(cssW / vw, cssH / vh);
-  return {
-    scale,
-    offX: (cssW - vw * scale) / 2 - WORLD_VIEW.x0 * scale,
-    offY: (cssH - vh * scale) / 2 - WORLD_VIEW.y0 * scale,
-    pxRatio,
-    cssW,
-    cssH,
-  };
+export function makeCamera(cssW: number, cssH: number, pxRatio: number, view?: CameraView): Camera {
+  const { x0, y0, x1, y1 } = WORLD_VIEW;
+  const base = Math.min(cssW / (x1 - x0), cssH / (y1 - y0));
+  const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, view?.zoom ?? 1));
+  const scale = base * zoom;
+  // 보이는 월드 범위가 맵보다 작으면 맵 밖으로 나가지 않게, 크면 가운데 정렬
+  const fit = (c: number | undefined, half: number, lo: number, hi: number) =>
+    hi - lo <= half * 2 ? (lo + hi) / 2 : Math.min(hi - half, Math.max(lo + half, c ?? (lo + hi) / 2));
+  const cx = fit(view?.cx, cssW / scale / 2, x0, x1);
+  const cy = fit(view?.cy, cssH / scale / 2, y0, y1);
+  return { scale, zoom, cx, cy, offX: cssW / 2 - cx * scale, offY: cssH / 2 - cy * scale, pxRatio, cssW, cssH };
+}
+
+/** 화면 점(css)을 고정한 채 배율을 바꾼 카메라 */
+export function zoomAround(cam: Camera, zoom: number, anchorCss: Vec2, anchorWorld: Vec2 = cssToWorld(cam, anchorCss)): Camera {
+  const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom));
+  const scale = (cam.scale / cam.zoom) * z;
+  return makeCamera(cam.cssW, cam.cssH, cam.pxRatio, {
+    zoom: z,
+    cx: anchorWorld.x - (anchorCss.x - cam.cssW / 2) / scale,
+    cy: anchorWorld.y - (anchorCss.y - cam.cssH / 2) / scale,
+  });
 }
 
 export const worldToCss = (cam: Camera, p: Vec2): Vec2 => ({ x: p.x * cam.scale + cam.offX, y: p.y * cam.scale + cam.offY });
@@ -116,22 +140,29 @@ function wallPath(map: MapDef): Path2D {
   return path;
 }
 
-function renderTerrain(map: MapDef, cam: Camera, bw: number, bh: number): HTMLCanvasElement {
+/** 지형 캐시가 덮는 월드 범위 (맞춤 화면의 좌우 여백까지) */
+const TERRAIN_EXT = { x0: -170, y0: -60, x1: MAP_WIDTH + 170, y1: MAP_HEIGHT + 60 };
+/** 지형 캐시 최대 픽셀 수 (모바일 캔버스 한도 보호) */
+const TERRAIN_MAX_PX = 7_000_000;
+
+/** 월드 전체 지형을 rs(백버퍼 px / 월드 px) 해상도로 1회 렌더 — 확대/이동은 drawImage 변환으로 처리 */
+function renderTerrain(map: MapDef, rs: number): HTMLCanvasElement {
+  const ext = TERRAIN_EXT;
   const c = document.createElement("canvas");
-  c.width = bw;
-  c.height = bh;
+  c.width = Math.ceil((ext.x1 - ext.x0) * rs);
+  c.height = Math.ceil((ext.y1 - ext.y0) * rs);
   const ctx = c.getContext("2d")!;
-  const k = cam.pxRatio;
 
   // 암반 배경 (캔버스 전체)
   ctx.fillStyle = "#121016";
-  ctx.fillRect(0, 0, bw, bh);
-  ctx.setTransform(k * cam.scale, 0, 0, k * cam.scale, k * cam.offX, k * cam.offY);
-  const ext = { x0: -cam.offX / cam.scale, y0: -cam.offY / cam.scale, x1: (cam.cssW - cam.offX) / cam.scale, y1: (cam.cssH - cam.offY) / cam.scale };
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.setTransform(rs, 0, 0, rs, -ext.x0 * rs, -ext.y0 * rs);
 
-  const rand = rng(map.chapter * 7919);
+  let seed = map.chapter * 7919;
+  for (const ch of map.id) seed = (seed * 31 + ch.charCodeAt(0)) >>> 0;
+  const rand = rng(seed);
   // 암반 결 — 어두운 바위 덩어리
-  for (let i = 0; i < 110; i++) {
+  for (let i = 0; i < 200; i++) {
     const x = ext.x0 + rand() * (ext.x1 - ext.x0);
     const y = ext.y0 + rand() * (ext.y1 - ext.y0);
     const r = 6 + rand() * 26;
@@ -140,7 +171,7 @@ function renderTerrain(map: MapDef, cam: Camera, bw: number, bh: number): HTMLCa
     ctx.ellipse(x, y, r, r * (0.5 + rand() * 0.5), rand() * Math.PI, 0, Math.PI * 2);
     ctx.fill();
   }
-  for (let i = 0; i < 600; i++) {
+  for (let i = 0; i < 1100; i++) {
     ctx.fillStyle = rand() < 0.5 ? "rgba(0,0,0,0.35)" : "rgba(120,110,130,0.10)";
     ctx.fillRect(ext.x0 + rand() * (ext.x1 - ext.x0), ext.y0 + rand() * (ext.y1 - ext.y0), 1.2, 1.2);
   }
@@ -149,19 +180,26 @@ function renderTerrain(map: MapDef, cam: Camera, bw: number, bh: number): HTMLCa
   const walls = wallPath(map);
 
   // 통로 바닥
-  const g = ctx.createLinearGradient(0, 0, 0, MAP_BOTTOM_LIMIT);
-  g.addColorStop(0, "#3b2f27");
-  g.addColorStop(0.6, "#352c25");
-  g.addColorStop(1, "#2d2431");
+  const g = ctx.createLinearGradient(0, 0, MAP_WIDTH, 0);
+  if (map.variant === "BOSS") {
+    // 보스 층: 붉게 달아오른 결전장
+    g.addColorStop(0, "#3b2c27");
+    g.addColorStop(0.55, "#43272a");
+    g.addColorStop(1, "#3a1f2a");
+  } else {
+    g.addColorStop(0, "#3b2f27");
+    g.addColorStop(0.6, "#352c25");
+    g.addColorStop(1, "#2d2431");
+  }
   ctx.fillStyle = g;
   ctx.fill(floor, "nonzero");
 
   ctx.save();
   ctx.clip(floor, "nonzero");
   // 자갈 / 균열
-  for (let i = 0; i < 900; i++) {
-    const x = rand() * VIRTUAL_WIDTH;
-    const y = rand() * MAP_BOTTOM_LIMIT;
+  for (let i = 0; i < 1800; i++) {
+    const x = rand() * MAP_WIDTH;
+    const y = rand() * MAP_HEIGHT;
     const r = 0.6 + rand() * 1.8;
     ctx.fillStyle = rand() < 0.6 ? "rgba(0,0,0,0.22)" : "rgba(230,200,160,0.07)";
     ctx.beginPath();
@@ -170,9 +208,9 @@ function renderTerrain(map: MapDef, cam: Camera, bw: number, bh: number): HTMLCa
   }
   ctx.strokeStyle = "rgba(0,0,0,0.25)";
   ctx.lineWidth = 0.7;
-  for (let i = 0; i < 26; i++) {
-    let x = rand() * VIRTUAL_WIDTH;
-    let y = rand() * MAP_BOTTOM_LIMIT;
+  for (let i = 0; i < 60; i++) {
+    let x = rand() * MAP_WIDTH;
+    let y = rand() * MAP_HEIGHT;
     ctx.beginPath();
     ctx.moveTo(x, y);
     for (let j = 0; j < 4; j++) {
@@ -192,11 +230,12 @@ function renderTerrain(map: MapDef, cam: Camera, bw: number, bh: number): HTMLCa
   ctx.stroke(walls);
   // 입구 쪽 붉은 기운
   for (const sp of map.spawnPoints) {
-    const rg = ctx.createRadialGradient(sp.position.x, 0, 4, sp.position.x, 0, 90);
+    const { x: ex, y: ey } = sp.position;
+    const rg = ctx.createRadialGradient(ex, ey, 4, ex, ey, 90);
     rg.addColorStop(0, "rgba(220,60,40,0.35)");
     rg.addColorStop(1, "rgba(220,60,40,0)");
     ctx.fillStyle = rg;
-    ctx.fillRect(sp.position.x - 90, 0, 180, 90);
+    ctx.fillRect(ex - 90, ey - 90, 180, 180);
   }
   // 코어 쪽 보랏빛
   const cg = ctx.createRadialGradient(map.corePoint.x, map.corePoint.y, 4, map.corePoint.x, map.corePoint.y, 80);
@@ -275,18 +314,22 @@ export function drawBackdrop(
 ) {
   const bw = ctx.canvas.width;
   const bh = ctx.canvas.height;
-  const key = `${map.id}:${bw}x${bh}:${cam.scale.toFixed(4)}`;
-  if (!cache.terrain || cache.terrain.key !== key) cache.terrain = { key, canvas: renderTerrain(map, cam, bw, bh) };
-
   const k = cam.pxRatio;
+  // 해상도는 12% 단위로 양자화 — 핀치 중에는 기존 캐시를 늘려 쓰고, 단계가 바뀔 때만 다시 그린다
+  const ext = TERRAIN_EXT;
+  const cap = Math.sqrt(TERRAIN_MAX_PX / ((ext.x1 - ext.x0) * (ext.y1 - ext.y0)));
+  const step = Math.round(Math.log(Math.min(cap, cam.scale * k)) / Math.log(1.12));
+  const key = `${map.id}:${step}`;
+  if (!cache.terrain || cache.terrain.key !== key) cache.terrain = { key, canvas: renderTerrain(map, Math.min(cap, Math.pow(1.12, step))) };
+
   const sx = shake ? shake.x * cam.scale * k : 0;
   const sy = shake ? shake.y * cam.scale * k : 0;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  if (sx || sy) {
-    ctx.fillStyle = "#050406";
-    ctx.fillRect(0, 0, bw, bh);
-  }
-  ctx.drawImage(cache.terrain.canvas, sx, sy);
+  ctx.fillStyle = "#121016";
+  ctx.fillRect(0, 0, bw, bh);
+  const img = cache.terrain.canvas;
+  const ws = cam.scale * k; // 백버퍼 px / 월드 px
+  ctx.drawImage(img, k * cam.offX + ext.x0 * ws + sx, k * cam.offY + ext.y0 * ws + sy, (ext.x1 - ext.x0) * ws, (ext.y1 - ext.y0) * ws);
   ctx.setTransform(k * cam.scale, 0, 0, k * cam.scale, k * cam.offX + sx, k * cam.offY + sy);
 
   drawEntrances(ctx, map, t);
@@ -358,7 +401,7 @@ function drawEntrances(ctx: CanvasRenderingContext2D, map: MapDef, t: number) {
     const b = route[Math.min(3, route.length - 1)];
     const ang = Math.atan2(b.y - a.y, b.x - a.x);
     ctx.save();
-    ctx.translate(sp.position.x, 6);
+    ctx.translate(sp.position.x - 6, sp.position.y);
     ctx.rotate(ang - Math.PI / 2);
     for (let i = 0; i < 3; i++) {
       const phase = (t * 1.6 + i / 3) % 1;
@@ -380,10 +423,12 @@ function drawEntrances(ctx: CanvasRenderingContext2D, map: MapDef, t: number) {
     ctx.font = "800 8px system-ui, sans-serif";
     ctx.textAlign = "center";
     ctx.fillStyle = "rgba(0,0,0,0.6)";
-    roundRect(ctx, sp.position.x - 15, 44, 30, 12, 4);
+    const lx = sp.position.x + 62;
+    const ly = sp.position.y;
+    roundRect(ctx, lx - 15, ly - 6, 30, 12, 4);
     ctx.fill();
     ctx.fillStyle = "#ffb4a3";
-    ctx.fillText("입구", sp.position.x, 53);
+    ctx.fillText("입구", lx, ly + 3);
     ctx.restore();
   }
 }
