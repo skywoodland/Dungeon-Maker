@@ -23,7 +23,7 @@
  * - 배치된 개체 탭 → 스펙 미니 팝업 [이동 / 회수], 탭한 채 끌면 바로 이동
  */
 
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Crown, Flag, Gem, Hammer, Lightbulb, ListOrdered, Maximize, Move, PackageOpen, Pause, Play, RotateCcw, Settings, Skull, Swords, Trophy, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Crown, Flag, Gem, Hammer, Lightbulb, ListOrdered, MapPin, Maximize, Move, Pause, Play, RotateCcw, Settings, Skull, Swords, Trophy, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
 
 import {
@@ -81,12 +81,13 @@ import {
 import { playSfx } from "@/engine/sound";
 import { useGameStore } from "@/store/useGameStore";
 import type { BattleSpeed, UnitTier, Vec2 } from "@/types/game";
+import { BOSS_TIPS, MONSTER_TIPS, TRAP_TIPS, isTipOff, turnTipOff, type PlacementTip } from "@/data/placementTips";
 
 import { drawBattle } from "./stage/drawBattle";
 import { ResultOverlay } from "./stage/ResultOverlay";
 import { MAX_ZOOM, MIN_ZOOM, cssToWorld, drawEditOverlay, drawStage, makeCamera, pruneFx, worldToCss, zoomAround, type Camera, type CameraView, type DragView, type Fx, type StageView, type TerrainCache } from "./stage/drawStage";
 import { ALLY_BOSS_ICON, MONSTER_ICON, TRAP_ICON, Token } from "./ui/EntityIcon";
-import { GameButton, TIER_LABEL, TIER_STYLE, cx, fmt, useToast } from "./ui/GameUI";
+import { Dialog, GameButton, TIER_LABEL, TIER_STYLE, cx, fmt, useToast } from "./ui/GameUI";
 import { ZONE_LABEL, radiiText } from "./ui/labels";
 import { WaveLineup, WavePreviewSheet, bonusText } from "./ui/WaveLineup";
 
@@ -560,6 +561,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
     if (!editable || (e.pointerType === "mouse" && e.button !== 0)) return;
     // 웨이브 정보 시트가 맵을 가린 채 배치되지 않도록 카드를 잡는 순간 닫는다
     if (showWaves) setShowWaves(false);
+    setTipItem(isTipOff(item.spec.key) ? null : item);
     pressRef.current = {
       kind: "DOCK",
       pointerId: e.pointerId,
@@ -799,23 +801,13 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
     buzz(10);
   };
 
-  /** 일괄 회수 — 2번 탭으로 확정 (프리셋을 통째로 비울 때) */
+  /** 배치 초기화 — 확인 창에서 한 번 더 확정 (실수로 눌러도 취소 가능) */
   const [confirmRecallAll, setConfirmRecallAll] = useState(false);
-  useEffect(() => {
-    if (!confirmRecallAll) return;
-    const tm = setTimeout(() => setConfirmRecallAll(false), 2200);
-    return () => clearTimeout(tm);
-  }, [confirmRecallAll]);
   const recallAll = () => {
     if (!placements.length) return;
-    if (!confirmRecallAll) {
-      setConfirmRecallAll(true);
-      buzz(6);
-      return;
-    }
     const t = nowSec();
     for (const p of placements) fxRef.current.push({ kind: "RECALL", pos: visualCenter(p), t0: t });
-    toast.show(`${placements.length}기 일괄 회수`);
+    toast.show(`배치 초기화 — ${placements.length}기 회수`);
     commit([]);
     setSelectedUid(null);
     setArmed(null);
@@ -824,10 +816,13 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
     buzz([10, 30, 10]);
   };
 
+  /** 배치 도움말 — 카드를 잡을 때마다 역할·추천 위치 표시 (카드별 다시 보지 않기 전까지) */
+  const [tipItem, setTipItem] = useState<DockItem | null>(null);
+
   // 직전 배치(프리셋) 복원 안내 — 진입 / 재도전 시
   useEffect(() => {
     if (mode !== "DEPLOY" || placements.length === 0) return;
-    toast.show(`직전 배치 ${placements.length}기 유지 · [일괄 회수]로 비우기`);
+    toast.show(`직전 배치 ${placements.length}기 유지 · 왼쪽 위 [배치 초기화]로 비우기`);
     // 모드 전환 시점에만
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode]);
@@ -1377,6 +1372,39 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
           </>
         ) : null}
 
+        {/* 배치 초기화 — 맵 왼쪽 위에 크게 (재도전 시 직전 배치를 비우는 용도) */}
+        {deploying && placements.length > 0 && !showWaves ? (
+          <button
+            type="button"
+            onClick={() => {
+              setConfirmRecallAll(true);
+              buzz(6);
+            }}
+            // 배치 화면에 들어올 때마다(재도전 포함) 3번 깜빡여 눈에 띄게
+            style={{ animationIterationCount: 3 }}
+            className={cx(
+              "absolute top-2 left-2 z-10 flex h-8 animate-pulse-glow items-center gap-1 rounded-lg border border-red-400/70 bg-red-950/85 px-2.5 text-[11.5px] font-black text-red-100 shadow-[0_2px_10px_rgb(0_0_0/0.6)] transition-opacity active:scale-95",
+              dragUi && "pointer-events-none opacity-0",
+            )}
+          >
+            <RotateCcw className="size-3.5" /> 배치 초기화
+          </button>
+        ) : null}
+
+        {/* 배치 도움말 — 잡은 카드의 역할 / 추천 위치 */}
+        {tipItem && editable && !showWaves && !selected ? (
+          <PlacementTipPanel
+            item={tipItem}
+            dragging={!!dragUi}
+            onClose={() => setTipItem(null)}
+            onNever={() => {
+              turnTipOff(tipItem.spec.key);
+              setTipItem(null);
+              toast.show(`${tipItem.spec.name} 도움말을 끕니다 · 설정에서 다시 켤 수 있어요`);
+            }}
+          />
+        ) : null}
+
         {/* 배치 개체 미니 팝업 */}
         {selected && cam && editable ? (
           <EntityPopup
@@ -1415,18 +1443,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
           </span>
           <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
             <span className="font-mono text-stone-500 tabular-nums">{deployedAll.length}기 배치</span>
-            <button
-              type="button"
-              disabled={!deploying || placements.length === 0}
-              onClick={recallAll}
-              className={cx(
-                "flex items-center gap-0.5 rounded border px-1 py-px text-[9px] font-black transition-colors disabled:opacity-35",
-                confirmRecallAll ? "border-red-400 bg-red-600 text-white" : "border-stone-600 bg-stone-900 text-stone-300 active:bg-stone-800",
-              )}
-            >
-              <PackageOpen className="size-2.5" />
-              {confirmRecallAll ? "한 번 더 탭" : "일괄 회수"}
-            </button>
+
           </span>
         </div>
 
@@ -1518,7 +1535,96 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
       {/* ── RESULT: 정지된 전투 Canvas 위 결과 팝업 ── */}
       {mode === "RESULT" ? <ResultOverlay onRetry={retry} /> : null}
 
+      {confirmRecallAll ? (
+        <Dialog onClose={() => setConfirmRecallAll(false)}>
+          <div className="flex flex-col items-center text-center">
+            <RotateCcw className="size-7 text-red-400" />
+            <p className="mt-2 text-[15px] font-extrabold text-bone">배치를 초기화할까요?</p>
+            <p className="mt-1 text-[12px] leading-snug text-ash">
+              배치한 {placements.length}기가 모두 도크로 돌아갑니다.
+              <br />
+              강화·레벨은 그대로 유지됩니다.
+            </p>
+            <div className="mt-4 flex w-full gap-2">
+              <GameButton className="h-10 flex-1 text-sm" onClick={() => setConfirmRecallAll(false)}>
+                취소
+              </GameButton>
+              <GameButton
+                variant="danger"
+                className="h-10 flex-1 text-sm"
+                onClick={() => {
+                  setConfirmRecallAll(false);
+                  recallAll();
+                }}
+              >
+                <RotateCcw className="size-3.5" /> 초기화
+              </GameButton>
+            </div>
+          </div>
+        </Dialog>
+      ) : null}
+
       {toast.node}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 배치 도움말                                                          */
+/* ------------------------------------------------------------------ */
+
+function tipOf(ref: PlaceableRef): PlacementTip {
+  if (ref.kind === "TRAP") return TRAP_TIPS[ref.id];
+  if (ref.kind === "MONSTER") return MONSTER_TIPS[ref.id];
+  return BOSS_TIPS[ref.id];
+}
+
+function PlacementTipPanel({
+  item,
+  dragging,
+  onClose,
+  onNever,
+}: {
+  item: DockItem;
+  dragging: boolean;
+  onClose: () => void;
+  onNever: () => void;
+}) {
+  const tip = tipOf(item.ref);
+  const tone = item.ref.kind === "TRAP" ? "trap" : item.ref.kind === "BOSS" ? "boss" : undefined;
+  return (
+    <div
+      className={cx(
+        "absolute bottom-1.5 left-1.5 z-10 w-[372px] animate-pop-in rounded-lg border border-sky-400/60 bg-black/90 p-2 shadow-[0_0_16px_rgb(56_189_248/0.25)] transition-opacity",
+        // 끌어 놓는 동안에는 맵을 가리지 않도록 흐리게 + 터치 통과
+        dragging && "pointer-events-none opacity-25",
+      )}
+    >
+      <div className="flex items-center gap-1.5">
+        <Token icon={iconOf(item.ref)} tone={tone} size="xs" />
+        <span className="text-[12.5px] font-black text-bone">{item.spec.name}</span>
+        <span className="rounded border border-stone-600 bg-stone-900 px-1 text-[9px] font-bold text-stone-300">{GROUP_LABEL[item.spec.group]}</span>
+        <span className="rounded border border-stone-600 bg-stone-900 px-1 text-[9px] font-bold text-stone-300">{ZONE_LABEL[item.spec.zone]} 배치</span>
+        <span className="ml-auto flex items-center gap-0.5 text-[9px] font-bold text-sky-300">
+          <Lightbulb className="size-3" /> 배치 도움말
+        </span>
+      </div>
+      <p className="mt-1 text-[10.5px] leading-snug text-bone">{tip.role}</p>
+      <p className="mt-0.5 flex gap-1 text-[10.5px] leading-snug text-amber-100">
+        <MapPin className="mt-px size-3 shrink-0 text-amber-300" />
+        <span>
+          <b className="text-amber-300">추천 위치</b> {tip.where}
+        </span>
+      </p>
+      {tip.note ? <p className="mt-0.5 text-[9.5px] leading-snug text-stone-400">※ {tip.note}</p> : null}
+      <div className="mt-1.5 flex gap-1.5">
+        <GameButton className="h-7 flex-1 text-[11px]" onClick={onNever}>
+          다시 보지 않기
+        </GameButton>
+        <GameButton variant="primary" className="h-7 flex-1 text-[11px]" onClick={onClose}>
+          확인
+        </GameButton>
+      </div>
     </div>
   );
 }
@@ -1575,9 +1681,13 @@ function BattleHudBar({
               key={v}
               type="button"
               disabled={disabled}
+              aria-label={`${v}배속`}
+              aria-pressed={v === speed}
+              // 터치 즉시 반영 (손가락이 살짝 움직여 click 이 취소돼도 동작)
+              onPointerDown={() => onSpeed(v)}
               onClick={() => onSpeed(v)}
               className={cx(
-                "h-7 w-8 font-mono text-[11px] font-black",
+                "h-8 w-10 touch-manipulation font-mono text-[12.5px] font-black",
                 v === speed ? "bg-amber-500 text-amber-950" : "bg-stone-900 text-stone-300 active:bg-stone-800",
               )}
             >
@@ -1591,7 +1701,7 @@ function BattleHudBar({
           disabled={disabled}
           onClick={onPause}
           className={cx(
-            "flex size-7 shrink-0 items-center justify-center rounded-md border",
+            "flex size-8 shrink-0 touch-manipulation items-center justify-center rounded-md border",
             paused ? "border-amber-300 bg-amber-500 text-amber-950" : "border-stone-600/70 bg-stone-900 text-bone active:bg-stone-800",
           )}
         >
@@ -1602,7 +1712,7 @@ function BattleHudBar({
           aria-label="포기"
           disabled={disabled}
           onClick={onQuit}
-          className="flex size-7 shrink-0 items-center justify-center rounded-md border border-red-500/60 bg-red-950/80 text-red-200 active:bg-red-900"
+          className="flex size-8 shrink-0 touch-manipulation items-center justify-center rounded-md border border-red-500/60 bg-red-950/80 text-red-200 active:bg-red-900"
         >
           <Flag className="size-3.5" />
         </button>
