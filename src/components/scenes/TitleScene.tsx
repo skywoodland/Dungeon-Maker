@@ -1,9 +1,18 @@
 "use client";
 
-import { Play, RotateCcw, Share, Swords, X } from "lucide-react";
+import { ArrowUp, Download, Play, RotateCcw, Share, SquarePlus, Swords } from "lucide-react";
 import { useState, useSyncExternalStore } from "react";
 
-import { canFullscreen, isIos, isStandalone } from "@/engine/pwa";
+import {
+  canPromptInstall,
+  closeIosGuide,
+  detectInAppBrowser,
+  isIos,
+  isIosGuideClosed,
+  isStandalone,
+  promptInstall,
+  subscribeInstall,
+} from "@/engine/pwa";
 
 import { useGameStore } from "@/store/useGameStore";
 
@@ -12,22 +21,80 @@ import { DungeonBackdrop, GameLogo } from "./DungeonBackdrop";
 
 const noSubscribe = () => () => {};
 
-/** iPhone Safari 는 전체 화면 API 가 없어 '홈 화면에 추가' 해야 주소창 없이 실행된다 */
-function IosInstallHint() {
-  const show = useSyncExternalStore(noSubscribe, () => isIos() && !isStandalone() && !canFullscreen(), () => false);
-  const [closed, setClosed] = useState(false);
-  if (!show || closed) return null;
+/** Android·PC: 설치 프롬프트가 준비되면 첫 화면에 바로 '앱으로 설치' 버튼 */
+function InstallButton() {
+  const show = useSyncExternalStore(subscribeInstall, () => canPromptInstall() && !isStandalone(), () => false);
+  if (!show) return null;
   return (
-    <div className="absolute top-3 left-3 z-10 flex max-w-[300px] items-start gap-2 rounded-lg border border-amber-700/50 bg-black/80 px-2.5 py-2 text-[10.5px] leading-snug text-bone shadow-lg">
-      <Share className="mt-0.5 size-3.5 shrink-0 text-amber-300" />
-      <p>
-        <b className="text-amber-200">전체 화면으로 하려면</b>
-        <br />
-        Safari 공유 버튼 → <b>홈 화면에 추가</b> 후 홈 화면 아이콘으로 실행하세요.
-      </p>
-      <button type="button" aria-label="닫기" className="-mt-0.5 -mr-1 p-0.5 text-ash" onClick={() => setClosed(true)}>
-        <X className="size-3.5" />
-      </button>
+    <GameButton variant="primary" className="h-9 px-3 text-[12px]" onClick={() => void promptInstall()}>
+      <Download className="size-3.5" /> 앱으로 설치 · 전체 화면
+    </GameButton>
+  );
+}
+
+/**
+ * iPhone Safari: 설치 프롬프트가 없으므로 공유 → '홈 화면에 추가' 단계를 짚어 준다.
+ * 가로 화면 Safari 는 툴바가 위쪽에 있어 화살표는 위를 가리킨다. 한 번 닫으면 다시 띄우지 않는다.
+ */
+function IosInstallGuide() {
+  const eligible = useSyncExternalStore(
+    noSubscribe,
+    () => isIos() && !isStandalone() && !detectInAppBrowser() && !isIosGuideClosed(),
+    () => false,
+  );
+  const [closed, setClosed] = useState(false);
+  if (!eligible || closed) return null;
+  const close = () => {
+    closeIosGuide();
+    setClosed(true);
+  };
+  return (
+    <div className="absolute inset-0 z-20 bg-black/55" onClick={close}>
+      <div className="absolute top-1 right-[150px] flex flex-col items-center text-amber-300">
+        <ArrowUp className="size-7 animate-bounce" strokeWidth={3} />
+        <span className="text-[10px] font-bold">Safari 공유 버튼</span>
+      </div>
+      <div
+        className="absolute top-1/2 left-1/2 w-[400px] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-amber-700/60 bg-gradient-to-b from-stone-900 to-black p-4 text-bone shadow-[0_0_40px_rgb(0_0_0/0.8)]"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <p className="text-center text-[15px] font-black text-amber-200">앱처럼 전체 화면으로 즐기기</p>
+        <p className="mt-0.5 text-center text-[10.5px] text-ash">주소창 없이 홈 화면 아이콘으로 바로 실행돼요</p>
+        <ol className="mt-3 flex gap-2 text-[11px] leading-snug">
+          <li className="flex flex-1 flex-col items-center gap-1.5 rounded-lg bg-black/40 p-2 text-center">
+            <span className="flex size-9 items-center justify-center rounded-lg bg-stone-800 text-sky-400">
+              <Share className="size-5" />
+            </span>
+            <span>
+              <b className="text-amber-200">1.</b> Safari <b>공유</b> 버튼
+              <br />
+              <span className="text-[9.5px] text-ash">(안 보이면 ⋯ 메뉴 → 공유)</span>
+            </span>
+          </li>
+          <li className="flex flex-1 flex-col items-center gap-1.5 rounded-lg bg-black/40 p-2 text-center">
+            <span className="flex size-9 items-center justify-center rounded-lg bg-stone-800 text-bone">
+              <SquarePlus className="size-5" />
+            </span>
+            <span>
+              <b className="text-amber-200">2.</b> <b>홈 화면에 추가</b>
+              <br />
+              <span className="text-[9.5px] text-ash">(목록을 아래로 내려서)</span>
+            </span>
+          </li>
+          <li className="flex flex-1 flex-col items-center gap-1.5 rounded-lg bg-black/40 p-2 text-center">
+            <span className="flex size-9 items-center justify-center overflow-hidden rounded-lg bg-stone-800">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/icons/icon-192.png" alt="" className="size-9" />
+            </span>
+            <span>
+              <b className="text-amber-200">3.</b> 홈 화면 <b>아이콘</b>으로 실행
+            </span>
+          </li>
+        </ol>
+        <GameButton className="mt-3 h-9 w-full text-xs" onClick={close}>
+          확인
+        </GameButton>
+      </div>
     </div>
   );
 }
@@ -48,10 +115,12 @@ export function TitleScene() {
   return (
     <div className="absolute inset-0 flex flex-col items-center">
       <DungeonBackdrop />
-      <IosInstallHint />
 
-      <div className="relative flex w-full justify-end p-3">
-        <OverlayButtons />
+      <div className="relative flex w-full items-center justify-between p-3">
+        <InstallButton />
+        <div className="ml-auto">
+          <OverlayButtons />
+        </div>
       </div>
 
       <div className="relative -mt-4">
@@ -83,6 +152,8 @@ export function TitleScene() {
       </div>
 
       <p className="absolute right-3 bottom-2 font-mono text-[9px] tracking-widest text-ash/40">v2.1 · LANDSCAPE 16:9</p>
+
+      <IosInstallGuide />
 
       {confirming ? (
         <Dialog onClose={cancelNewGame}>

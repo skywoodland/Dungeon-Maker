@@ -18,6 +18,7 @@ import { initSound, syncSoundSettings } from "@/engine/sound";
 import type { Scene } from "@/types/game";
 import { useGameStore } from "@/store/useGameStore";
 
+import { InAppBrowserGate } from "./InAppBrowserGate";
 import { CodexModal } from "./modals/CodexModal";
 import { SettingsModal } from "./modals/SettingsModal";
 
@@ -163,6 +164,9 @@ export function GameViewport({ children }: { children: ReactNode }) {
           }}
         />
       </div>
+
+      {/* 카카오톡 등 인앱 브라우저 → 기본 브라우저로 전환 */}
+      <InAppBrowserGate />
 
       {/* 모바일 세로 화면 안내 (가로 16:9 전용) */}
       <div className="rotate-hint fixed inset-0 z-[200] flex-col items-center justify-center gap-3 bg-black/95 text-center">

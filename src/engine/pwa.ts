@@ -164,3 +164,80 @@ export async function shareGame(): Promise<string | null> {
     return url;
   }
 }
+
+/* ───────────── 인앱 브라우저(카카오톡·인스타 등) 탈출 ─────────────
+ * 인앱 브라우저에서는 앱 설치·전체 화면이 막혀 있으므로 기본 브라우저로 넘긴다.
+ * - 카카오톡: 전용 스킴으로 외부 브라우저 자동 열기 (iOS·Android 공통)
+ * - LINE: openExternalBrowser=1 파라미터
+ * - Android 기타 인앱: intent:// 로 Chrome 열기
+ * - iOS 기타 인앱: 자동 전환이 막혀 있어 'Safari로 열기' 버튼(x-safari-https) + 링크 복사 안내
+ */
+
+export type InAppKind = "kakao" | "line" | "android-webview" | "ios-webview";
+
+export function detectInAppBrowser(): InAppKind | null {
+  if (typeof navigator === "undefined") return null;
+  const ua = navigator.userAgent;
+  if (/KAKAOTALK/i.test(ua)) return "kakao";
+  if (/\bLine\//i.test(ua)) return "line";
+  const known = /Instagram|FBAN|FBAV|FB_IAB|NAVER\(inapp|DaumApps|KAKAOSTORY|everytimeApp|Twitter|Snapchat|Whale\/.*inapp|BAND\//i.test(ua);
+  if (/android/i.test(ua)) {
+    if (known || /;\s?wv\)/.test(ua)) return "android-webview";
+    return null;
+  }
+  if (isIos()) {
+    // iOS 인앱 웹뷰는 UA 에 'Safari/' 토큰이 없다 (Chrome·Firefox 등 정식 브라우저 앱은 CriOS/FxiOS/EdgiOS)
+    if (known) return "ios-webview";
+    if (!/Safari\//.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS/.test(ua) && !isStandalone()) return "ios-webview";
+  }
+  return null;
+}
+
+/** 자동으로 외부 브라우저 열기를 시도한다. 시도했으면 true */
+export function escapeInAppBrowser(kind: InAppKind): boolean {
+  const url = location.href;
+  switch (kind) {
+    case "kakao":
+      location.href = `kakaotalk://web/openExternal?url=${encodeURIComponent(url)}`;
+      return true;
+    case "line": {
+      if (new URL(url).searchParams.has("openExternalBrowser")) return false;
+      const u = new URL(url);
+      u.searchParams.set("openExternalBrowser", "1");
+      location.href = u.toString();
+      return true;
+    }
+    case "android-webview": {
+      const u = new URL(url);
+      location.href = `intent://${u.host}${u.pathname}${u.search}${u.hash}#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=${encodeURIComponent(url)};end`;
+      return true;
+    }
+    case "ios-webview":
+      return false;
+  }
+}
+
+/** iOS: Safari 로 열기 (iOS 17+ 지원, 일부 앱은 차단) — 반드시 사용자 탭에서 호출 */
+export function openInSafari() {
+  // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- 외부 스킴(Safari)으로 이동
+  location.href = `x-safari-${location.href}`;
+}
+
+/* ───────────── iPhone 홈 화면 추가 안내 (한 번 닫으면 다시 안 띄움) ───────────── */
+const IOS_GUIDE_KEY = "dm_ios_install_guide_closed";
+
+export function isIosGuideClosed() {
+  try {
+    return localStorage.getItem(IOS_GUIDE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function closeIosGuide() {
+  try {
+    localStorage.setItem(IOS_GUIDE_KEY, "1");
+  } catch {
+    /* 저장 불가 환경 무시 */
+  }
+}
