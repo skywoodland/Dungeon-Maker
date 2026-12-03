@@ -12,6 +12,7 @@ import type {
   ChapterId,
   DeployQuota,
   Difficulty,
+  MapVariant,
   MonsterId,
   SaveData,
   SpawnGroup,
@@ -36,7 +37,7 @@ import {
   allyBossMultiplier,
   enemyMultiplier,
 } from "./balance";
-import { mapForChapter } from "./maps";
+import { mapForStage, variantOfFloor } from "./maps";
 
 /* ------------------------------------------------------------------ */
 /* 키 & 인덱스                                                          */
@@ -69,14 +70,34 @@ export function isBossFloor(index: number): boolean {
 /* 배치 쿼터 (SPEC §5)                                                  */
 /* ------------------------------------------------------------------ */
 
+/** 챕터 기본 배치 쿼터 (1~3층) */
+const CHAPTER_QUOTA: Record<ChapterId, Omit<DeployQuota, "boss">> = {
+  1: { trap: 3, COMMON: 6, ADVANCED: 0, RARE: 0, ELITE: 0 },
+  2: { trap: 5, COMMON: 5, ADVANCED: 4, RARE: 1, ELITE: 0 },
+  3: { trap: 6, COMMON: 4, ADVANCED: 4, RARE: 4, ELITE: 1 },
+  4: { trap: 7, COMMON: 4, ADVANCED: 4, RARE: 5, ELITE: 2 },
+  5: { trap: 9, COMMON: 3, ADVANCED: 4, RARE: 6, ELITE: 3 },
+};
+
+/** 챕터 주력 등급 (웨이브 정비 추가분 · 층 구조 추가분) */
+export function mainTierOf(chapter: ChapterId): UnitTier {
+  return chapter === 1 ? "COMMON" : chapter === 2 ? "ADVANCED" : "RARE";
+}
+
+/** 층 구조별 추가 쿼터 — 4~6층 함정·주력 +1, 7~10층 함정 +1·주력 +2 (Ch.1 은 7층부터 고급 1) */
 export function deployQuota(index: number): DeployQuota {
-  let q: Omit<DeployQuota, "boss">;
-  if (index <= 5) q = { trap: 2, COMMON: 4, ADVANCED: 0, RARE: 0, ELITE: 0 };
-  else if (index <= 10) q = { trap: 3, COMMON: 4, ADVANCED: 1, RARE: 0, ELITE: 0 };
-  else if (index <= 20) q = { trap: 4, COMMON: 4, ADVANCED: 3, RARE: 1, ELITE: 0 };
-  else if (index <= 30) q = { trap: 5, COMMON: 3, ADVANCED: 3, RARE: 3, ELITE: 1 };
-  else if (index <= 40) q = { trap: 6, COMMON: 3, ADVANCED: 3, RARE: 4, ELITE: 2 };
-  else q = { trap: 8, COMMON: 2, ADVANCED: 3, RARE: 4, ELITE: 3 };
+  const chapter = chapterOf(index);
+  const variant = variantOfFloor(floorOf(index));
+  const q = { ...CHAPTER_QUOTA[chapter] };
+  const tier = mainTierOf(chapter);
+  if (variant === "B") {
+    q.trap += 1;
+    q[tier] += 1;
+  } else if (variant === "C" || variant === "BOSS") {
+    q.trap += 1;
+    q[tier] += 2;
+    if (chapter === 1) q.ADVANCED += 1;
+  }
   return { ...q, boss: isBossFloor(index) ? 1 : 0 };
 }
 
@@ -85,8 +106,7 @@ export function deployQuota(index: number): DeployQuota {
  * (§5 표는 전투 시작 시 쿼터, 추가분은 정비 단계에서만 사용)
  */
 export function waveBonusQuota(index: number): DeployQuota {
-  const chapter = chapterOf(index);
-  const tier: UnitTier = chapter === 1 ? "COMMON" : chapter === 2 ? "ADVANCED" : "RARE";
+  const tier = mainTierOf(chapterOf(index));
   return { trap: 1, COMMON: 0, ADVANCED: 0, RARE: 0, ELITE: 0, boss: 0, [tier]: 1 };
 }
 
@@ -333,43 +353,44 @@ const FIRST_WAVE_DELAY_SEC = 3;
 /** 정비 후 [웨이브 시작] → 첫 출현까지 */
 const WAVE_LEAD_SEC = 2;
 
+/** 층 구조별 직업 비율 — 1~3층 기사 위주 · 4~6층 원거리 증가 · 7~9층 힐러·마법사 증가 */
+const VARIANT_WEIGHTS: Record<MapVariant, Record<keyof typeof BASIC_WEIGHTS, number>> = {
+  A: { knight: 0.46, archer: 0.28, mage: 0.16, healer: 0.1 },
+  B: { knight: 0.36, archer: 0.28, mage: 0.22, healer: 0.14 },
+  C: { knight: 0.32, archer: 0.24, mage: 0.24, healer: 0.2 },
+  BOSS: BASIC_WEIGHTS,
+};
+
 /**
  * 챕터별 웨이브 편성 튜닝 — scripts/simulateBalance.ts 로 검증
- * (적정 레벨 덱 + 배치 쿼터 기준 X-10 클리어율 40~80% 를 목표로 맞춘 값)
+ * (가로형 리부트: 같은 성장 프로필에서 기존 세로형 편성과 비슷한 진행률이 나오도록 맞추고,
+ *  층 구조가 깊어질수록 인원·웨이브·영웅 비중이 늘어나도록 배분한 값)
  *
- * - waves: [1~5층, 6~9층, 10층(보스)] 웨이브 수
- * - density: [1층, 9층] 웨이브당 기본 인원 배율, 사이 층은 선형 보간 (기본 인원 = 3 + S x 0.22 + 웨이브 순번 x 1.2)
- *   (1~9층은 아군 보스 무료 슬롯이 없으므로 보스전보다 낮게 잡는다)
- * - bossDensity: 10층 보스전 인원 배율 (보스 개체 제외)
+ * - waves: 층 구조(A 1~3층 / B 4~6층 / C 7~9층 / BOSS 10층)별 웨이브 수
+ * - density: 층 구조별 웨이브당 기본 인원 배율 (기본 인원 = 3 + S x 0.22 + 웨이브 순번 x 1.2)
  * - bossEscorts: 10층 마지막 웨이브에 합류하는 이전 챕터 영웅 호위 수 (데뷔 영웅 제외, 순환)
  */
 export interface WaveTuning {
-  waves: [number, number, number];
-  density: [number, number];
-  bossDensity: number;
+  waves: Record<MapVariant, number>;
+  density: Record<MapVariant, number>;
   bossEscorts: number;
 }
 
 export const WAVE_TUNING: Record<ChapterId, WaveTuning> = {
-  1: { waves: [4, 4, 4], density: [1.3, 1.3], bossDensity: 1.5, bossEscorts: 0 },
-  2: { waves: [4, 4, 4], density: [1.6, 1.15], bossDensity: 1.6, bossEscorts: 0 },
-  3: { waves: [5, 5, 4], density: [0.8, 0.6], bossDensity: 1.05, bossEscorts: 0 },
-  4: { waves: [5, 5, 5], density: [0.75, 0.48], bossDensity: 1.5, bossEscorts: 3 },
-  5: { waves: [6, 6, 2], density: [0.42, 0.35], bossDensity: 0.38, bossEscorts: 0 },
+  1: { waves: { A: 4, B: 5, C: 6, BOSS: 5 }, density: { A: 1.2, B: 1.3, C: 1.3, BOSS: 1.5 }, bossEscorts: 0 },
+  2: { waves: { A: 5, B: 5, C: 6, BOSS: 5 }, density: { A: 1.6, B: 1.35, C: 1.0, BOSS: 1.45 }, bossEscorts: 0 },
+  3: { waves: { A: 5, B: 6, C: 6, BOSS: 5 }, density: { A: 0.85, B: 0.75, C: 0.55, BOSS: 1.1 }, bossEscorts: 0 },
+  4: { waves: { A: 5, B: 6, C: 6, BOSS: 6 }, density: { A: 0.8, B: 0.6, C: 0.46, BOSS: 1.0 }, bossEscorts: 3 },
+  5: { waves: { A: 6, B: 6, C: 7, BOSS: 3 }, density: { A: 0.5, B: 0.5, C: 0.31, BOSS: 0.6 }, bossEscorts: 0 },
 };
 
 export function waveCount(index: number): number {
-  const t = WAVE_TUNING[chapterOf(index)];
-  const floor = floorOf(index);
-  return floor === FLOORS_PER_CHAPTER ? t.waves[2] : floor <= 5 ? t.waves[0] : t.waves[1];
+  return WAVE_TUNING[chapterOf(index)].waves[variantOfFloor(floorOf(index))];
 }
 
 /** 웨이브 w(0부터)의 기본 직업 인원 */
 export function waveSize(index: number, w: number): number {
-  const t = WAVE_TUNING[chapterOf(index)];
-  const floor = floorOf(index);
-  const [d1, d9] = t.density;
-  const density = floor === FLOORS_PER_CHAPTER ? t.bossDensity : d1 + ((d9 - d1) * (floor - 1)) / (FLOORS_PER_CHAPTER - 2);
+  const density = WAVE_TUNING[chapterOf(index)].density[variantOfFloor(floorOf(index))];
   return Math.max(1, Math.round((3 + index * 0.22 + w * 1.2) * density));
 }
 
@@ -413,7 +434,7 @@ function distribute<T extends string>(total: number, weights: Record<T, number>,
 
 export function generateWaves(index: number): WaveDef[] {
   const rng = createRng(index * 7919 + 17);
-  const map = mapForChapter(chapterOf(index));
+  const map = mapForStage(chapterOf(index), floorOf(index));
   const spawnIds = map.spawnPoints.map((s) => s.id);
   const total = waveCount(index);
   const jobs = basicJobsAt(index);
@@ -424,7 +445,8 @@ export function generateWaves(index: number): WaveDef[] {
   for (let w = 0; w < total; w++) {
     const isLast = w === total - 1;
     const count = waveSize(index, w);
-    const weights = Object.fromEntries(jobs.map((j) => [j, BASIC_WEIGHTS[j]])) as Record<(typeof jobs)[number], number>;
+    const table = VARIANT_WEIGHTS[variantOfFloor(floor)];
+    const weights = Object.fromEntries(jobs.map((j) => [j, table[j]])) as Record<(typeof jobs)[number], number>;
     const split = distribute(count, weights, rng);
 
     const groups: SpawnGroup[] = [];
@@ -454,10 +476,10 @@ export function generateWaves(index: number): WaveDef[] {
       }
     }
 
-    // 영웅 합류: 마지막 웨이브 1기, 4장 이후 5층부터 직전 웨이브에 다른 영웅 1기 추가
+    // 영웅 합류: 마지막 웨이브 1기, 7~9층 구조는 직전 웨이브에도 영웅 1기 추가
     if (heroes.length > 0 && !isBossFloor(index)) {
       if (isLast) push(heroes[(index + w) % heroes.length], 1, false);
-      if (w === total - 2 && chapterOf(index) >= 4 && floor >= 5 && heroes.length > 1) {
+      if (w === total - 2 && variantOfFloor(floor) === "C") {
         push(heroes[(index + w + 1) % heroes.length], 1, false);
       }
     }
@@ -514,7 +536,7 @@ export function buildStage(difficulty: Difficulty, index: number): StageDef {
     floor,
     index,
     label: `${difficulty === "ADVANCED" ? "고급 " : ""}${chapter}-${floor}`,
-    mapId: mapForChapter(chapter).id,
+    mapId: mapForStage(chapter, floor).id,
     isBossStage: boss,
     enemyMultiplier: enemyMultiplier(index, difficulty),
     bossHpMultiplier: boss ? BOSS_FLOOR_HP_MULTIPLIER : 1,
@@ -623,7 +645,7 @@ export function validateStages(): string[] {
   const keys = Object.keys(STAGES);
   if (keys.length !== STAGES_PER_DIFFICULTY * 2) errors.push(`expected 100 stages, got ${keys.length}`);
   for (const s of Object.values(STAGES)) {
-    const ids = new Set(mapForChapter(s.chapter).spawnPoints.map((p) => p.id));
+    const ids = new Set(mapForStage(s.chapter, s.floor).spawnPoints.map((p) => p.id));
     for (const w of s.waves) {
       for (const g of w.groups) {
         if (!ids.has(g.spawnId)) errors.push(`${s.key}: unknown spawn ${g.spawnId}`);

@@ -28,11 +28,11 @@ export function TitleScene() {
         <OverlayButtons />
       </div>
 
-      <div className="relative mt-[44px]">
+      <div className="relative -mt-4">
         <GameLogo />
       </div>
 
-      <div className="relative mt-auto mb-[64px] flex w-[248px] flex-col gap-3">
+      <div className="relative mt-auto mb-[34px] flex w-[248px] flex-col gap-2.5">
         {hasSave ? (
           <>
             <GameButton variant="primary" className="h-[52px] w-full text-[17px] animate-pulse-glow" onClick={() => changeScene("STAGE_SELECT")}>
@@ -56,7 +56,7 @@ export function TitleScene() {
         <p className="text-center text-[10px] text-ash/70">{hasSave ? "저장된 던전이 있습니다" : "저장된 던전이 없습니다"}</p>
       </div>
 
-      <p className="absolute bottom-3 font-mono text-[9px] tracking-widest text-ash/40">v2.0 · MOBILE 9:16</p>
+      <p className="absolute right-3 bottom-2 font-mono text-[9px] tracking-widest text-ash/40">v2.1 · LANDSCAPE 16:9</p>
 
       {confirming ? (
         <Dialog onClose={cancelNewGame}>

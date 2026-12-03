@@ -2,8 +2,8 @@
 
 /** 다크 던전 분위기 배경 — 석조 아치, 횃불, 떠오르는 불씨 (결정적 배치: SSR 불일치 없음) */
 
-const EMBERS = Array.from({ length: 18 }, (_, i) => ({
-  left: (i * 53 + 17) % 360,
+const EMBERS = Array.from({ length: 28 }, (_, i) => ({
+  left: (i * 97 + 17) % 720,
   bottom: (i * 37) % 120,
   delay: (i * 0.73) % 6,
   dur: 5 + ((i * 1.31) % 3),
@@ -12,7 +12,7 @@ const EMBERS = Array.from({ length: 18 }, (_, i) => ({
 
 function Torch({ x }: { x: number }) {
   return (
-    <div className="absolute" style={{ left: x - 30, top: 210 }}>
+    <div className="absolute" style={{ left: x - 30, top: 150 }}>
       <div
         className="absolute -top-16 -left-10 size-[140px] animate-flicker rounded-full"
         style={{ background: "radial-gradient(circle, rgb(255 170 60 / 0.35), rgb(255 120 30 / 0.08) 45%, transparent 70%)" }}
@@ -45,7 +45,7 @@ export function DungeonBackdrop({ intensity = 1 }: { intensity?: number }) {
         }}
       />
       {/* 아치형 던전 입구 */}
-      <svg className="absolute inset-x-0 top-[150px]" width="360" height="360" viewBox="0 0 360 360" aria-hidden>
+      <svg className="absolute top-[45px] left-[180px]" width="360" height="360" viewBox="0 0 360 360" aria-hidden>
         <defs>
           <radialGradient id="gate" cx="50%" cy="70%" r="60%">
             <stop offset="0%" stopColor="#2a0b08" />
@@ -75,8 +75,8 @@ export function DungeonBackdrop({ intensity = 1 }: { intensity?: number }) {
         <rect x="88" y="330" width="184" height="10" fill="#1d1916" />
         <rect x="76" y="340" width="208" height="20" fill="#14110f" />
       </svg>
-      <Torch x={58} />
-      <Torch x={302} />
+      <Torch x={150} />
+      <Torch x={570} />
       {/* 불씨 */}
       {EMBERS.map((e, i) => (
         <span

@@ -54,7 +54,8 @@ import type {
 /* ------------------------------------------------------------------ */
 
 export const SAVE_STORAGE_KEY = "dungeon_maker_v2_save";
-export const SAVE_VERSION = 1;
+/** v2: 가로형 맵(1000x400) 리부트 — 이전 세로형 좌표로 저장된 배치는 폐기 */
+export const SAVE_VERSION = 2;
 
 /** 씬 페이드 전환 시간 (ms) — SPEC §1.2 0.2초 */
 export const SCENE_FADE_MS = SCENE_FADE_SEC * 1000;
@@ -619,6 +620,11 @@ export const useGameStore = create<GameState>()(
       storage: createJSONStorage(() => localStorage),
       skipHydration: true,
       partialize: (state) => pickSave(state),
+      // v1(세로형 맵) 배치 좌표는 새 가로형 맵과 맞지 않으므로 비운다 — 진행·재화·레벨은 유지
+      migrate: (persisted, version) => {
+        const p = (persisted && typeof persisted === "object" ? persisted : {}) as Partial<SaveFields>;
+        return (version < 2 ? { ...p, lastDeployments: {} } : p) as GameState;
+      },
       // 손상/구버전 세이브: 누락 필드는 초기값으로 보충
       merge: (persisted, current) => {
         const base = createInitialSave();

@@ -3,9 +3,9 @@
 /**
  * DungeonStage — DEPLOY / BATTLE 이 공유하는 심리스 컨테이너 (SPEC §1.2, §3, §5)
  *
- * ┌ 상단 10% : [← 스테이지 선택] [강화] 스테이지명 [웨이브] · 남은 배치 쿼터 요약
- * ├ 중앙 68% : Canvas 2D 맵 (360x640 가상 좌표, 백버퍼 = 뷰포트 배율 x devicePixelRatio)
- * └ 하단 22% : 보유·해금 유닛/함정 가로 스크롤 도크 (등급별 남은 쿼터) + [전투 시작]
+ * ┌ 상단 38px : [← 스테이지 선택] [강화] 스테이지명 · 남은 배치 쿼터 요약 · [웨이브]  (가로형 한 줄)
+ * ├ 중앙      : Canvas 2D 가로형 맵 (1000x400 월드, 백버퍼 = 뷰포트 배율 x devicePixelRatio)
+ * └ 하단 92px : 보유·해금 유닛/함정 가로 스크롤 도크 (등급별 남은 쿼터) + [전투 시작]
  *
  * BATTLE 심리스 전환: Canvas 는 그대로 두고 하단 도크만 아래로 슬라이드 아웃,
  * 상단은 전투 HUD(웨이브 · 던전 코어 HP · 1x/2x/3x · 일시정지/포기)로 교체되며 즉시 웨이브 1이 시작된다.
@@ -1028,15 +1028,15 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
 
   return (
     <div className="absolute inset-0 flex flex-col overflow-hidden bg-abyss">
-      {/* ── 상단 10% ── */}
-      <header className="relative z-20 h-[10%] shrink-0 overflow-hidden border-b border-amber-900/40 bg-gradient-to-b from-black/90 to-black/50">
+      {/* ── 상단 38px (한 줄) ── */}
+      <header className="relative z-20 h-[38px] shrink-0 overflow-hidden border-b border-amber-900/40 bg-gradient-to-b from-black/90 to-black/50">
         <div
           className={cx(
-            "absolute inset-0 flex flex-col justify-center gap-1 px-2 transition-[transform,opacity] duration-300 ease-out",
+            "absolute inset-0 flex items-center gap-1.5 px-2 transition-[transform,opacity] duration-300 ease-out",
             battling && "pointer-events-none -translate-y-full opacity-0",
           )}
         >
-        <div className="flex items-center gap-1.5">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5">
           <GameButton className="h-7 w-7 shrink-0 px-0" aria-label="스테이지 선택" onClick={() => changeScene("STAGE_SELECT")} disabled={!deploying}>
             <ChevronLeft className="size-4" />
           </GameButton>
@@ -1053,11 +1053,8 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
               <Crown className="size-3" /> 보스전
             </span>
           ) : null}
-          <GameButton className="h-7 shrink-0 px-1.5 text-[10.5px]" onClick={() => setShowWaves(true)} disabled={!deploying}>
-            <ListOrdered className="size-3.5" /> 웨이브 {stage.waves.length}
-          </GameButton>
         </div>
-        <div className="flex items-center gap-1 overflow-hidden">
+        <div className="flex shrink-0 items-center gap-1 overflow-hidden">
           <span className="shrink-0 text-[9px] font-bold text-ash">남은 쿼터</span>
           {quotaGroups.map((g) => (
             <button
@@ -1074,6 +1071,9 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
             </button>
           ))}
         </div>
+        <GameButton className="h-7 shrink-0 px-1.5 text-[10.5px]" onClick={() => setShowWaves(true)} disabled={!deploying}>
+          <ListOrdered className="size-3.5" /> 웨이브 {stage.waves.length}
+        </GameButton>
         </div>
 
         {/* 전투 HUD — 전투 시작 시 위에서 내려온다 */}
@@ -1091,8 +1091,8 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
         />
       </header>
 
-      {/* ── 중앙 68%: Canvas ── */}
-      <div ref={wrapRef} className="relative h-[68%] shrink-0 overflow-hidden">
+      {/* ── 중앙: Canvas (남은 높이 전부) ── */}
+      <div ref={wrapRef} className="relative min-h-0 flex-1 overflow-hidden">
         <canvas
           ref={canvasRef}
           className="absolute top-0 left-0 block touch-none"
@@ -1127,7 +1127,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
               <ChevronDown className="size-3" />
             </button>
           ) : (
-            <div className="absolute inset-x-1.5 top-1.5 z-10 animate-pop-in rounded-lg border border-amber-400/60 bg-black/85 px-2 py-1.5 shadow-[0_0_16px_rgb(240_162_58/0.25)]">
+            <div className="absolute top-1.5 left-1.5 z-10 w-[340px] animate-pop-in rounded-lg border border-amber-400/60 bg-black/85 px-2 py-1.5 shadow-[0_0_16px_rgb(240_162_58/0.25)]">
               <p className="flex items-center justify-between gap-1 text-[10px] font-black">
                 <span className="flex min-w-0 items-center gap-1 text-amber-200">
                   <Trophy className="size-3 shrink-0 text-amber-300" /> 웨이브 {hud.cleared} 클리어! · 정비 시간
@@ -1219,7 +1219,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
 
         {/* 무장 안내 */}
         {armed && !dragging ? (
-          <div className="absolute inset-x-2 bottom-2 z-10 flex animate-pop-in items-center gap-2 rounded-lg border border-amber-400/60 bg-black/85 py-1.5 pr-1.5 pl-2.5 shadow-[0_0_16px_rgb(240_162_58/0.3)]">
+          <div className="absolute top-2 left-1/2 z-10 flex w-[420px] -translate-x-1/2 animate-pop-in items-center gap-2 rounded-lg border border-amber-400/60 bg-black/85 py-1.5 pr-1.5 pl-2.5 shadow-[0_0_16px_rgb(240_162_58/0.3)]">
             <Move className="size-4 shrink-0 text-amber-300" />
             <p className="min-w-0 flex-1 text-[11px] leading-tight font-bold text-amber-100">
               <span className="text-amber-300">{armed.spec.name}</span>{" "}
@@ -1252,7 +1252,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
               ),
             )}
             {!armed && !dragging && !selected ? (
-              <div className="absolute inset-x-2 bottom-2 z-10 flex animate-pop-in items-center gap-2 rounded-lg border border-sky-400/60 bg-black/85 py-1.5 pr-1.5 pl-2.5 shadow-[0_0_16px_rgb(56_189_248/0.25)]">
+              <div className="absolute top-2 left-1/2 z-10 flex w-[460px] -translate-x-1/2 animate-pop-in items-center gap-2 rounded-lg border border-sky-400/60 bg-black/85 py-1.5 pr-1.5 pl-2.5 shadow-[0_0_16px_rgb(56_189_248/0.25)]">
                 <Lightbulb className="size-4 shrink-0 text-sky-300" />
                 <p className="min-w-0 flex-1 text-[10.5px] leading-tight font-bold text-sky-100">
                   {tutorial.left > 0 ? (
@@ -1292,14 +1292,14 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
       {/* ── 전투 중 하단: 전황 요약 (도크가 슬라이드 아웃된 자리) ── */}
       <BattleSummary visible={battling && !intermission} hud={hud} stage={stage} allies={allyBars} />
 
-      {/* ── 하단 22%: 도크 (전투 시작 시 아래로 슬라이드 아웃) ── */}
+      {/* ── 하단 92px: 도크 (전투 시작 시 아래로 슬라이드 아웃) ── */}
       <footer
         className={cx(
-          "relative z-20 flex h-[22%] shrink-0 flex-col border-t border-amber-900/50 bg-gradient-to-t from-black to-[#0f0d12] transition-transform duration-300 ease-in",
+          "relative z-20 flex h-[92px] shrink-0 flex-col border-t border-amber-900/50 bg-gradient-to-t from-black to-[#0f0d12] transition-transform duration-300 ease-in",
           battling && !intermission && "pointer-events-none translate-y-full",
         )}
       >
-        <div className="flex h-5 shrink-0 items-center justify-between gap-1.5 px-2.5 text-[9.5px] font-bold">
+        <div className="flex h-4 shrink-0 items-center justify-between gap-1.5 px-2.5 text-[9.5px] font-bold">
           <span className={cx("min-w-0 truncate", dragging ? "text-amber-300" : "text-ash")}>
             {dragging
               ? dragUi?.overMap
@@ -1326,7 +1326,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
           </span>
         </div>
 
-        <div className="flex min-h-0 flex-1 gap-1.5 px-1.5 pb-2">
+        <div className="flex min-h-0 flex-1 gap-1.5 px-1.5 pb-1.5">
           <div className="relative flex min-w-0 flex-1">
           <div
             ref={dockScrollRef}
@@ -1387,7 +1387,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
           {intermission && hud ? (
             <GameButton
               variant="primary"
-              className="h-full w-[74px] shrink-0 flex-col gap-0.5 text-[12px] leading-tight"
+              className="h-full w-[92px] shrink-0 flex-col gap-0.5 text-[12px] leading-tight"
               onClick={beginNextWave}
             >
               <Swords className="size-5" />
@@ -1398,7 +1398,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
           ) : (
             <GameButton
               variant="primary"
-              className="h-full w-[74px] shrink-0 flex-col gap-0.5 text-[13px] leading-tight"
+              className="h-full w-[92px] shrink-0 flex-col gap-0.5 text-[13px] leading-tight"
               onClick={startBattle}
               disabled={!deploying}
             >
@@ -1451,11 +1451,11 @@ function BattleHudBar({
   return (
     <div
       className={cx(
-        "absolute inset-0 flex flex-col justify-center gap-1 px-2 transition-[transform,opacity] duration-300 ease-out",
+        "absolute inset-0 flex items-center gap-2 px-2 transition-[transform,opacity] duration-300 ease-out",
         visible ? "translate-y-0 opacity-100 delay-150" : "pointer-events-none -translate-y-full opacity-0",
       )}
     >
-      <div className="flex items-center gap-1">
+      <div className="flex min-w-0 flex-1 items-center gap-1">
         <div className="flex shrink-0 items-baseline gap-1 rounded-md border border-red-500/50 bg-red-950/70 px-1.5 py-0.5">
           <span className="text-[9px] font-black text-red-300">WAVE</span>
           <span className="font-mono text-[13px] leading-none font-black text-red-50 tabular-nums">
@@ -1463,7 +1463,8 @@ function BattleHudBar({
             <span className="text-[10px] text-red-300">/{hud?.totalWaves ?? "-"}</span>
           </span>
         </div>
-        <span className={cx("min-w-0 flex-1 truncate text-[11px] font-extrabold", advanced ? "text-red-300" : "text-amber-200")}>{stageLabel}</span>
+        <span className={cx("min-w-0 shrink-0 truncate text-[11px] font-extrabold", advanced ? "text-red-300" : "text-amber-200")}>{stageLabel}</span>
+        <CoreBar ratio={ratio} hud={hud} />
         <div className="flex shrink-0 overflow-hidden rounded-md border border-stone-600/70">
           {SPEEDS.map((v) => (
             <button
@@ -1502,7 +1503,13 @@ function BattleHudBar({
           <Flag className="size-3.5" />
         </button>
       </div>
-      <div className="flex items-center gap-1.5">
+    </div>
+  );
+}
+
+function CoreBar({ ratio, hud }: { ratio: number; hud: BattleHud | null }) {
+  return (
+      <div className="flex min-w-0 flex-1 items-center gap-1.5">
         <Gem className="size-3.5 shrink-0 text-violet-300" />
         <div className="relative h-3 min-w-0 flex-1 overflow-hidden rounded-full border border-violet-400/50 bg-black/70">
           <div
@@ -1517,7 +1524,6 @@ function BattleHudBar({
           </span>
         </div>
       </div>
-    </div>
   );
 }
 
@@ -1543,45 +1549,47 @@ function BattleSummary({
   return (
     <div
       className={cx(
-        "absolute inset-x-0 bottom-0 z-10 flex h-[22%] flex-col justify-center gap-1 border-t border-red-900/40 bg-gradient-to-t from-black to-[#120c0e] px-3 transition-opacity duration-300",
+        "absolute inset-x-0 bottom-0 z-10 flex h-[92px] items-stretch gap-2 border-t border-red-900/40 bg-gradient-to-t from-black to-[#120c0e] px-2.5 py-1.5 transition-opacity duration-300",
         visible ? "opacity-100 delay-200" : "pointer-events-none opacity-0",
       )}
     >
-      <div className="grid grid-cols-4 gap-1">
+      <div className="grid w-[200px] shrink-0 grid-cols-2 gap-1">
         {cells.map(([k, v]) => (
-          <div key={k} className="rounded-md border border-stone-800 bg-black/50 px-1 py-1 text-center">
-            <p className="text-[8.5px] font-bold text-ash">{k}</p>
-            <p className="font-mono text-[14px] leading-tight font-black text-bone tabular-nums">{v}</p>
+          <div key={k} className="flex items-center justify-between rounded-md border border-stone-800 bg-black/50 px-1.5">
+            <p className="text-[9px] font-bold text-ash">{k}</p>
+            <p className="font-mono text-[13px] leading-tight font-black text-bone tabular-nums">{v}</p>
           </div>
         ))}
       </div>
-      <div className="flex min-w-0 items-center gap-1">
-        <span className="shrink-0 text-[9px] font-black text-emerald-300">아군 {allies.length}</span>
-        <div className="flex min-w-0 flex-1 gap-0.5 overflow-hidden">
-          {allies.length === 0 ? <span className="text-[9px] text-stone-500">생존한 아군이 없습니다</span> : null}
-          {allies.slice(0, 11).map((a) => (
-            <div key={a.id} className="w-[25px] shrink-0" title={a.name}>
-              <Token icon={iconOf(a.ref)} tone={a.ref.kind === "TRAP" ? "trap" : a.ref.kind === "BOSS" ? "boss" : undefined} size="xs" />
-              <div className="mt-px h-[3px] overflow-hidden rounded-full bg-black/80">
-                <div
-                  className={cx("h-full", a.ratio > 0.5 ? "bg-emerald-400" : a.ratio > 0.25 ? "bg-amber-400" : "bg-red-500")}
-                  style={{ width: `${a.ratio * 100}%` }}
-                />
+      <div className="flex min-w-0 flex-1 flex-col justify-center gap-1">
+        <div className="flex min-w-0 items-center gap-1">
+          <span className="shrink-0 text-[9px] font-black text-emerald-300">아군 {allies.length}</span>
+          <div className="flex min-w-0 flex-1 gap-0.5 overflow-hidden">
+            {allies.length === 0 ? <span className="text-[9px] text-stone-500">생존한 아군이 없습니다</span> : null}
+            {allies.slice(0, 18).map((a) => (
+              <div key={a.id} className="w-[22px] shrink-0" title={a.name}>
+                <Token icon={iconOf(a.ref)} tone={a.ref.kind === "TRAP" ? "trap" : a.ref.kind === "BOSS" ? "boss" : undefined} size="xs" />
+                <div className="mt-px h-[3px] overflow-hidden rounded-full bg-black/80">
+                  <div
+                    className={cx("h-full", a.ratio > 0.5 ? "bg-emerald-400" : a.ratio > 0.25 ? "bg-amber-400" : "bg-red-500")}
+                    style={{ width: `${a.ratio * 100}%` }}
+                  />
+                </div>
               </div>
-            </div>
-          ))}
-          {allies.length > 11 ? <span className="self-center text-[9px] font-bold text-stone-400">+{allies.length - 11}</span> : null}
+            ))}
+            {allies.length > 18 ? <span className="self-center text-[9px] font-bold text-stone-400">+{allies.length - 18}</span> : null}
+          </div>
         </div>
+        {hud && stage.waves[hud.activeWave] ? (
+          <div className="flex min-w-0 items-start gap-1">
+            <span className="mt-px shrink-0 text-[9px] font-black text-red-300">이번 웨이브</span>
+            <WaveLineup wave={stage.waves[hud.activeWave]} size="sm" className="min-w-0" />
+          </div>
+        ) : null}
+        <p className="text-[9px] font-bold text-stone-500">
+          {hud && hud.activeWave < hud.totalWaves - 1 ? "웨이브를 막으면 정비 시간 + 추가 배치 슬롯" : "마지막 웨이브 — 코어를 지켜라"}
+        </p>
       </div>
-      {hud && stage.waves[hud.activeWave] ? (
-        <div className="flex min-w-0 items-start gap-1">
-          <span className="mt-px shrink-0 text-[9px] font-black text-red-300">이번 웨이브</span>
-          <WaveLineup wave={stage.waves[hud.activeWave]} size="sm" className="min-w-0" />
-        </div>
-      ) : null}
-      <p className="text-center text-[9px] font-bold text-stone-500">
-        {hud && hud.activeWave < hud.totalWaves - 1 ? "웨이브를 막으면 정비 시간 + 추가 배치 슬롯" : "마지막 웨이브 — 코어를 지켜라"}
-      </p>
     </div>
   );
 }
@@ -1720,8 +1728,7 @@ function EntityPopup({
   const ref = placement.ref;
   const c = worldToCss(cam, visualCenter(placement));
   const r = spec.footprint * spec.spriteScale * cam.scale;
-  const left = Math.min(Math.max(4, c.x - POPUP_W / 2), cam.cssW - POPUP_W - 4);
-  // 실제 높이를 재서 위(우선) → 아래 → 맵 안쪽으로 클램핑 (하단 배치 개체의 [이동/회수] 가 잘리지 않게)
+  // 실제 높이를 재서 위(우선) → 아래 → 옆(가로형 화면은 세로 여유가 적다) 순으로 배치
   const boxRef = useRef<HTMLDivElement>(null);
   const [h, setH] = useState(170);
   useLayoutEffect(() => {
@@ -1730,12 +1737,17 @@ function EntityPopup({
   const gap = 10;
   const aboveTop = c.y - r - gap - h;
   const belowTop = c.y + r + gap;
-  const top =
-    aboveTop >= 4
-      ? aboveTop
-      : belowTop + h <= cam.cssH - 4
-        ? belowTop
-        : Math.max(4, Math.min(cam.cssH - h - 4, aboveTop));
+  const vertical = aboveTop >= 4 ? aboveTop : belowTop + h <= cam.cssH - 4 ? belowTop : null;
+  const clampTop = (v: number) => Math.max(4, Math.min(cam.cssH - h - 4, v));
+  const clampLeft = (v: number) => Math.min(Math.max(4, v), cam.cssW - POPUP_W - 4);
+  const rightLeft = c.x + r + gap;
+  const left =
+    vertical !== null
+      ? clampLeft(c.x - POPUP_W / 2)
+      : rightLeft + POPUP_W <= cam.cssW - 4
+        ? rightLeft
+        : clampLeft(c.x - r - gap - POPUP_W);
+  const top = vertical ?? clampTop(c.y - h / 2);
 
   let stats: [string, string][] = [];
   let tag = "";

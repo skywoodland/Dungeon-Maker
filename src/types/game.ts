@@ -3,7 +3,7 @@
  * 기준 문서: docs/SPEC_V2.md
  *
  * 단위 규칙
- * - 거리 / 반경 / 좌표: 가상 좌표계(360 x 640) 픽셀
+ * - 거리 / 반경 / 좌표: 가로형 맵 월드 좌표(1000 x 400) 픽셀
  * - 시간(duration, cooldown, interval): 초
  * - 비율(ratio): 0~1 소수 (0.25 = 25%)
  * - ASPD: 초당 공격 횟수
@@ -405,7 +405,11 @@ export interface AdventurerDef {
 
 export type ChapterId = 1 | 2 | 3 | 4 | 5;
 
-export type MapId = "s-cave" | "narrow-canyon" | "y-fork" | "grand-hall" | "twin-passage";
+/** 예: "s-cave-a", "twin-passage-boss" */
+export type MapId = string;
+
+/** 챕터 내 맵 구조 — 1~3층 A / 4~6층 B / 7~9층 C / 10층 BOSS */
+export type MapVariant = "A" | "B" | "C" | "BOSS";
 
 export interface WallSegment {
   id: string;
@@ -426,6 +430,10 @@ export interface SpawnPoint {
 export interface MapDef {
   id: MapId;
   chapter: ChapterId;
+  variant: MapVariant;
+  /** 월드 크기 (가로형) */
+  width: number;
+  height: number;
   name: string;
   description: string;
   /** 통로 다각형 — 겹칠 수 있으며 바닥 = 합집합 */

@@ -234,16 +234,16 @@ export function Segmented<T extends string>({
 }
 
 /* ------------------------------------------------------------------ */
-/* 바텀 시트 / 다이얼로그 (스테이지 360x640 내부 절대 배치)                    */
+/* 바텀 시트 / 다이얼로그 (스테이지 720x405 내부 절대 배치)                    */
 /* ------------------------------------------------------------------ */
 
 export function BottomSheet({ onClose, children, className }: { onClose: () => void; children: ReactNode; className?: string }) {
   return (
-    <div className="absolute inset-0 z-30 flex flex-col justify-end">
+    <div className="absolute inset-0 z-30 flex flex-col items-center justify-end">
       <button type="button" aria-label="닫기" className="absolute inset-0 bg-black/60" onClick={onClose} />
       <div
         className={cx(
-          "panel-stone relative animate-sheet-up rounded-t-2xl border-b-0 px-4 pt-2 pb-4",
+          "panel-stone game-scroll relative max-h-[96%] w-[620px] animate-sheet-up overflow-y-auto rounded-t-2xl border-b-0 px-4 pt-2 pb-3",
           className,
         )}
       >
@@ -258,7 +258,7 @@ export function Dialog({ children, onClose, className }: { children: ReactNode; 
   return (
     <div className="absolute inset-0 z-40 flex items-center justify-center px-5">
       <button type="button" aria-label="닫기" className="absolute inset-0 bg-black/75" onClick={onClose} />
-      <div className={cx("panel-stone relative w-full animate-pop-in rounded-xl p-4", className)}>{children}</div>
+      <div className={cx("panel-stone relative w-full max-w-[340px] animate-pop-in rounded-xl p-4", className)}>{children}</div>
     </div>
   );
 }

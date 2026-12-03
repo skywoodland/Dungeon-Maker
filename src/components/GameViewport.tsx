@@ -1,10 +1,10 @@
 "use client";
 
 /**
- * 9:16 모바일 게임 뷰포트 (SPEC §1.1)
+ * 16:9 가로형 모바일 게임 뷰포트 (SPEC §1.1)
  *
  * - 루트: h-dvh w-screen overflow-hidden select-none + 레터박스 #0a0a0c
- * - 스테이지: 가상 좌표 360x640 을 화면에 맞춰 transform: scale 로 확대/축소 (모든 씬은 360x640 기준으로 설계)
+ * - 스테이지: 가상 좌표 720x405 를 화면에 맞춰 transform: scale 로 확대/축소 (모든 씬은 720x405 기준으로 설계)
  * - 씬 전환: 0.2초 검은 페이드 오버레이 (store.transitioning)
  * - 도감 / 설정: 씬을 이탈하지 않는 오버레이 모달
  */
@@ -148,14 +148,14 @@ export function GameViewport({ children }: { children: ReactNode }) {
         />
       </div>
 
-      {/* 모바일 가로 화면 안내 (세로 9:16 전용) */}
+      {/* 모바일 세로 화면 안내 (가로 16:9 전용) */}
       <div className="rotate-hint fixed inset-0 z-[200] flex-col items-center justify-center gap-3 bg-black/95 text-center">
         <svg viewBox="0 0 48 48" className="size-16 animate-pulse text-amber-300" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden>
-          <rect x="14" y="4" width="20" height="36" rx="3" />
-          <path d="M8 30a16 16 0 0 0 10 12M40 18A16 16 0 0 0 30 6" strokeLinecap="round" />
+          <rect x="4" y="14" width="36" height="20" rx="3" />
+          <path d="M30 40a16 16 0 0 0 12-10M18 8A16 16 0 0 0 6 18" strokeLinecap="round" />
         </svg>
-        <p className="text-[18px] font-black text-bone">세로로 돌려 주세요</p>
-        <p className="text-[12px] text-ash">던전 메이커는 세로 화면 전용입니다</p>
+        <p className="text-[18px] font-black text-bone">가로로 돌려 주세요</p>
+        <p className="text-[12px] text-ash">던전 메이커는 가로 화면 전용입니다</p>
       </div>
     </div>
   );

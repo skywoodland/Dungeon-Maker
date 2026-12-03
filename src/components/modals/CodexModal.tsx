@@ -103,7 +103,7 @@ export function CodexModal() {
         {tab === "UNIT" ? (
           <>
             {TIERS.map((tier) => (
-              <div key={tier} className="flex flex-col gap-1.5">
+              <div key={tier} className="grid grid-cols-2 gap-1.5 [&>:first-child]:col-span-2">
                 <SectionTitle>
                   <span className={TIER_STYLE[tier].text}>{TIER_LABEL[tier]}</span>{" "}
                   <span className="font-mono text-ash">
@@ -147,7 +147,7 @@ export function CodexModal() {
                 })}
               </div>
             ))}
-            <div className="flex flex-col gap-1.5">
+            <div className="grid grid-cols-2 gap-1.5 [&>:first-child]:col-span-2">
               <SectionTitle>
                 <span className="text-fuchsia-300">아군 챕터 보스 · X-10 자동 지급</span>
               </SectionTitle>
@@ -177,7 +177,7 @@ export function CodexModal() {
 
         {tab === "TRAP"
           ? CATEGORIES.map((cat) => (
-              <div key={cat} className="flex flex-col gap-1.5">
+              <div key={cat} className="grid grid-cols-2 gap-1.5 [&>:first-child]:col-span-2">
                 <SectionTitle>
                   {TRAP_CATEGORY_LABEL[cat]}{" "}
                   <span className="font-mono text-ash">
@@ -228,7 +228,7 @@ export function CodexModal() {
         {tab === "ADVENTURER" ? (
           <>
             {(["BASIC", "HERO"] as const).map((cls) => (
-              <div key={cls} className="flex flex-col gap-1.5">
+              <div key={cls} className="grid grid-cols-2 gap-1.5 [&>:first-child]:col-span-2">
                 <SectionTitle>{cls === "BASIC" ? "기본 직업" : "영웅 · X-10 보스 데뷔"}</SectionTitle>
                 {ADVENTURER_IDS.filter((id) => ADVENTURERS[id].class === cls).map((id) => {
                   const a = ADVENTURERS[id];

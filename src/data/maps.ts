@@ -2,9 +2,9 @@
  * 5종 챕터 전용 맵 — 타일 없는 자유 배치용 연속 좌표 기하
  * 기준 문서: docs/SPEC_V2.md §3
  *
- * 좌표계: 가상 해상도 360 x 640 (y 아래 방향)
- * - 입구(스폰)는 화면 상단 y=0 에서 열려 있고, 코어는 하단(y ≤ 540)에 있다.
- * - y 540 ~ 640 은 하단 UI(배치 트레이/배속 버튼) 영역으로 비워 둔다.
+ * 좌표계: 가로형 월드 MAP_WIDTH x MAP_HEIGHT (1000 x 400, y 아래 방향)
+ * - 입구(스폰)는 왼쪽 x=0 에서 열려 있고, 코어는 오른쪽 끝에 있다.
+ * - 챕터마다 4가지 구조: 1~3층(A) / 4~6층(B) / 7~9층(C) / 10층 보스(BOSS).
  *
  * 맵은 "조각(piece)" 다각형의 합집합으로 정의한다.
  * - 통로 조각: 꺾인 중심선을 반경 r 로 둥글린 뒤 ±폭/2 오프셋 (곡률 반경 ≥ 폭/2 → 자기 교차 없음)
@@ -15,8 +15,8 @@
  * 모든 맵은 validateMap() 으로 최소 통로 폭 90px 를 수학적으로 검증한다.
  */
 
-import type { ChapterId, MapDef, MapId, Polygon, SpawnPoint, Vec2, WallSegment } from "../types/game";
-import { MIN_CORRIDOR_WIDTH, VIRTUAL_HEIGHT, VIRTUAL_WIDTH } from "./balance";
+import type { ChapterId, MapDef, MapId, MapVariant, Polygon, SpawnPoint, Vec2, WallSegment } from "../types/game";
+import { MIN_CORRIDOR_WIDTH } from "./balance";
 import {
   add,
   closestPointOnSegment,
@@ -38,8 +38,9 @@ import {
   vec,
 } from "../lib/geometry";
 
-/** 하단 UI 영역 시작 y — 맵 기하는 이 위에만 존재한다 */
-export const MAP_BOTTOM_LIMIT = 540;
+/** 가로형 월드 크기 — 모든 맵 기하는 이 안에만 존재한다 */
+export const MAP_WIDTH = 1000;
+export const MAP_HEIGHT = 400;
 
 /* ------------------------------------------------------------------ */
 /* 맵 빌더                                                              */
@@ -129,6 +130,7 @@ function extractWalls(pieces: FloorPiece[]): WallSegment[] {
 interface MapSpec {
   id: MapId;
   chapter: ChapterId;
+  variant: MapVariant;
   name: string;
   description: string;
   pieces: FloorPiece[];
@@ -149,6 +151,9 @@ function buildMap(spec: MapSpec): MapDef {
   return {
     id: spec.id,
     chapter: spec.chapter,
+    variant: spec.variant,
+    width: MAP_WIDTH,
+    height: MAP_HEIGHT,
     name: spec.name,
     description: spec.description,
     floorPolygons: spec.pieces.map((p) => p.polygon.map(round1)),
@@ -159,127 +164,416 @@ function buildMap(spec: MapSpec): MapDef {
   };
 }
 
-const mirrorX = (p: Vec2): Vec2 => vec(VIRTUAL_WIDTH - p.x, p.y);
-
 /* ------------------------------------------------------------------ */
-/* Ch.1 S자 동굴                                                        */
+/* 맵 정의 — 챕터마다 4가지 구조 (1~3층 / 4~6층 / 7~9층 / 10층 보스)          */
 /* ------------------------------------------------------------------ */
 
-const S_CAVE_PATH = [vec(300, 0), vec(300, 108), vec(70, 108), vec(70, 258), vec(290, 258), vec(290, 400), vec(170, 400), vec(170, 535)];
+/** 층 → 맵 구조 */
+export function variantOfFloor(floor: number): MapVariant {
+  if (floor >= 10) return "BOSS";
+  if (floor >= 7) return "C";
+  if (floor >= 4) return "B";
+  return "A";
+}
 
-const S_CAVE = buildMap({
-  id: "s-cave",
-  chapter: 1,
-  name: "S자 동굴",
-  description: "우상단 입구에서 세 번 꺾여 내려오는 구불구불한 외곽 동굴.",
-  pieces: [corridorPiece(S_CAVE_PATH, { width: 100, radius: 60, openStart: true })],
-  routes: [{ spawnId: "north", control: [vec(300, 12), ...S_CAVE_PATH.slice(1, -1), vec(170, 485)], radius: 60 }],
-});
+/** 팔각형 방 (모서리를 깎은 직사각형) */
+function octagon(x0: number, y0: number, x1: number, y1: number, c: number): Polygon {
+  return [vec(x0 + c, y0), vec(x1 - c, y0), vec(x1, y0 + c), vec(x1, y1 - c), vec(x1 - c, y1), vec(x0 + c, y1), vec(x0, y1 - c), vec(x0, y0 + c)];
+}
 
-/* ------------------------------------------------------------------ */
-/* Ch.2 좁은 협곡                                                        */
-/* ------------------------------------------------------------------ */
+/** 챕터 테마 이름 (챕터 탭 · 연출 카드) */
+export const CHAPTER_NAMES: Record<ChapterId, string> = {
+  1: "S자 동굴",
+  2: "좁은 협곡",
+  3: "Y자 갈림길",
+  4: "넓은 대전당",
+  5: "쌍둥이 통로",
+};
 
-const CANYON_PATH = [vec(180, 0), vec(180, 80), vec(110, 165), vec(250, 275), vec(110, 375), vec(180, 438), vec(180, 535)];
+const MAP_SPECS: MapSpec[] = [];
+const add_ = (spec: MapSpec) => MAP_SPECS.push(spec);
 
-const NARROW_CANYON = buildMap({
-  id: "narrow-canyon",
-  chapter: 2,
-  name: "좁은 협곡",
-  description: "폭 94px 의 지그재그 협곡. 좁은 길목이 길게 이어진다.",
-  pieces: [corridorPiece(CANYON_PATH, { width: 94, radius: 54, openStart: true })],
-  routes: [{ spawnId: "north", control: [vec(180, 12), ...CANYON_PATH.slice(1, -1), vec(180, 485)], radius: 54 }],
-});
+/* ---------------------------- Ch.1 S자 동굴 ---------------------------- */
+{
+  // A: 세 번 꺾이는 S자 굴길
+  const P = [vec(0, 90), vec(300, 90), vec(300, 310), vec(640, 310), vec(640, 90), vec(970, 90)];
+  add_({
+    id: "s-cave-a",
+    chapter: 1,
+    variant: "A",
+    name: "외곽 굴길",
+    description: "좌측 입구에서 세 번 꺾여 코어로 이어지는 S자 굴길.",
+    pieces: [corridorPiece(P, { width: 100, radius: 60, openStart: true })],
+    routes: [{ spawnId: "west", control: [vec(12, 90), ...P.slice(1, -1), vec(920, 90)], radius: 60 }],
+  });
+}
+{
+  // B: 위아래로 다섯 번 굽이치는 긴 굴길
+  const P = [vec(0, 70), vec(200, 70), vec(200, 330), vec(420, 330), vec(420, 70), vec(640, 70), vec(640, 330), vec(970, 330)];
+  add_({
+    id: "s-cave-b",
+    chapter: 1,
+    variant: "B",
+    name: "굽이 굴길",
+    description: "위아래로 다섯 번 굽이치는 긴 굴길. 굽이마다 매복할 자리가 있다.",
+    pieces: [corridorPiece(P, { width: 100, radius: 60, openStart: true })],
+    routes: [{ spawnId: "west", control: [vec(12, 70), ...P.slice(1, -1), vec(920, 330)], radius: 60 }],
+  });
+}
+{
+  // C: 굴길 한가운데 넓은 지하 광장
+  const P = [vec(0, 80), vec(250, 80), vec(250, 300), vec(730, 300), vec(730, 90), vec(970, 90)];
+  add_({
+    id: "s-cave-c",
+    chapter: 1,
+    variant: "C",
+    name: "지하 광장",
+    description: "S자 굴길 한가운데 넓은 지하 광장이 열려 있다. 광장에 진을 쳐라.",
+    pieces: [corridorPiece(P, { width: 100, radius: 60, openStart: true }), roomPiece(octagon(350, 150, 630, 385, 50))],
+    routes: [{ spawnId: "west", control: [vec(12, 80), ...P.slice(1, -1), vec(920, 90)], radius: 60 }],
+  });
+}
+{
+  // BOSS: 긴 S자 진입로 끝의 펜리르 소굴
+  const P = [vec(0, 80), vec(360, 80), vec(360, 320), vec(720, 320)];
+  add_({
+    id: "s-cave-boss",
+    chapter: 1,
+    variant: "BOSS",
+    name: "펜리르의 소굴",
+    description: "꺾인 진입로 끝, 펜리르가 잠든 둥근 소굴에 코어가 있다.",
+    pieces: [corridorPiece(P, { width: 100, radius: 60, openStart: true }), roomPiece(octagon(600, 30, 975, 385, 70))],
+    routes: [{ spawnId: "west", control: [vec(12, 80), vec(360, 80), vec(360, 320), vec(720, 320), vec(900, 200)], radius: 60 }],
+  });
+}
 
-/* ------------------------------------------------------------------ */
-/* Ch.3 Y자 갈림길 — 상단 2입구, 중앙 합류                                 */
-/* ------------------------------------------------------------------ */
+/* ---------------------------- Ch.2 좁은 협곡 ---------------------------- */
+{
+  // A: 지그재그 협곡
+  const P = [vec(0, 200), vec(140, 200), vec(300, 80), vec(480, 320), vec(660, 80), vec(820, 200), vec(970, 200)];
+  add_({
+    id: "narrow-canyon-a",
+    chapter: 2,
+    variant: "A",
+    name: "지그재그 협곡",
+    description: "폭 94px 의 지그재그 협곡. 좁은 길목이 길게 이어진다.",
+    pieces: [corridorPiece(P, { width: 94, radius: 54, openStart: true })],
+    routes: [{ spawnId: "west", control: [vec(12, 200), ...P.slice(1, -1), vec(920, 200)], radius: 54 }],
+  });
+}
+{
+  // B: 두 협곡이 합쳐진 뒤 지그재그
+  const U = [vec(0, 62), vec(120, 62), vec(300, 200)];
+  const L = [vec(0, 338), vec(120, 338), vec(300, 200)];
+  const M = [vec(260, 200), vec(400, 200), vec(560, 80), vec(730, 320), vec(850, 200), vec(970, 200)];
+  add_({
+    id: "narrow-canyon-b",
+    chapter: 2,
+    variant: "B",
+    name: "합류 협곡",
+    description: "위아래 두 협곡이 한 줄기로 합쳐진 뒤 다시 지그재그로 꺾인다.",
+    pieces: [
+      corridorPiece(U, { width: 94, radius: 54, openStart: true }),
+      corridorPiece(L, { width: 94, radius: 54, openStart: true }),
+      corridorPiece(M, { width: 100, radius: 54 }),
+    ],
+    routes: [
+      { spawnId: "north-west", control: [vec(12, 62), vec(120, 62), vec(300, 200), ...M.slice(1, -1), vec(920, 200)], radius: 54 },
+      { spawnId: "south-west", control: [vec(12, 338), vec(120, 338), vec(300, 200), ...M.slice(1, -1), vec(920, 200)], radius: 54 },
+    ],
+  });
+}
+{
+  // C: 세 단으로 되돌아 내려가는 절벽길
+  const P = [vec(0, 62), vec(720, 62), vec(860, 200), vec(170, 200), vec(100, 338), vec(970, 338)];
+  add_({
+    id: "narrow-canyon-c",
+    chapter: 2,
+    variant: "C",
+    name: "절벽 잔도",
+    description: "절벽을 따라 세 단으로 되돌아 내려가는 아주 긴 잔도.",
+    pieces: [corridorPiece(P, { width: 94, radius: 54, openStart: true })],
+    routes: [{ spawnId: "west", control: [vec(12, 62), ...P.slice(1, -1), vec(920, 338)], radius: 54 }],
+  });
+}
+{
+  // BOSS: 두 협곡 → 넓은 키메라 둥지
+  const U = [vec(0, 70), vec(260, 70), vec(400, 170), vec(620, 170)];
+  const L = [vec(0, 330), vec(260, 330), vec(400, 230), vec(620, 230)];
+  add_({
+    id: "narrow-canyon-boss",
+    chapter: 2,
+    variant: "BOSS",
+    name: "키메라 둥지",
+    description: "두 협곡이 무너진 절벽 아래 넓은 둥지로 쏟아져 들어온다.",
+    pieces: [
+      corridorPiece(U, { width: 94, radius: 54, openStart: true }),
+      corridorPiece(L, { width: 94, radius: 54, openStart: true }),
+      roomPiece(octagon(580, 40, 975, 360, 80)),
+    ],
+    routes: [
+      { spawnId: "north-west", control: [vec(12, 70), vec(260, 70), vec(400, 170), vec(700, 170), vec(900, 200)], radius: 54 },
+      { spawnId: "south-west", control: [vec(12, 330), vec(260, 330), vec(400, 230), vec(700, 230), vec(900, 200)], radius: 54 },
+    ],
+  });
+}
 
-const Y_BRANCH_LEFT = [vec(60, 0), vec(60, 140), vec(180, 320)];
-const Y_BRANCH_RIGHT = Y_BRANCH_LEFT.map(mirrorX);
+/* ---------------------------- Ch.3 Y자 갈림길 ---------------------------- */
+{
+  // A: 두 입구 → 중앙 합류
+  add_({
+    id: "y-fork-a",
+    chapter: 3,
+    variant: "A",
+    name: "두 갈래 길",
+    description: "위아래 두 입구에서 들어온 통로가 중앙에서 하나로 합류한다.",
+    pieces: [
+      corridorPiece([vec(0, 80), vec(200, 80), vec(440, 200)], { width: 100, radius: 60, openStart: true }),
+      corridorPiece([vec(0, 320), vec(200, 320), vec(440, 200)], { width: 100, radius: 60, openStart: true }),
+      corridorPiece([vec(400, 200), vec(970, 200)], { width: 120, radius: 60 }),
+    ],
+    routes: [
+      { spawnId: "north-west", control: [vec(12, 80), vec(200, 80), vec(440, 200), vec(920, 200)], radius: 60 },
+      { spawnId: "south-west", control: [vec(12, 320), vec(200, 320), vec(440, 200), vec(920, 200)], radius: 60 },
+    ],
+  });
+}
+{
+  // B: 세 입구 → 삼지창 합류
+  add_({
+    id: "y-fork-b",
+    chapter: 3,
+    variant: "B",
+    name: "삼지창 갈림길",
+    description: "세 입구가 삼지창처럼 한 점으로 모인다. 가운데 길이 가장 짧다.",
+    pieces: [
+      corridorPiece([vec(0, 62), vec(240, 62), vec(520, 200)], { width: 96, radius: 60, openStart: true }),
+      corridorPiece([vec(0, 338), vec(240, 338), vec(520, 200)], { width: 96, radius: 60, openStart: true }),
+      corridorPiece([vec(0, 200), vec(970, 200)], { width: 110, radius: 60, openStart: true }),
+    ],
+    routes: [
+      { spawnId: "north-west", control: [vec(12, 62), vec(240, 62), vec(520, 200), vec(920, 200)], radius: 60 },
+      { spawnId: "west", control: [vec(12, 200), vec(920, 200)], radius: 60 },
+      { spawnId: "south-west", control: [vec(12, 338), vec(240, 338), vec(520, 200), vec(920, 200)], radius: 60 },
+    ],
+  });
+}
+{
+  // C: 합류 → 바위섬을 끼고 다시 갈라짐 → 재합류
+  const up = [vec(330, 200), vec(440, 200), vec(520, 85), vec(700, 85), vec(790, 200)];
+  const dn = [vec(330, 200), vec(440, 200), vec(520, 315), vec(700, 315), vec(790, 200)];
+  add_({
+    id: "y-fork-c",
+    chapter: 3,
+    variant: "C",
+    name: "이중 갈림길",
+    description: "합류한 길이 바위섬을 끼고 다시 갈라졌다가 코어 앞에서 만난다.",
+    pieces: [
+      corridorPiece([vec(0, 75), vec(150, 75), vec(340, 200)], { width: 100, radius: 60, openStart: true }),
+      corridorPiece([vec(0, 325), vec(150, 325), vec(340, 200)], { width: 100, radius: 60, openStart: true }),
+      corridorPiece([vec(300, 200), vec(460, 200)], { width: 120, radius: 60 }),
+      corridorPiece(up.slice(1), { width: 100, radius: 60 }),
+      corridorPiece(dn.slice(1), { width: 100, radius: 60 }),
+      corridorPiece([vec(760, 200), vec(970, 200)], { width: 120, radius: 60 }),
+    ],
+    routes: [
+      { spawnId: "north-west", control: [vec(12, 75), vec(150, 75), vec(340, 200), ...up.slice(1), vec(920, 200)], radius: 60 },
+      { spawnId: "south-west", control: [vec(12, 325), vec(150, 325), vec(340, 200), ...dn.slice(1), vec(920, 200)], radius: 60 },
+    ],
+  });
+}
+{
+  // BOSS: 두 갈래 → 대마법사의 원형 제단
+  add_({
+    id: "y-fork-boss",
+    chapter: 3,
+    variant: "BOSS",
+    name: "봉인의 제단",
+    description: "두 갈래 길이 고대 마도 병기가 봉인된 원형 제단으로 모인다.",
+    pieces: [
+      corridorPiece([vec(0, 70), vec(280, 70), vec(560, 170)], { width: 100, radius: 60, openStart: true }),
+      corridorPiece([vec(0, 330), vec(280, 330), vec(560, 230)], { width: 100, radius: 60, openStart: true }),
+      roomPiece(octagon(520, 25, 975, 375, 110)),
+    ],
+    routes: [
+      { spawnId: "north-west", control: [vec(12, 70), vec(280, 70), vec(560, 170), vec(900, 200)], radius: 60 },
+      { spawnId: "south-west", control: [vec(12, 330), vec(280, 330), vec(560, 230), vec(900, 200)], radius: 60 },
+    ],
+  });
+}
 
-const Y_FORK = buildMap({
-  id: "y-fork",
-  chapter: 3,
-  name: "Y자 갈림길",
-  description: "좌우 상단 두 입구에서 내려온 통로가 중앙에서 하나로 합류한다.",
-  pieces: [
-    corridorPiece(Y_BRANCH_LEFT, { width: 100, radius: 60, openStart: true }),
-    corridorPiece(Y_BRANCH_RIGHT, { width: 100, radius: 60, openStart: true }),
-    corridorPiece([vec(180, 270), vec(180, 535)], { width: 120, radius: 60 }),
-  ],
-  routes: [
-    { spawnId: "north-west", control: [vec(60, 12), vec(60, 140), vec(180, 320), vec(180, 485)], radius: 60 },
-    { spawnId: "north-east", control: [vec(300, 12), vec(300, 140), vec(180, 320), vec(180, 485)], radius: 60 },
-  ],
-});
+/* ---------------------------- Ch.4 넓은 대전당 ---------------------------- */
+{
+  // A: 회랑 → 대전당 → 회랑
+  add_({
+    id: "grand-hall-a",
+    chapter: 4,
+    variant: "A",
+    name: "대전당",
+    description: "좁은 회랑을 지나면 폭 540px 의 팔각 대전당이 펼쳐진다.",
+    pieces: [
+      corridorPiece([vec(0, 200), vec(230, 200)], { width: 110, radius: 60, openStart: true }),
+      roomPiece(octagon(200, 30, 720, 370, 60)),
+      corridorPiece([vec(690, 200), vec(970, 200)], { width: 110, radius: 60 }),
+    ],
+    routes: [{ spawnId: "west", control: [vec(12, 200), vec(920, 200)], radius: 60 }],
+  });
+}
+{
+  // B: 두 전당을 잇는 회랑
+  add_({
+    id: "grand-hall-b",
+    chapter: 4,
+    variant: "B",
+    name: "쌍둥이 전당",
+    description: "위쪽 입구로 들어와 두 개의 전당을 차례로 지난다.",
+    pieces: [
+      corridorPiece([vec(0, 120), vec(220, 120)], { width: 110, radius: 60, openStart: true }),
+      roomPiece(octagon(140, 30, 450, 370, 40)),
+      corridorPiece([vec(400, 270), vec(600, 270)], { width: 110, radius: 60 }),
+      roomPiece(octagon(550, 30, 860, 370, 40)),
+      corridorPiece([vec(800, 150), vec(970, 150)], { width: 110, radius: 60 }),
+    ],
+    routes: [{ spawnId: "west", control: [vec(12, 120), vec(220, 120), vec(380, 270), vec(620, 270), vec(780, 150), vec(920, 150)], radius: 60 }],
+  });
+}
+{
+  // C: 전실 → 기둥을 사이에 둔 두 회랑 → 후실
+  add_({
+    id: "grand-hall-c",
+    chapter: 4,
+    variant: "C",
+    name: "열주 회랑",
+    description: "전실에서 거대한 기둥 벽을 사이에 두고 두 회랑으로 갈라진다.",
+    pieces: [
+      corridorPiece([vec(0, 200), vec(180, 200)], { width: 110, radius: 60, openStart: true }),
+      roomPiece(octagon(150, 30, 400, 370, 50)),
+      corridorPiece([vec(310, 100), vec(830, 100)], { width: 130, radius: 60 }),
+      corridorPiece([vec(310, 300), vec(830, 300)], { width: 130, radius: 60 }),
+      roomPiece(octagon(740, 30, 975, 370, 50)),
+    ],
+    routes: [
+      { spawnId: "gate-north", control: [vec(12, 200), vec(230, 200), vec(380, 100), vec(800, 100), vec(910, 200)], radius: 60 },
+      { spawnId: "gate-south", control: [vec(12, 200), vec(230, 200), vec(380, 300), vec(800, 300), vec(910, 200)], radius: 60 },
+    ],
+  });
+}
+{
+  // BOSS: 두 회랑 → 초대형 성당
+  add_({
+    id: "grand-hall-boss",
+    chapter: 4,
+    variant: "BOSS",
+    name: "빛의 대성당",
+    description: "두 회랑이 끝없이 넓은 대성당으로 이어진다. 홀 전체가 전장이다.",
+    pieces: [
+      corridorPiece([vec(0, 80), vec(300, 80)], { width: 110, radius: 60, openStart: true }),
+      corridorPiece([vec(0, 320), vec(300, 320)], { width: 110, radius: 60, openStart: true }),
+      roomPiece(octagon(200, 20, 975, 380, 70)),
+    ],
+    routes: [
+      { spawnId: "north-west", control: [vec(12, 80), vec(300, 80), vec(910, 200)], radius: 60 },
+      { spawnId: "south-west", control: [vec(12, 320), vec(300, 320), vec(910, 200)], radius: 60 },
+    ],
+  });
+}
 
-/* ------------------------------------------------------------------ */
-/* Ch.4 넓은 대전당                                                      */
-/* ------------------------------------------------------------------ */
-
-const GRAND_HALL = buildMap({
-  id: "grand-hall",
-  chapter: 4,
-  name: "넓은 대전당",
-  description: "좁은 회랑을 지나면 폭 312px 의 팔각 대전당이 펼쳐진다.",
-  pieces: [
-    corridorPiece([vec(180, 0), vec(180, 150)], { width: 110, radius: 60, openStart: true }),
-    roomPiece([
-      vec(64, 130),
-      vec(296, 130),
-      vec(336, 170),
-      vec(336, 410),
-      vec(296, 450),
-      vec(64, 450),
-      vec(24, 410),
-      vec(24, 170),
-    ]),
-    corridorPiece([vec(180, 440), vec(180, 535)], { width: 110, radius: 60 }),
-  ],
-  routes: [{ spawnId: "north", control: [vec(180, 12), vec(180, 485)], radius: 60 }],
-});
-
-/* ------------------------------------------------------------------ */
-/* Ch.5 쌍둥이 통로 — 좌우 2통로, 코어 직전 합류                            */
-/* ------------------------------------------------------------------ */
-
-const TWIN_LEFT = [vec(75, 0), vec(75, 360), vec(180, 460)];
-const TWIN_RIGHT = TWIN_LEFT.map(mirrorX);
-
-const TWIN_PASSAGE = buildMap({
-  id: "twin-passage",
-  chapter: 5,
-  name: "쌍둥이 통로",
-  description: "두꺼운 암벽으로 갈라진 좌우 두 통로가 코어 바로 앞에서 합류한다.",
-  pieces: [
-    corridorPiece(TWIN_LEFT, { width: 100, radius: 60, openStart: true }),
-    corridorPiece(TWIN_RIGHT, { width: 100, radius: 60, openStart: true }),
-    corridorPiece([vec(180, 410), vec(180, 535)], { width: 120, radius: 60 }),
-  ],
-  routes: [
-    { spawnId: "west", control: [vec(75, 12), vec(75, 360), vec(180, 460), vec(180, 485)], radius: 40 },
-    { spawnId: "east", control: [vec(285, 12), vec(285, 360), vec(180, 460), vec(180, 485)], radius: 40 },
-  ],
-});
+/* ---------------------------- Ch.5 쌍둥이 통로 ---------------------------- */
+{
+  // A: 좌우 → 위아래 두 통로, 코어 직전 합류
+  const T = [vec(0, 85), vec(680, 85), vec(820, 200)];
+  const B = [vec(0, 315), vec(680, 315), vec(820, 200)];
+  add_({
+    id: "twin-passage-a",
+    chapter: 5,
+    variant: "A",
+    name: "쌍둥이 통로",
+    description: "두꺼운 암벽으로 갈라진 위아래 두 통로가 코어 바로 앞에서 합류한다.",
+    pieces: [
+      corridorPiece(T, { width: 100, radius: 60, openStart: true }),
+      corridorPiece(B, { width: 100, radius: 60, openStart: true }),
+      corridorPiece([vec(780, 200), vec(970, 200)], { width: 120, radius: 60 }),
+    ],
+    routes: [
+      { spawnId: "north-west", control: [vec(12, 85), vec(680, 85), vec(820, 200), vec(920, 200)], radius: 50 },
+      { spawnId: "south-west", control: [vec(12, 315), vec(680, 315), vec(820, 200), vec(920, 200)], radius: 50 },
+    ],
+  });
+}
+{
+  // B: 세 통로
+  add_({
+    id: "twin-passage-b",
+    chapter: 5,
+    variant: "B",
+    name: "세 갈래 통로",
+    description: "나란한 세 통로가 코어 앞에서 한꺼번에 합쳐진다.",
+    pieces: [
+      corridorPiece([vec(0, 60), vec(600, 60), vec(790, 200)], { width: 96, radius: 60, openStart: true }),
+      corridorPiece([vec(0, 340), vec(600, 340), vec(790, 200)], { width: 96, radius: 60, openStart: true }),
+      corridorPiece([vec(0, 200), vec(970, 200)], { width: 100, radius: 60, openStart: true }),
+    ],
+    routes: [
+      { spawnId: "north-west", control: [vec(12, 60), vec(600, 60), vec(790, 200), vec(920, 200)], radius: 50 },
+      { spawnId: "west", control: [vec(12, 200), vec(920, 200)], radius: 50 },
+      { spawnId: "south-west", control: [vec(12, 340), vec(600, 340), vec(790, 200), vec(920, 200)], radius: 50 },
+    ],
+  });
+}
+{
+  // C: 두 통로가 중앙에서 X자로 교차
+  const R1 = [vec(0, 75), vec(250, 75), vec(550, 325), vec(720, 325), vec(830, 200)];
+  const R2 = [vec(0, 325), vec(250, 325), vec(550, 75), vec(720, 75), vec(830, 200)];
+  add_({
+    id: "twin-passage-c",
+    chapter: 5,
+    variant: "C",
+    name: "교차 통로",
+    description: "두 통로가 한가운데서 X자로 엇갈린 뒤 코어 앞에서 다시 만난다.",
+    pieces: [
+      corridorPiece(R1, { width: 100, radius: 60, openStart: true }),
+      corridorPiece(R2, { width: 100, radius: 60, openStart: true }),
+      corridorPiece([vec(790, 200), vec(970, 200)], { width: 120, radius: 60 }),
+    ],
+    routes: [
+      { spawnId: "north-west", control: [vec(12, 75), ...R1.slice(1), vec(920, 200)], radius: 50 },
+      { spawnId: "south-west", control: [vec(12, 325), ...R2.slice(1), vec(920, 200)], radius: 50 },
+    ],
+  });
+}
+{
+  // BOSS: 긴 쌍둥이 통로 → 드래곤 둥지
+  add_({
+    id: "twin-passage-boss",
+    chapter: 5,
+    variant: "BOSS",
+    name: "용의 심장부",
+    description: "긴 쌍둥이 통로 끝, 드래곤이 똬리를 튼 심장부에 코어가 있다.",
+    pieces: [
+      corridorPiece([vec(0, 76), vec(680, 76)], { width: 100, radius: 60, openStart: true }),
+      corridorPiece([vec(0, 324), vec(680, 324)], { width: 100, radius: 60, openStart: true }),
+      roomPiece(octagon(560, 20, 975, 380, 80)),
+    ],
+    routes: [
+      { spawnId: "north-west", control: [vec(12, 76), vec(680, 76), vec(900, 200)], radius: 60 },
+      { spawnId: "south-west", control: [vec(12, 324), vec(680, 324), vec(900, 200)], radius: 60 },
+    ],
+  });
+}
 
 /* ------------------------------------------------------------------ */
 /* 내보내기                                                             */
 /* ------------------------------------------------------------------ */
 
-export const MAPS: Record<MapId, MapDef> = {
-  "s-cave": S_CAVE,
-  "narrow-canyon": NARROW_CANYON,
-  "y-fork": Y_FORK,
-  "grand-hall": GRAND_HALL,
-  "twin-passage": TWIN_PASSAGE,
-};
+export const MAPS: Record<MapId, MapDef> = Object.fromEntries(MAP_SPECS.map((spec) => [spec.id, buildMap(spec)]));
 
 export const MAP_IDS = Object.keys(MAPS) as MapId[];
 
-export function mapForChapter(chapter: ChapterId): MapDef {
-  const map = Object.values(MAPS).find((m) => m.chapter === chapter);
-  if (!map) throw new Error(`No map for chapter ${chapter}`);
+/** 챕터 · 층에 해당하는 맵 (1~3 / 4~6 / 7~9 / 10층 보스) */
+export function mapForStage(chapter: ChapterId, floor: number): MapDef {
+  const variant = variantOfFloor(floor);
+  const map = Object.values(MAPS).find((m) => m.chapter === chapter && m.variant === variant);
+  if (!map) throw new Error(`No map for chapter ${chapter} variant ${variant}`);
   return map;
 }
 
@@ -353,7 +647,7 @@ export function validateMap(map: MapDef): MapValidation {
   map.floorPolygons.forEach((poly, i) => {
     if (!isSimplePolygon(poly)) errors.push(`floorPolygons[${i}] self-intersects`);
     for (const p of poly) {
-      if (p.x < -EPS || p.x > VIRTUAL_WIDTH + EPS || p.y < -EPS || p.y > Math.min(VIRTUAL_HEIGHT, MAP_BOTTOM_LIMIT) + EPS) {
+      if (p.x < -EPS || p.x > map.width + EPS || p.y < -EPS || p.y > map.height + EPS) {
         errors.push(`floorPolygons[${i}] vertex (${p.x},${p.y}) out of bounds`);
         break;
       }

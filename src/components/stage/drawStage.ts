@@ -1,13 +1,12 @@
 /**
  * DungeonStage Canvas 2D 렌더러 — DEPLOY / BATTLE 공용
  *
- * - 월드 좌표 = 가상 좌표계 360 x 640 (맵 기하는 y ≤ 540)
+ * - 월드 좌표 = 가로형 맵 좌표 1000 x 400
  * - 카메라: 캔버스 CSS 영역에 WORLD_VIEW 를 contain 으로 맞추고, 백버퍼는 (뷰포트 scale x devicePixelRatio) 해상도
  * - 정적 지형(암반·통로·벽·경로 힌트)은 오프스크린 캔버스에 1회 렌더 후 매 프레임 drawImage
  */
 
-import { MAP_BOTTOM_LIMIT } from "@/data/maps";
-import { VIRTUAL_WIDTH } from "@/data/balance";
+import { MAP_HEIGHT, MAP_WIDTH } from "@/data/maps";
 import {
   AIR_ELEVATION,
   CORE_RADIUS,
@@ -26,8 +25,8 @@ import { drawSprite } from "./sprites";
 /* 카메라                                                               */
 /* ------------------------------------------------------------------ */
 
-/** 화면에 보여 줄 월드 범위 (하단 UI 예약 영역 y 540~640 은 DOM 도크가 대신한다) */
-export const WORLD_VIEW = { x0: 0, y0: 0, x1: VIRTUAL_WIDTH, y1: MAP_BOTTOM_LIMIT + 8 };
+/** 화면에 보여 줄 월드 범위 (가로형 맵 전체 + 약간의 여백) */
+export const WORLD_VIEW = { x0: -4, y0: -4, x1: MAP_WIDTH + 4, y1: MAP_HEIGHT + 4 };
 
 export interface Camera {
   /** CSS px / world px */
@@ -129,9 +128,11 @@ function renderTerrain(map: MapDef, cam: Camera, bw: number, bh: number): HTMLCa
   ctx.setTransform(k * cam.scale, 0, 0, k * cam.scale, k * cam.offX, k * cam.offY);
   const ext = { x0: -cam.offX / cam.scale, y0: -cam.offY / cam.scale, x1: (cam.cssW - cam.offX) / cam.scale, y1: (cam.cssH - cam.offY) / cam.scale };
 
-  const rand = rng(map.chapter * 7919);
+  let seed = map.chapter * 7919;
+  for (const ch of map.id) seed = (seed * 31 + ch.charCodeAt(0)) >>> 0;
+  const rand = rng(seed);
   // 암반 결 — 어두운 바위 덩어리
-  for (let i = 0; i < 110; i++) {
+  for (let i = 0; i < 200; i++) {
     const x = ext.x0 + rand() * (ext.x1 - ext.x0);
     const y = ext.y0 + rand() * (ext.y1 - ext.y0);
     const r = 6 + rand() * 26;
@@ -140,7 +141,7 @@ function renderTerrain(map: MapDef, cam: Camera, bw: number, bh: number): HTMLCa
     ctx.ellipse(x, y, r, r * (0.5 + rand() * 0.5), rand() * Math.PI, 0, Math.PI * 2);
     ctx.fill();
   }
-  for (let i = 0; i < 600; i++) {
+  for (let i = 0; i < 1100; i++) {
     ctx.fillStyle = rand() < 0.5 ? "rgba(0,0,0,0.35)" : "rgba(120,110,130,0.10)";
     ctx.fillRect(ext.x0 + rand() * (ext.x1 - ext.x0), ext.y0 + rand() * (ext.y1 - ext.y0), 1.2, 1.2);
   }
@@ -149,19 +150,26 @@ function renderTerrain(map: MapDef, cam: Camera, bw: number, bh: number): HTMLCa
   const walls = wallPath(map);
 
   // 통로 바닥
-  const g = ctx.createLinearGradient(0, 0, 0, MAP_BOTTOM_LIMIT);
-  g.addColorStop(0, "#3b2f27");
-  g.addColorStop(0.6, "#352c25");
-  g.addColorStop(1, "#2d2431");
+  const g = ctx.createLinearGradient(0, 0, MAP_WIDTH, 0);
+  if (map.variant === "BOSS") {
+    // 보스 층: 붉게 달아오른 결전장
+    g.addColorStop(0, "#3b2c27");
+    g.addColorStop(0.55, "#43272a");
+    g.addColorStop(1, "#3a1f2a");
+  } else {
+    g.addColorStop(0, "#3b2f27");
+    g.addColorStop(0.6, "#352c25");
+    g.addColorStop(1, "#2d2431");
+  }
   ctx.fillStyle = g;
   ctx.fill(floor, "nonzero");
 
   ctx.save();
   ctx.clip(floor, "nonzero");
   // 자갈 / 균열
-  for (let i = 0; i < 900; i++) {
-    const x = rand() * VIRTUAL_WIDTH;
-    const y = rand() * MAP_BOTTOM_LIMIT;
+  for (let i = 0; i < 1800; i++) {
+    const x = rand() * MAP_WIDTH;
+    const y = rand() * MAP_HEIGHT;
     const r = 0.6 + rand() * 1.8;
     ctx.fillStyle = rand() < 0.6 ? "rgba(0,0,0,0.22)" : "rgba(230,200,160,0.07)";
     ctx.beginPath();
@@ -170,9 +178,9 @@ function renderTerrain(map: MapDef, cam: Camera, bw: number, bh: number): HTMLCa
   }
   ctx.strokeStyle = "rgba(0,0,0,0.25)";
   ctx.lineWidth = 0.7;
-  for (let i = 0; i < 26; i++) {
-    let x = rand() * VIRTUAL_WIDTH;
-    let y = rand() * MAP_BOTTOM_LIMIT;
+  for (let i = 0; i < 60; i++) {
+    let x = rand() * MAP_WIDTH;
+    let y = rand() * MAP_HEIGHT;
     ctx.beginPath();
     ctx.moveTo(x, y);
     for (let j = 0; j < 4; j++) {
@@ -192,11 +200,12 @@ function renderTerrain(map: MapDef, cam: Camera, bw: number, bh: number): HTMLCa
   ctx.stroke(walls);
   // 입구 쪽 붉은 기운
   for (const sp of map.spawnPoints) {
-    const rg = ctx.createRadialGradient(sp.position.x, 0, 4, sp.position.x, 0, 90);
+    const { x: ex, y: ey } = sp.position;
+    const rg = ctx.createRadialGradient(ex, ey, 4, ex, ey, 90);
     rg.addColorStop(0, "rgba(220,60,40,0.35)");
     rg.addColorStop(1, "rgba(220,60,40,0)");
     ctx.fillStyle = rg;
-    ctx.fillRect(sp.position.x - 90, 0, 180, 90);
+    ctx.fillRect(ex - 90, ey - 90, 180, 180);
   }
   // 코어 쪽 보랏빛
   const cg = ctx.createRadialGradient(map.corePoint.x, map.corePoint.y, 4, map.corePoint.x, map.corePoint.y, 80);
@@ -358,7 +367,7 @@ function drawEntrances(ctx: CanvasRenderingContext2D, map: MapDef, t: number) {
     const b = route[Math.min(3, route.length - 1)];
     const ang = Math.atan2(b.y - a.y, b.x - a.x);
     ctx.save();
-    ctx.translate(sp.position.x, 6);
+    ctx.translate(sp.position.x - 6, sp.position.y);
     ctx.rotate(ang - Math.PI / 2);
     for (let i = 0; i < 3; i++) {
       const phase = (t * 1.6 + i / 3) % 1;
@@ -380,10 +389,12 @@ function drawEntrances(ctx: CanvasRenderingContext2D, map: MapDef, t: number) {
     ctx.font = "800 8px system-ui, sans-serif";
     ctx.textAlign = "center";
     ctx.fillStyle = "rgba(0,0,0,0.6)";
-    roundRect(ctx, sp.position.x - 15, 44, 30, 12, 4);
+    const lx = sp.position.x + 62;
+    const ly = sp.position.y;
+    roundRect(ctx, lx - 15, ly - 6, 30, 12, 4);
     ctx.fill();
     ctx.fillStyle = "#ffb4a3";
-    ctx.fillText("입구", sp.position.x, 53);
+    ctx.fillText("입구", lx, ly + 3);
     ctx.restore();
   }
 }

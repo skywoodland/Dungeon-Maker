@@ -145,44 +145,54 @@ export function BarracksScene() {
         style={{ background: "radial-gradient(ellipse at 50% 0%, rgb(110 70 30 / 0.3), transparent 55%), linear-gradient(#0e0c10, #0b0a0d)" }}
       />
 
-      <SceneTopBar title="병영" onBack={() => changeScene("STAGE_SELECT")} right={<OverlayButtons />} />
+      <SceneTopBar
+        title="병영"
+        onBack={() => changeScene("STAGE_SELECT")}
+        right={
+          <>
+            {stageText ? (
+              <span className="rounded-md border border-amber-600/50 bg-amber-950/60 px-2 py-0.5 text-[10px] font-bold text-amber-200">
+                출전 {stageText}
+              </span>
+            ) : null}
+            <CurrencyHud compact />
+            <OverlayButtons />
+          </>
+        }
+      />
 
-      {/* 재화 HUD */}
-      <div className="relative flex shrink-0 items-center justify-between border-b border-stone-800/80 bg-black/40 px-3 py-2">
-        <CurrencyHud />
-        {stageText ? (
-          <span className="rounded-md border border-amber-600/50 bg-amber-950/60 px-2 py-0.5 text-[10px] font-bold text-amber-200">
-            출전 {stageText}
-          </span>
-        ) : null}
-      </div>
+      <div className="relative flex min-h-0 flex-1 gap-2.5 px-2.5 pt-2 pb-2.5">
+        {/* 왼쪽: 탭 + 출전 버튼 */}
+        <div className="flex w-[150px] shrink-0 flex-col gap-2">
+          <Segmented<Tab>
+            value={tab}
+            onChange={setTab}
+            options={[
+              { value: "UNIT", label: <TabLabel text="유닛" count={unitCount} /> },
+              { value: "TRAP", label: <TabLabel text="함정" count={trapCount} /> },
+            ]}
+          />
+          <p className="px-0.5 text-[9.5px] leading-snug text-ash">
+            {tab === "UNIT"
+              ? "하위 유닛을 Lv.10까지 키우면 상위 개체가 새로 해금됩니다. 같은 등급은 가장 낮은 레벨부터 강화합니다."
+              : "함정은 해금한 종류 수만큼 강화 한도가 오릅니다. 8종 모두 해금하면 Lv.10까지."}
+          </p>
+          {selectedStage ? (
+            <GameButton variant="primary" className="mt-auto h-[54px] w-full flex-col gap-0 text-[14px] leading-tight" onClick={() => changeScene("DEPLOY")}>
+              <span className="flex items-center gap-1">
+                {stageText} 배치로 <ArrowRight className="size-4" />
+              </span>
+            </GameButton>
+          ) : (
+            <GameButton variant="primary" className="mt-auto h-[54px] w-full text-[14px]" onClick={() => changeScene("STAGE_SELECT")}>
+              스테이지 선택 <ArrowRight className="size-4" />
+            </GameButton>
+          )}
+        </div>
 
-      <div className="relative shrink-0 px-3 pt-2.5">
-        <Segmented<Tab>
-          value={tab}
-          onChange={setTab}
-          options={[
-            { value: "UNIT", label: <TabLabel text="유닛" count={unitCount} /> },
-            { value: "TRAP", label: <TabLabel text="함정" count={trapCount} /> },
-          ]}
-        />
-      </div>
-
-      <div className="game-scroll relative flex-1 px-3 pt-2 pb-3">
-        {tab === "UNIT" ? <UnitTree onOpen={setUnitSheet} /> : <TrapList onResult={toast.show} />}
-      </div>
-
-      {/* 하단 액션 */}
-      <div className="relative shrink-0 border-t border-amber-900/40 bg-gradient-to-t from-black to-black/60 px-3 pt-2.5 pb-3">
-        {selectedStage ? (
-          <GameButton variant="primary" className="h-[50px] w-full text-[16px]" onClick={() => changeScene("DEPLOY")}>
-            {stageText} 배치로 <ArrowRight className="size-5" />
-          </GameButton>
-        ) : (
-          <GameButton variant="primary" className="h-[50px] w-full text-[16px]" onClick={() => changeScene("STAGE_SELECT")}>
-            스테이지 선택 <ArrowRight className="size-5" />
-          </GameButton>
-        )}
+        <div className="game-scroll relative min-w-0 flex-1 pr-0.5">
+          {tab === "UNIT" ? <UnitTree onOpen={setUnitSheet} /> : <TrapList onResult={toast.show} />}
+        </div>
       </div>
 
       {unitSheet ? <UnitSheet id={unitSheet} onClose={() => setUnitSheet(null)} onResult={toast.show} /> : null}
@@ -228,7 +238,7 @@ function ProgressLink({ from, to }: { from: MonsterId; to: MonsterId }) {
   return (
     <div className="relative -mx-2 mb-4 flex flex-1 flex-col items-center">
       <span className={cx("mb-0.5 font-mono text-[9px] font-bold", unlocked ? toTier.text : "text-ash")}>
-        {unlocked ? "해금" : lv === undefined ? "—" : `해금까지 Lv.${lv}/${UNLOCK_LEVEL}`}
+        {unlocked ? "해금" : lv === undefined ? "—" : `Lv.${lv}/${UNLOCK_LEVEL}`}
       </span>
       <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-black/80 shadow-[inset_0_1px_2px_black]">
         <div
@@ -246,11 +256,14 @@ function UnitTree({ onOpen }: { onOpen: (id: MonsterId) => void }) {
   const awakened = useGameStore((s) => s.awakenedUnits);
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex justify-between px-3 text-[9px] font-extrabold tracking-widest">
-        <span className={TIER_STYLE.COMMON.text}>일반</span>
-        <span className={TIER_STYLE.ADVANCED.text}>고급</span>
-        <span className={TIER_STYLE.RARE.text}>희귀</span>
-      </div>
+      <div className="grid grid-cols-2 gap-2">
+      {[0, 1].map((k) => (
+        <div key={k} className="flex justify-between px-3 text-[9px] font-extrabold tracking-widest">
+          <span className={TIER_STYLE.COMMON.text}>일반</span>
+          <span className={TIER_STYLE.ADVANCED.text}>고급</span>
+          <span className={TIER_STYLE.RARE.text}>희귀</span>
+        </div>
+      ))}
       {LINEAGES.map((chain) => (
         <div key={chain[0]} className="flex items-center rounded-xl border border-stone-800 bg-black/35 px-1.5 pt-2 pb-1.5">
           {chain.map((id, i) => (
@@ -261,6 +274,7 @@ function UnitTree({ onOpen }: { onOpen: (id: MonsterId) => void }) {
           ))}
         </div>
       ))}
+      </div>
 
       {/* 정예 */}
       <div className="mt-1 flex items-center gap-2">
@@ -562,7 +576,7 @@ function TrapList({ onResult }: { onResult: (t: string) => void }) {
               </span>
               <span className="text-[9.5px] text-ash">{TRAP_CATEGORY_DESC[cat]}</span>
             </div>
-            <div className="grid grid-cols-2 gap-1.5">
+            <div className="grid grid-cols-3 gap-1.5">
               {ids.map((id) => (
                 <TrapCard key={id} id={id} onResult={onResult} />
               ))}
