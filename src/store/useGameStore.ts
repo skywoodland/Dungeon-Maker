@@ -12,7 +12,6 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
 import {
-  MAX_LEVEL,
   MONSTERS,
   MONSTER_IDS,
   SCENE_FADE_SEC,
@@ -27,6 +26,7 @@ import {
   type Reward,
   type UpgradeCost,
 } from "../data/balance";
+import { starChecks, starCount, trapStartLevel, trapUpgradeBlock, unitUpgradeBlock, type StarCheck, type UpgradeBlock } from "../data/progression";
 import {
   battleReportFor,
   isMonsterConditionMet,
@@ -107,6 +107,8 @@ export type UnlockNotice =
 export type ActionFailReason =
   | "LOCKED"
   | "MAX_LEVEL"
+  | "TIER_BALANCE"
+  | "TRAP_CAP"
   | "NOT_ENOUGH_GOLD"
   | "NOT_ENOUGH_MAGIC_STONE"
   | "NO_STAGE"
@@ -145,6 +147,10 @@ export interface StageOutcome {
   progressRatio?: number;
   /** 1~9층 승리 시 RESULT 상단 1줄 전황 */
   battleReport?: string;
+  /** 승리 시 이번 별점 / 조건 / 이전 최고 */
+  stars?: number;
+  starChecks?: StarCheck[];
+  prevStars?: number;
   unlocked: UnlockNotice[];
 }
 
@@ -201,7 +207,7 @@ export interface GameState extends SaveFields {
 
   /* 스테이지 */
   selectStage: (stage: StageRef) => boolean;
-  completeStage: (stage?: StageRef) => ActionResult<StageOutcome>;
+  completeStage: (stage?: StageRef, stats?: { leaks: number; leftover: number }) => ActionResult<StageOutcome>;
   failStage: (progressRatio: number, stage?: StageRef) => ActionResult<StageOutcome>;
 
   /* 알림 큐 */
@@ -270,11 +276,16 @@ function syncUnlocks(save: SaveFields): { unitLevels: SaveData["unitLevels"]; tr
   for (const id of TRAP_IDS) {
     if (trapLevels[id] !== undefined) continue;
     if (isTrapConditionMet(save, id)) {
-      trapLevels[id] = 1;
+      // 해금될 때마다 강화 한도 +1 — 새 함정은 해금 직전 한도 레벨로 지급 (SPEC §4.5.2)
+      trapLevels[id] = trapStartLevel(trapLevels);
       notices.push({ kind: "TRAP", id });
     }
   }
   return { unitLevels, trapLevels, notices };
+}
+
+function blockReason(b: UpgradeBlock): ActionFailReason {
+  return b.reason;
 }
 
 function clampRatio(v: number): number {
@@ -379,7 +390,9 @@ export const useGameStore = create<GameState>()(
             Object.keys(s.stageRecords).length > 0 ||
             s.gold > 0 ||
             s.magicStone > 0 ||
-            Object.values(s.unitLevels).some((lv) => (lv ?? 0) > 1)
+            Object.values(s.unitLevels).some((lv) => (lv ?? 0) > 1) ||
+            Object.values(s.trapLevels).some((lv) => (lv ?? 0) > 1) ||
+            Object.values(s.lastDeployments).some((d) => (d?.length ?? 0) > 0)
           );
         },
 
@@ -426,8 +439,10 @@ export const useGameStore = create<GameState>()(
           const lv = s.unitLevels[id];
           if (lv === undefined) return { ok: false, reason: "LOCKED" };
           const def = MONSTERS[id];
+          const block = unitUpgradeBlock(s.unitLevels, id);
+          if (block) return { ok: false, reason: blockReason(block) };
           const cost = unitUpgradeCost(def.tier, lv);
-          if (!cost || lv >= MAX_LEVEL) return { ok: false, reason: "MAX_LEVEL" };
+          if (!cost) return { ok: false, reason: "MAX_LEVEL" };
           const fail = payCost(cost);
           if (fail) return { ok: false, reason: fail };
 
@@ -465,8 +480,10 @@ export const useGameStore = create<GameState>()(
           const s = get();
           const lv = s.trapLevels[id];
           if (lv === undefined) return { ok: false, reason: "LOCKED" };
+          const block = trapUpgradeBlock(s.trapLevels, id);
+          if (block) return { ok: false, reason: blockReason(block) };
           const cost = trapUpgradeCost(lv);
-          if (!cost || lv >= MAX_LEVEL) return { ok: false, reason: "MAX_LEVEL" };
+          if (!cost) return { ok: false, reason: "MAX_LEVEL" };
           const fail = payCost(cost);
           if (fail) return { ok: false, reason: fail };
           const newLevel = lv + 1;
@@ -487,7 +504,7 @@ export const useGameStore = create<GameState>()(
           return true;
         },
 
-        completeStage: (stageArg) => {
+        completeStage: (stageArg, stats) => {
           const stage = resolveStage(stageArg);
           if (!stage) return { ok: false, reason: "NO_STAGE" };
           const s = get();
@@ -502,12 +519,15 @@ export const useGameStore = create<GameState>()(
 
           const now = new Date().toISOString();
           const prev = s.stageRecords[key];
+          const starInput = { difficulty, leaks: stats?.leaks ?? 0, leftover: stats?.leftover ?? 0 };
+          const stars = stats ? starCount(starInput) : 1;
           const stageRecords = {
             ...s.stageRecords,
             [key]: {
               cleared: true,
               clearCount: (prev?.clearCount ?? 0) + 1,
               firstClearedAt: prev?.firstClearedAt ?? now,
+              stars: Math.max(prev?.stars ?? 0, stars),
             },
           };
 
@@ -530,6 +550,9 @@ export const useGameStore = create<GameState>()(
             multiplier,
             reward,
             battleReport: battleReportFor(index),
+            stars,
+            starChecks: starChecks(starInput),
+            prevStars: prev?.stars ?? 0,
             unlocked,
           };
 
@@ -560,7 +583,7 @@ export const useGameStore = create<GameState>()(
             firstClear: false,
             waveClearRatio: ratio,
           };
-          // 진행률 x 1배수 보상(고급은 1.8배 반복 보상) x 50%
+          // 쌓인 보상(전원 처치한 웨이브 몫) x 70% — 난이도 무관
           const reward = stageReward(rewardInput);
           const outcome: StageOutcome = {
             stage: { ...stage },

@@ -53,9 +53,24 @@ async function main() {
     assert.equal(S().magicStone, 0);
   });
 
-  await test("일반 Lv.10 도달 → 대응 고급 유닛 즉시 해금 + 알림 큐", () => {
+  const COMMONS = ["mud-golem", "goblin", "skeleton", "spider", "bat"] as const;
+  /** 같은 등급 균형 규칙 때문에 일반 5종을 lv 까지 고르게 올린다 */
+  const raiseCommons = (lv: number, except?: string) => {
+    for (let l = 1; l < lv; l++) for (const id of COMMONS) if (id !== except) assert.equal(S().upgradeUnit(id).ok, true, `${id} Lv.${l + 1}`);
+  };
+
+  await test("같은 등급 균형: 가장 낮은 레벨 유닛만 강화 가능", () => {
     give(1e6, 1e6);
-    for (let lv = 1; lv <= 8; lv++) assert.equal(S().upgradeUnit("mud-golem").ok, true);
+    assert.equal(S().upgradeUnit("goblin").ok, true);
+    const r = S().upgradeUnit("goblin");
+    assert.ok(!r.ok && r.reason === "TIER_BALANCE");
+    for (const id of COMMONS) if (id !== "goblin") assert.equal(S().upgradeUnit(id).ok, true);
+    assert.equal(S().upgradeUnit("goblin").ok, true, "모두 Lv.2 → 다시 강화 가능");
+  });
+
+  await test("일반 Lv.10 도달 → 대응 고급 유닛 즉시 해금 + 알림 큐", () => {
+    give(1e7, 1e7);
+    raiseCommons(9);
     assert.equal(S().unitLevels["stone-golem"], undefined, "Lv.9 에서는 미해금");
     const r = S().upgradeUnit("mud-golem");
     assert.ok(r.ok && r.newLevel === 10);
@@ -65,10 +80,10 @@ async function main() {
     assert.equal(S().unitLevels["iron-golem"], undefined);
   });
 
-  await test("고급 Lv.10 도달 → 희귀 해금, 정예 Lv.10 → 각성", () => {
-    give(1e7, 1e7);
-    for (let i = 0; i < 9; i++) S().upgradeUnit("goblin");
-    for (let i = 0; i < 8; i++) S().upgradeUnit("hobgoblin");
+  await test("고급 Lv.10 도달 → 희귀 해금, 정예 Lv.10 → 각성 (정예 최대 Lv.20)", () => {
+    give(1e9, 1e9);
+    store.setState({ unitLevels: { ...S().unitLevels, "mud-golem": 10, goblin: 10, skeleton: 10, spider: 10, bat: 10, hobgoblin: 1 } });
+    for (let i = 0; i < 8; i++) assert.equal(S().upgradeUnit("hobgoblin").ok, true, "해금된 고급이 홉고블린뿐");
     assert.equal(S().unitLevels.troll, undefined, "고급 Lv.9 에서는 미해금");
     S().upgradeUnit("hobgoblin");
     assert.equal(S().unitLevels.troll, 1);
@@ -76,6 +91,10 @@ async function main() {
     S().upgradeUnit("dullahan");
     assert.deepEqual(S().awakenedUnits, ["dullahan"]);
     assert.deepEqual(S().newlyUnlocked.at(-1), { kind: "AWAKENING", id: "dullahan" });
+    for (let i = 10; i < 20; i++) assert.equal(S().upgradeUnit("dullahan").ok, true, `정예 Lv.${i + 1}`);
+    assert.equal(S().unitLevels.dullahan, 20);
+    assert.deepEqual(S().upgradeUnit("dullahan"), { ok: false, reason: "MAX_LEVEL" });
+    assert.deepEqual(S().upgradeUnit("mud-golem"), { ok: false, reason: "MAX_LEVEL" }, "일반은 Lv.10 최대");
   });
 
   await test("강화: 골드·마력석 차감, 부족/최대 레벨/미해금 거부", () => {
@@ -86,21 +105,38 @@ async function main() {
     assert.equal(S().gold, 0);
     assert.equal(S().magicStone, 0);
     assert.deepEqual(S().upgradeUnit("troll"), { ok: false, reason: "LOCKED" });
+  });
+
+  await test("함정 강화 한도 = 해금 수, 새 함정은 직전 한도 레벨, 8종 해금 시 Lv.10", () => {
     give(1e9, 1e9);
-    for (let i = 0; i < 20; i++) S().upgradeTrap("mine");
-    assert.equal(S().trapLevels.mine, 10);
+    assert.equal(S().upgradeTrap("mine").ok, true);
+    assert.deepEqual(S().upgradeTrap("mine"), { ok: false, reason: "TRAP_CAP" });
+    assert.ok(!S().upgradeTrap("mine").ok);
+    assert.equal(S().upgradeTrap("arrow-turret").ok, true);
+    clearNormal(1, 2); // 3층 개방 → 가시 바닥 해금
+    assert.equal(S().trapLevels["spike-floor"], 2, "해금 직전 한도 Lv.2");
+    assert.equal(S().upgradeTrap("spike-floor").ok, true, "한도 Lv.3 개방");
+    assert.deepEqual(S().upgradeTrap("spike-floor"), { ok: false, reason: "TRAP_CAP" });
+    assert.equal(S().upgradeTrap("mine").ok, true);
+    const blocked = S().upgradeTrap("mine");
+    assert.ok(!blocked.ok);
+    assert.equal(S().upgradeTrap("arrow-turret").ok, true);
+    store.setState({ trapLevels: { "arrow-turret": 9, mine: 9, "spike-floor": 9, "poison-gas": 9, "flame-turret": 9, "lightning-trap": 9, "fire-tripwire": 9, "crusher-wall": 9 } });
+    assert.equal(S().upgradeTrap("mine").ok, true, "8종 해금 → 한도 Lv.10");
     assert.deepEqual(S().upgradeTrap("mine"), { ok: false, reason: "MAX_LEVEL" });
   });
 
-  await test("completeStage 보상: 일반 최초 2배 / 재클리어 1배", () => {
+  await test("completeStage 보상: 최초 2.5배 / 재클리어 1배, 별점 최고 기록", () => {
     const b = baseReward(1);
-    const first = S().completeStage({ difficulty: "NORMAL", index: 1 });
-    assert.ok(first.ok && first.firstClear && first.multiplier === 2);
-    assert.equal(S().gold, b.gold * 2);
-    const again = S().completeStage({ difficulty: "NORMAL", index: 1 });
-    assert.ok(again.ok && !again.firstClear && again.multiplier === 1);
-    assert.equal(S().gold, b.gold * 3);
-    assert.equal(S().stageRecords["NORMAL-1"]?.clearCount, 2);
+    const first = S().completeStage({ difficulty: "NORMAL", index: 1 }, { leaks: 1, leftover: 0 });
+    assert.ok(first.ok && first.firstClear && first.multiplier === 2.5 && first.stars === 1);
+    assert.equal(S().gold, Math.round(b.gold * 2.5));
+    const again = S().completeStage({ difficulty: "NORMAL", index: 1 }, { leaks: 0, leftover: 2 });
+    assert.ok(again.ok && !again.firstClear && again.multiplier === 1 && again.stars === 3);
+    assert.equal(S().gold, Math.round(b.gold * 2.5) + b.gold);
+    S().completeStage({ difficulty: "NORMAL", index: 1 }, { leaks: 0, leftover: 0 });
+    assert.equal(S().stageRecords["NORMAL-1"]?.clearCount, 3);
+    assert.equal(S().stageRecords["NORMAL-1"]?.stars, 3, "최고 별점 유지");
   });
 
   await test("잠긴 스테이지는 클리어 불가", () => {
@@ -114,9 +150,9 @@ async function main() {
     const r = S().completeStage({ difficulty: "NORMAL", index: 2 }); // 3층 개방
     assert.ok(r.ok && r.unlocked.some((u) => u.kind === "TRAP" && u.id === "spike-floor"));
     clearNormal(3, 31);
-    for (const t of ["spike-floor", "poison-gas", "flame-turret", "lightning-trap", "fire-tripwire", "crusher-wall"] as const) {
-      assert.equal(S().trapLevels[t], 1, t);
-    }
+    ["spike-floor", "poison-gas", "flame-turret", "lightning-trap", "fire-tripwire", "crusher-wall"].forEach((t, i) => {
+      assert.equal(S().trapLevels[t as keyof ReturnType<typeof S>["trapLevels"]], i + 2, `${t} 시작 레벨`);
+    });
   });
 
   await test("일반 X-10 → 고급 X 챕터 + 다음 일반 챕터 개방", () => {
@@ -130,14 +166,14 @@ async function main() {
     assert.equal(S().selectStage({ difficulty: "ADVANCED", index: 11 }), false);
   });
 
-  await test("고급 보상: 최초 3.6배 / 재클리어 1.8배", () => {
+  await test("고급 보상: 일반과 동일 (최초 2.5배 / 재클리어 1배)", () => {
     clearNormal(1, 10);
     const g0 = S().gold;
     const a = S().completeStage({ difficulty: "ADVANCED", index: 1 });
-    assert.ok(a.ok && a.multiplier === 3.6);
-    assert.equal(S().gold - g0, Math.round(baseReward(1).gold * 3.6));
+    assert.ok(a.ok && a.multiplier === 2.5);
+    assert.equal(S().gold - g0, Math.round(baseReward(1).gold * 2.5));
     const b = S().completeStage({ difficulty: "ADVANCED", index: 1 });
-    assert.ok(b.ok && b.multiplier === 1.8);
+    assert.ok(b.ok && b.multiplier === 1);
   });
 
   await test("고급 1-10 → 듀라한, 2-10 → 뱀파이어, 3-10 → 발록 해금", () => {
@@ -155,14 +191,14 @@ async function main() {
     assert.equal(S().unitLevels.balrog, 1);
   });
 
-  await test("failStage: 진행률 x 1배수 x 50%, selectedStage 사용", () => {
+  await test("failStage: 처치 웨이브 비율 x 1배수 x 70%, selectedStage 사용", () => {
     assert.deepEqual(S().failStage(0.5), { ok: false, reason: "NO_STAGE" });
     S().selectStage({ difficulty: "NORMAL", index: 1 });
     const r = S().failStage(0.6);
     const b = baseReward(1);
     assert.ok(r.ok && !r.victory);
-    assert.equal(S().gold, Math.round(b.gold * 0.6 * 0.5));
-    assert.equal(S().magicStone, Math.round(b.magicStone * 0.6 * 0.5));
+    assert.equal(S().gold, Math.round(b.gold * 0.6 * 0.7));
+    assert.equal(S().magicStone, Math.round(b.magicStone * 0.6 * 0.7));
     assert.equal(S().stageRecords["NORMAL-1"], undefined, "패배는 클리어 기록 없음");
   });
 

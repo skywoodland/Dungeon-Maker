@@ -429,6 +429,42 @@ export function quotaUsage(placements: readonly Placement[]): Record<QuotaGroup,
 }
 
 /* ------------------------------------------------------------------ */
+/* 골고루 배치 규칙 (SPEC §5.1)                                          */
+/* ------------------------------------------------------------------ */
+
+/** 같은 그룹(함정 / 등급) 안에서 한 종류는 '가장 적게 놓인 종류 수 + 2' 까지만 */
+export const DIVERSITY_MARGIN = 2;
+
+/** 종류별 개수 (살아 있는 배치만 넘긴다 — 죽은 개체는 세지 않는다) */
+export function countByKey(placements: readonly Placement[]): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const p of placements) {
+    const k = refKey(p.ref);
+    m.set(k, (m.get(k) ?? 0) + 1);
+  }
+  return m;
+}
+
+/**
+ * key 를 하나 더 놓았을 때 규칙을 지키는지.
+ * groupKeys: 같은 그룹에서 배치 가능한(해금된) 종류 전체. 보스 그룹은 규칙 없음.
+ */
+export function diversityAllows(key: string, groupKeys: readonly string[], counts: ReadonlyMap<string, number>): boolean {
+  if (groupKeys.length <= 1 || !groupKeys.includes(key)) return true;
+  const after = (counts.get(key) ?? 0) + 1;
+  let min = Infinity;
+  for (const k of groupKeys) min = Math.min(min, k === key ? after : (counts.get(k) ?? 0));
+  return after <= min + DIVERSITY_MARGIN;
+}
+
+/** 지금 그룹 상태에서 key 를 최대 몇 기까지 둘 수 있는지 (안내용) */
+export function diversityCap(key: string, groupKeys: readonly string[], counts: ReadonlyMap<string, number>): number {
+  let min = Infinity;
+  for (const k of groupKeys) if (k !== key) min = Math.min(min, counts.get(k) ?? 0);
+  return min === Infinity ? Infinity : min + DIVERSITY_MARGIN;
+}
+
+/* ------------------------------------------------------------------ */
 /* 세이브 변환                                                          */
 /* ------------------------------------------------------------------ */
 
@@ -465,19 +501,31 @@ export function restorePlacements(
   quota: DeployQuota,
   isAvailable: (ref: PlaceableRef) => boolean,
   makeUid: () => string,
+  groupKeys?: (group: QuotaGroup) => readonly string[],
 ): Placement[] {
   const out: Placement[] = [];
   const used = quotaUsage(out);
-  for (const e of entities) {
-    const ref = refOfEntity(e);
-    if (!isAvailable(ref)) continue;
-    const spec = specOf(ref);
-    if (used[spec.group] >= quotaLimit(quota, spec.group)) continue;
-    // 벽 부착 개체는 저장된 중심이 벽에서 inset 만큼 들어와 있으므로 그대로 넣으면 같은 벽에 다시 스냅된다
-    const pv = previewPlacement(map, spec, e.position, out);
-    if (!pv.valid) continue;
-    used[spec.group]++;
-    out.push({ uid: makeUid(), ref, position: pv.position, rotation: pv.rotation, mode: pv.mode, spanEnd: pv.spanEnd });
+  // 골고루 배치 규칙에 막힌 개체는 뒤로 미뤄 다른 종류가 들어온 뒤 다시 시도한다
+  let pending = [...entities];
+  for (let pass = 0; pass < 4 && pending.length; pass++) {
+    const deferred: PlacedEntity[] = [];
+    for (const e of pending) {
+      const ref = refOfEntity(e);
+      if (!isAvailable(ref)) continue;
+      const spec = specOf(ref);
+      if (used[spec.group] >= quotaLimit(quota, spec.group)) continue;
+      if (groupKeys && spec.group !== "boss" && !diversityAllows(spec.key, groupKeys(spec.group), countByKey(out))) {
+        deferred.push(e);
+        continue;
+      }
+      // 벽 부착 개체는 저장된 중심이 벽에서 inset 만큼 들어와 있으므로 그대로 넣으면 같은 벽에 다시 스냅된다
+      const pv = previewPlacement(map, spec, e.position, out);
+      if (!pv.valid) continue;
+      used[spec.group]++;
+      out.push({ uid: makeUid(), ref, position: pv.position, rotation: pv.rotation, mode: pv.mode, spanEnd: pv.spanEnd });
+    }
+    if (deferred.length === pending.length) break;
+    pending = deferred;
   }
   return out;
 }

@@ -13,9 +13,39 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
+const SITE_URL = "https://dungeon-maker-mu.vercel.app";
+const DESCRIPTION = "모험가를 심층으로 유인해 코어를 지켜라 — 모바일 세로형 자유 배치 성장형 던전 디펜스";
+
 export const metadata: Metadata = {
+  metadataBase: new URL(SITE_URL),
   title: "던전 메이커",
-  description: "모바일 세로형 자유 배치 성장형 던전 디펜스",
+  description: DESCRIPTION,
+  applicationName: "던전 메이커",
+  appleWebApp: { capable: true, title: "던전 메이커", statusBarStyle: "black-translucent" },
+  formatDetection: { telephone: false },
+  icons: {
+    icon: [
+      { url: "/favicon.ico", sizes: "any" },
+      { url: "/icons/favicon-32.png", sizes: "32x32", type: "image/png" },
+      { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
+    ],
+    apple: [{ url: "/icons/apple-touch-icon.png", sizes: "180x180" }],
+  },
+  openGraph: {
+    type: "website",
+    url: "/",
+    siteName: "던전 메이커",
+    title: "던전 메이커",
+    description: DESCRIPTION,
+    locale: "ko_KR",
+    images: [{ url: "/og.jpg", width: 1200, height: 630, alt: "던전 메이커" }],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "던전 메이커",
+    description: DESCRIPTION,
+    images: ["/og.jpg"],
+  },
 };
 
 export const viewport: Viewport = {

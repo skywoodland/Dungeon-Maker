@@ -297,3 +297,25 @@ export function StatRow({ label, value, next }: { label: string; value: ReactNod
     </div>
   );
 }
+
+/* ------------------------------------------------------------------ */
+/* 별점                                                                 */
+/* ------------------------------------------------------------------ */
+
+export function Stars({ count, max = 3, size = 12, className }: { count: number; max?: number; size?: number; className?: string }) {
+  return (
+    <span className={cx("inline-flex items-center gap-px", className)} aria-label={`별 ${count}개`}>
+      {Array.from({ length: max }, (_, i) => i).map((i) => (
+        <svg key={i} viewBox="0 0 24 24" width={size} height={size} aria-hidden>
+          <path
+            d="M12 2.6l2.9 6 6.5.8-4.8 4.5 1.2 6.5L12 17.3l-5.8 3.1 1.2-6.5L2.6 9.4l6.5-.8z"
+            fill={i < count ? "#fbbf24" : "rgb(41 37 36 / 0.9)"}
+            stroke={i < count ? "#b45309" : "#57534e"}
+            strokeWidth="1.4"
+            strokeLinejoin="round"
+          />
+        </svg>
+      ))}
+    </span>
+  );
+}

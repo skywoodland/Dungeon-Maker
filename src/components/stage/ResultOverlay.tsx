@@ -4,7 +4,7 @@
  * RESULT 씬 — 전투 종료 시점의 Canvas 위에 어두운 막을 깔고 중앙 팝업으로 정산한다. (SPEC §1.2, §2.3, §4.4)
  *
  * ┌ 상단: 승리/패배 배너 + (1~9층 승리) 1줄 후퇴·심층 유인 전황 보고
- * ├ 중단: 처치 수 · 피해량 MVP · 획득 골드/마력석 + 배수 뱃지(최초 2배 / 고급 1.8배 / 패배 50%)
+ * ├ 중단: 별점(승리) · 처치 수 · 피해량 MVP · 획득 골드/마력석 + 배수 뱃지(최초 2.5배 / 반복 1배 / 패배 70%)
  * ├ 해금: 이번 전투·강화로 새로 열린 함정 / 고급 난이도 / 정예 유닛 → 황금 배너
  * └ 하단: [강화하러 가기(병영)] [재도전(배치 유지)] [다음 스테이지](승리) [스테이지 선택]
  */
@@ -18,7 +18,7 @@ import { playSfx } from "@/engine/sound";
 import { useGameStore, type BattleSummary, type StageOutcome, type UnlockNotice } from "@/store/useGameStore";
 
 import { StoryCardModal } from "../modals/StoryCardModal";
-import { CurrencyPill, GameButton, cx, fmt } from "../ui/GameUI";
+import { CurrencyPill, GameButton, Stars, cx, fmt } from "../ui/GameUI";
 import { stageLabel } from "../ui/labels";
 import { SpriteToken } from "../ui/SpriteToken";
 import type { SpriteId } from "./sprites";
@@ -57,7 +57,7 @@ function bannerOf(n: UnlockNotice): UnlockBanner | null {
       if (floorOf(index) !== 1) return null;
       const ch = chapterOf(index);
       if (difficulty === "ADVANCED") {
-        return { key: `S:${n.key}`, tag: "고급 난이도", title: `고급 ${ch}-1 ~ ${ch}-10 개방`, sub: "적 x2.1 · 아군 보스 x1.8 · 보상 x1.8 (최초 x3.6)", sprite: ALLY_BOSSES_BY_CH[ch] };
+        return { key: `S:${n.key}`, tag: "고급 난이도", title: `고급 ${ch}-1 ~ ${ch}-10 개방`, sub: "적 x2.1 · 아군 보스 x1.8 · 코어 1 (1명 통과 시 함락)", sprite: ALLY_BOSSES_BY_CH[ch] };
       }
       return { key: `S:${n.key}`, tag: "다음 챕터", title: `Ch.${ch} 개방 — ${stageLabel("NORMAL", index)}`, sub: "새로운 맵과 모험가가 기다립니다" };
     }
@@ -71,20 +71,14 @@ const ALLY_BOSSES_BY_CH: Record<number, SpriteId> = Object.fromEntries(Object.va
 /* ------------------------------------------------------------------ */
 
 function multiplierBadges(r: StageOutcome): { text: string; cls: string }[] {
-  const adv = r.stage.difficulty === "ADVANCED";
   const gold = "border-amber-300/80 bg-amber-500/20 text-amber-200";
   const red = "border-red-400/70 bg-red-500/15 text-red-200";
   const plain = "border-stone-500/60 bg-stone-800/60 text-stone-300";
   if (!r.victory) {
     const pct = Math.round((r.progressRatio ?? 0) * 100);
-    return [
-      { text: `패배 50% · 처치 웨이브 ${pct}%`, cls: red },
-      ...(adv ? [{ text: "고급 x1.8", cls: "border-red-300/60 bg-red-900/30 text-red-100" }] : []),
-    ];
+    return [{ text: `쌓인 보상 ${pct}% x 70%`, cls: red }];
   }
-  if (adv && r.firstClear) return [{ text: "최초 2배", cls: gold }, { text: "고급 1.8배", cls: red }, { text: "= x3.6", cls: gold }];
-  if (adv) return [{ text: "고급 1.8배", cls: red }];
-  if (r.firstClear) return [{ text: "최초 클리어 2배", cls: gold }];
+  if (r.firstClear) return [{ text: "최초 클리어 2.5배", cls: gold }];
   return [{ text: "반복 클리어 x1", cls: plain }];
 }
 
@@ -236,6 +230,26 @@ export function ResultOverlay({ onRetry }: { onRetry: () => void }) {
         </div>
 
         <div className="game-scroll min-h-0 flex-1 px-3 pb-2">
+          {/* ── 별점 ── */}
+          {victory && result.starChecks ? (
+            <div className="mt-1 rounded-xl border border-amber-500/40 bg-amber-950/25 px-2 py-1.5">
+              <div className="flex items-center justify-between">
+                <Stars count={result.stars ?? 1} size={22} className="animate-pop-in" />
+                {(result.stars ?? 0) > (result.prevStars ?? 0) && (result.prevStars ?? 0) > 0 ? (
+                  <span className="rounded bg-amber-400 px-1 text-[9px] font-black text-amber-950">최고 기록 갱신</span>
+                ) : null}
+              </div>
+              <ul className="mt-1 flex flex-col gap-0.5">
+                {result.starChecks.map((c) => (
+                  <li key={c.label} className={cx("flex items-center gap-1 text-[10px] font-bold", c.met ? "text-amber-100" : "text-stone-500")}>
+                    <span className={c.met ? "text-amber-300" : "text-stone-600"}>{c.met ? "★" : "☆"}</span>
+                    {c.label}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
           {/* ── 전투 통계 ── */}
           <StatsBlock battle={battle} victory={victory} />
 
