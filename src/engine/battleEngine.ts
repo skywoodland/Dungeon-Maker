@@ -1,0 +1,1846 @@
+/**
+ * 실시간 범위 전투 엔진 (BATTLE)
+ * 기준 문서: docs/SPEC_V2.md §4(전투 규칙·상태이상·성장), §6(몬스터), §7(아군 보스), §8(함정), §9(모험가)
+ *
+ * - DOM 비의존 순수 시뮬레이션 + requestAnimationFrame 고정 타임스텝 루프(createBattleLoop).
+ * - 좌표는 가상 좌표계(360 x 640) 픽셀, 시간은 초. 판정은 모두 반경(R) 기반 — 타일 없음.
+ * - DEPLOY 의 Placement 를 그대로 받아 전투 개체로 변환한다 (Canvas 유지 심리스 전환).
+ *
+ * 저지 규칙: blocksGround 가 true 인 지상 유닛만 지상 모험가를 멈춘다. 공중 유닛은 절대 저지하지 못한다.
+ */
+
+import {
+  ADVENTURERS,
+  ALLY_BOSSES,
+  CORE_LEAK_DAMAGE,
+  DUNGEON_CORE_HP,
+  MONSTERS,
+  STATUS_EFFECTS,
+  TRAPS,
+  adventurerStatsAt,
+  allyBossStatsAt,
+  atkDotDps,
+  bleedDps,
+  monsterStatsAt,
+  trapStatsAt,
+} from "../data/balance";
+import { isOnFloor } from "../data/maps";
+import { createRng } from "../data/stages";
+import { add, distance, distanceToSegment, normalize, scale, segmentsIntersect, sub } from "../lib/geometry";
+import type {
+  Ability,
+  ActiveStatus,
+  AdventurerId,
+  AllyBossId,
+  AttackShape,
+  DamageNature,
+  Difficulty,
+  MapDef,
+  MonsterId,
+  Radii,
+  StageDef,
+  StatusEffectId,
+  TargetPriority,
+  TrapId,
+  Vec2,
+} from "../types/game";
+import { CORE_RADIUS, clampToFloor, crusherHitBox, specOf, type PlaceableRef, type Placement, type ResolvedMode } from "./placement";
+
+/* ------------------------------------------------------------------ */
+/* 엔진 상수                                                            */
+/* ------------------------------------------------------------------ */
+
+/** 고정 시뮬레이션 스텝 (초) */
+export const FIXED_DT = 1 / 60;
+/** 한 프레임에 반영할 최대 실시간 (탭 전환·렉 스파이크 클램핑) */
+export const MAX_FRAME_DT = 0.1;
+/** 개체별 좌우 경로 오프셋 (±px) */
+export const LANE_OFFSET = 15;
+/** 저지 접촉 여유 (px) */
+const BLOCK_SLACK = 6;
+/** 원거리 판정 기준 사거리 — 이 이상이면 사거리 안 대상이 있을 때 멈춰서 공격 */
+const RANGED_THRESHOLD = 60;
+/** 이동형 아군의 추격 한계 = 배치 지점에서 detect + LEASH_EXTRA */
+const LEASH_EXTRA = 40;
+/** 뱀파이어 후방 탐색 배율 (detect x) */
+const BACKLINE_REACH = 1.5;
+/** 매복 유닛이 대상이 없을 때 은신으로 복귀하기까지 (초) */
+const AMBUSH_RETURN_SEC = 2.5;
+/** 도약 시간 (초) */
+const LEAP_SEC = 0.32;
+/** 펜리르 고속 도약 쿨타임 (초) */
+const FENRIR_LEAP_COOLDOWN = 4;
+/** 웨이브 사이 필드가 비면 다음 웨이브를 이 시간 뒤로 당긴다 */
+const EARLY_CALL_SEC = 2;
+const FX_CAP = 260;
+
+/* ------------------------------------------------------------------ */
+/* 타입                                                                 */
+/* ------------------------------------------------------------------ */
+
+export type Side = "ALLY" | "ENEMY";
+export type UnitKind = "MONSTER" | "BOSS" | "SUMMON" | "TURRET" | "ADVENTURER";
+export type UnitState = "IDLE" | "HIDDEN" | "LEAP" | "ENGAGE" | "RETURN" | "MARCH";
+
+export interface LeapState {
+  from: Vec2;
+  to: Vec2;
+  t: number;
+  dur: number;
+  /** 착지 후 공중 상태 */
+  landAir: boolean;
+  /** 착지 후 상태 */
+  then: UnitState;
+}
+
+export interface SummonSlot {
+  unitId: MonsterId;
+  aliveId: number | null;
+  timer: number;
+}
+
+export interface BattleUnit {
+  id: number;
+  side: Side;
+  kind: UnitKind;
+  defId: MonsterId | AllyBossId | AdventurerId | TrapId;
+  /** 렌더용 배치 참조 (모험가는 null) */
+  ref: PlaceableRef | null;
+  name: string;
+  pos: Vec2;
+  prevPos: Vec2;
+  home: Vec2;
+  rotation: number;
+  mode: ResolvedMode;
+  /** 현재 공중 여부 (뱀파이어는 급강하 시 지상으로 내려온다) */
+  air: boolean;
+  blocksGround: boolean;
+  canHitAir: boolean;
+  immobile: boolean;
+  maxHp: number;
+  hp: number;
+  atk: number;
+  aspd: number;
+  moveSpeed: number;
+  radii: Radii;
+  nature: DamageNature;
+  shape: AttackShape;
+  priority: TargetPriority;
+  abilities: Ability[];
+  /** 출혈 보스 상한 적용 대상 (아군 챕터 보스 / 10층 보스 모험가) */
+  isBoss: boolean;
+  isBackline: boolean;
+  isHealer: boolean;
+  isHero: boolean;
+  spriteScale: number;
+  statuses: ActiveStatus[];
+  shield: number;
+  attackCd: number;
+  hitCount: number;
+  targetId: number | null;
+  facing: number;
+  state: UnitState;
+  /** 대상 없이 보낸 시간 (매복 복귀용) */
+  idleTime: number;
+  leap: LeapState | null;
+  leapCd: number;
+  undyingCharges: number;
+  undyingUntil: number;
+  /** 주기 능력 타이머 (보호막 / 정화) */
+  periodic: number;
+  summonSlots: SummonSlot[];
+  ownerId: number | null;
+  /* 모험가 경로 */
+  route: Vec2[];
+  wp: number;
+  laneOffset: number;
+  waveIndex: number;
+  blockerId: number | null;
+  alive: boolean;
+  leaked: boolean;
+  hitFlash: number;
+  attackAnim: number;
+  /** 상태이상/장판 피해 누적 (플로팅 텍스트 묶음 표시용, 색상별) */
+  dotAcc: Partial<Record<"BLEED" | "POISON" | "BURN", number>>;
+  dotTextCd: number;
+}
+
+export interface BattleTrap {
+  id: number;
+  defId: TrapId;
+  ref: PlaceableRef;
+  pos: Vec2;
+  rotation: number;
+  mode: ResolvedMode;
+  spanEnd?: Vec2;
+  atk: number;
+  alive: boolean;
+  /** 압착 벽면 직사각 영역 */
+  box?: Vec2[];
+}
+
+export interface GroundZone {
+  id: number;
+  pos: Vec2;
+  radius: number;
+  status: StatusEffectId;
+  dps: number;
+  remaining: number;
+  duration: number;
+  color: string;
+  /** 피해 집계 키 */
+  srcKey?: string;
+}
+
+export type BattleFx =
+  | { kind: "TEXT"; pos: Vec2; text: string; color: string; t0: number; life: number; big?: boolean; small?: boolean }
+  | { kind: "RING"; pos: Vec2; r: number; color: string; t0: number; life: number; fill?: boolean }
+  | { kind: "BOLT"; from: Vec2; to: Vec2; color: string; t0: number; life: number; width: number }
+  | { kind: "BEAM"; from: Vec2; to: Vec2; color: string; t0: number; life: number; width: number }
+  | { kind: "CONE"; pos: Vec2; angle: number; half: number; len: number; color: string; t0: number; life: number }
+  | { kind: "SLASH"; pos: Vec2; angle: number; r: number; color: string; t0: number; life: number }
+  | { kind: "POLY"; points: Vec2[]; color: string; t0: number; life: number }
+  /** 투사체 (화살·마법구·화염구·독침·성광) */
+  | { kind: "PROJ"; from: Vec2; to: Vec2; style: ProjStyle; color: string; t0: number; life: number; width: number }
+  /** 폭발: 섬광 + 충격파 + 파편 */
+  | { kind: "BLAST"; pos: Vec2; r: number; color: string; t0: number; life: number; seed: number }
+  /** 벼락: 하늘에서 내려꽂히는 지그재그 번개 */
+  | { kind: "LIGHTNING"; from: Vec2; to: Vec2; color: string; t0: number; life: number; seed: number }
+  /** 압착 벽면 돌출: 벽에서 통로 방향으로 석판이 튀어나왔다 들어간다 */
+  | { kind: "CRUSH"; base: Vec2; angle: number; depth: number; halfWidth: number; t0: number; life: number }
+  /** 가시 바닥: 바닥에서 가시가 솟구친다 */
+  | { kind: "SPIKES"; pos: Vec2; r: number; t0: number; life: number; seed: number };
+
+export type ProjStyle = "ARROW" | "ORB" | "FIRE" | "POISON" | "HOLY";
+
+/** 엔진 → UI 사운드 큐 (UI 가 매 프레임 비운다) */
+export type SoundCue =
+  | "HIT"
+  | "SLASH"
+  | "ARROW"
+  | "MAGIC"
+  | "FIRE"
+  | "EXPLOSION"
+  | "LIGHTNING"
+  | "LASER"
+  | "CRUSH"
+  | "POISON"
+  | "HEAL"
+  | "KILL"
+  | "CORE"
+  | "ROAR";
+
+/** 피해량 MVP 집계 (아군 유닛·보스·함정 단위, 사망 후에도 유지) */
+export interface DamageRecord {
+  key: string;
+  ref: PlaceableRef;
+  name: string;
+  dealt: number;
+  kills: number;
+}
+
+/** 텍스트 색 — 일반 흰색 / 치명 노랑 / 출혈 빨강 / 독 초록 / 화상 주황 / 회복 연두 */
+export const DMG_COLOR = {
+  NORMAL: "#ffffff",
+  ALLY_HURT: "#fecaca",
+  CRIT: "#fde047",
+  BLEED: "#ef4444",
+  POISON: "#22c55e",
+  BURN: "#fb923c",
+  HEAL: "#a3e635",
+} as const;
+
+/** 피격 화이트 플래시 (초) */
+export const HIT_FLASH_SEC = 0.08;
+
+export type BattleOutcome = "VICTORY" | "DEFEAT";
+
+interface SpawnEntry {
+  time: number;
+  adventurerId: AdventurerId;
+  spawnId: string;
+  isBoss: boolean;
+  wave: number;
+}
+
+export interface BattleState {
+  map: MapDef;
+  stage: StageDef;
+  time: number;
+  units: BattleUnit[];
+  traps: BattleTrap[];
+  zones: GroundZone[];
+  fx: BattleFx[];
+  coreHp: number;
+  coreMaxHp: number;
+  coreHitAt: number;
+  spawnQueue: SpawnEntry[];
+  waveStarts: number[];
+  waveTotals: number[];
+  waveResolved: number[];
+  totalWaves: number;
+  kills: number;
+  leaks: number;
+  outcome: BattleOutcome | null;
+  rng: () => number;
+  nextId: number;
+  /** 피해량 집계 (key = u{id} / t{id}) */
+  records: Record<string, DamageRecord>;
+  /** UI 가 소비하는 사운드 큐 */
+  sounds: SoundCue[];
+  /** 화면 흔들림: 진폭(px) · 종료 시각 · 지속 */
+  shake: { amp: number; until: number; dur: number };
+}
+
+export interface BattleInput {
+  map: MapDef;
+  stage: StageDef;
+  placements: readonly Placement[];
+  unitLevels: Partial<Record<MonsterId, number>>;
+  trapLevels: Partial<Record<TrapId, number>>;
+  awakenedUnits: readonly MonsterId[];
+  seed?: number;
+}
+
+/* ------------------------------------------------------------------ */
+/* 생성                                                                 */
+/* ------------------------------------------------------------------ */
+
+function baseUnit(id: number, side: Side, kind: UnitKind): Omit<BattleUnit, "defId" | "ref" | "name" | "pos" | "maxHp" | "atk" | "aspd" | "moveSpeed" | "radii" | "nature" | "shape" | "priority" | "abilities"> {
+  return {
+    id,
+    side,
+    kind,
+    prevPos: { x: 0, y: 0 },
+    home: { x: 0, y: 0 },
+    rotation: 0,
+    mode: "FLOOR",
+    air: false,
+    blocksGround: false,
+    canHitAir: false,
+    immobile: false,
+    hp: 0,
+    isBoss: false,
+    isBackline: false,
+    isHealer: false,
+    isHero: false,
+    spriteScale: 1,
+    statuses: [],
+    shield: 0,
+    attackCd: 0.3,
+    hitCount: 0,
+    targetId: null,
+    facing: Math.PI / 2,
+    state: "IDLE",
+    idleTime: 0,
+    leap: null,
+    leapCd: 0,
+    undyingCharges: 0,
+    undyingUntil: -1,
+    periodic: 0,
+    summonSlots: [],
+    ownerId: null,
+    route: [],
+    wp: 0,
+    laneOffset: 0,
+    waveIndex: -1,
+    blockerId: null,
+    alive: true,
+    leaked: false,
+    hitFlash: 0,
+    attackAnim: 0,
+    dotAcc: {},
+    dotTextCd: 0,
+  };
+}
+
+function finishUnit(u: BattleUnit): BattleUnit {
+  u.hp = u.maxHp;
+  u.prevPos = { ...u.pos };
+  u.home = { ...u.pos };
+  for (const a of u.abilities) if (a.kind === "UNDYING") u.undyingCharges += a.charges;
+  return u;
+}
+
+function makeMonster(s: BattleState, id: MonsterId, lv: number, awakened: boolean, p: { position: Vec2; rotation: number; mode: ResolvedMode }, kind: UnitKind = "MONSTER"): BattleUnit {
+  const d = MONSTERS[id];
+  const st = monsterStatsAt(id, lv);
+  const abilities = [...d.abilities, ...(awakened && d.awakening && lv >= d.awakening.level ? d.awakening.abilities : [])];
+  const u: BattleUnit = {
+    ...baseUnit(s.nextId++, "ALLY", kind),
+    defId: id,
+    ref: { kind: "MONSTER", id },
+    name: d.name,
+    pos: { ...p.position },
+    rotation: p.rotation,
+    mode: p.mode,
+    air: p.mode === "AIR",
+    blocksGround: d.blocksGround && p.mode !== "AIR",
+    canHitAir: d.canHitAir,
+    maxHp: st.hp,
+    atk: st.atk,
+    aspd: st.aspd,
+    moveSpeed: st.moveSpeed,
+    radii: d.radii,
+    nature: d.damageNature,
+    shape: d.attackShape,
+    priority: d.targetPriority,
+    abilities,
+  };
+  if (has(u, "AMBUSH_LEAP")) u.state = "HIDDEN";
+  const summon = ability(u, "SUMMON");
+  if (summon) {
+    for (const m of summon.maxAlive) for (let i = 0; i < m.count; i++) u.summonSlots.push({ unitId: m.unitId, aliveId: null, timer: 0 });
+  }
+  return finishUnit(u);
+}
+
+function makeBoss(id: AllyBossId, difficulty: Difficulty, s: BattleState, p: Placement): BattleUnit {
+  const d = ALLY_BOSSES[id];
+  const st = allyBossStatsAt(id, difficulty);
+  return finishUnit({
+    ...baseUnit(s.nextId++, "ALLY", "BOSS"),
+    defId: id,
+    ref: { kind: "BOSS", id },
+    name: d.name,
+    pos: { ...p.position },
+    rotation: p.rotation,
+    mode: p.mode,
+    air: p.mode === "AIR",
+    blocksGround: d.blocksGround && p.mode !== "AIR",
+    canHitAir: d.canHitAir,
+    immobile: d.isImmobile,
+    maxHp: st.hp,
+    atk: st.atk,
+    aspd: st.aspd,
+    moveSpeed: st.moveSpeed,
+    radii: d.radii,
+    nature: d.damageNature,
+    shape: d.attackShape,
+    priority: d.targetPriority,
+    abilities: d.abilities,
+    isBoss: true,
+    spriteScale: d.spriteScale,
+  });
+}
+
+function makeTurret(id: TrapId, lv: number, s: BattleState, p: Placement): BattleUnit {
+  const d = TRAPS[id];
+  const st = trapStatsAt(id, lv);
+  return finishUnit({
+    ...baseUnit(s.nextId++, "ALLY", "TURRET"),
+    defId: id,
+    ref: { kind: "TRAP", id },
+    name: d.name,
+    pos: { ...p.position },
+    rotation: p.rotation,
+    mode: p.mode,
+    facing: p.mode === "WALL" ? p.rotation : -Math.PI / 2,
+    canHitAir: d.canHitAir,
+    immobile: true,
+    maxHp: st.hp ?? 1,
+    atk: st.atk,
+    aspd: st.aspd ?? 1,
+    moveSpeed: 0,
+    radii: { footprint: d.radii.footprint, detect: d.radii.attack ?? 0, attack: d.radii.attack ?? 0, aoe: d.radii.aoe },
+    nature: d.damageNature,
+    shape: d.shape === "CONE" ? "CONE" : "SINGLE",
+    priority: "NEAREST",
+    abilities: d.abilities,
+  });
+}
+
+/** DEPLOY 배치 → 전투 상태 */
+export function createBattle(input: BattleInput): BattleState {
+  const { map, stage } = input;
+  const s: BattleState = {
+    map,
+    stage,
+    time: 0,
+    units: [],
+    traps: [],
+    zones: [],
+    fx: [],
+    coreHp: DUNGEON_CORE_HP,
+    coreMaxHp: DUNGEON_CORE_HP,
+    coreHitAt: -10,
+    spawnQueue: [],
+    waveStarts: [],
+    waveTotals: [],
+    waveResolved: [],
+    totalWaves: stage.waves.length,
+    kills: 0,
+    leaks: 0,
+    outcome: null,
+    rng: createRng(input.seed ?? (Date.now() & 0xffffff)),
+    nextId: 1,
+    records: {},
+    sounds: [],
+    shake: { amp: 0, until: -1, dur: 0.2 },
+  };
+
+  for (const p of input.placements) {
+    if (p.ref.kind === "MONSTER") {
+      const id = p.ref.id;
+      s.units.push(makeMonster(s, id, input.unitLevels[id] ?? 1, input.awakenedUnits.includes(id), p));
+    } else if (p.ref.kind === "BOSS") {
+      s.units.push(makeBoss(p.ref.id, stage.difficulty, s, p));
+    } else {
+      const id = p.ref.id;
+      const def = TRAPS[id];
+      const lv = input.trapLevels[id] ?? 1;
+      if (def.category === "TURRET") {
+        s.units.push(makeTurret(id, lv, s, p));
+      } else {
+        const trap: BattleTrap = {
+          id: s.nextId++,
+          defId: id,
+          ref: p.ref,
+          pos: { ...p.position },
+          rotation: p.rotation,
+          mode: p.mode,
+          spanEnd: p.spanEnd ? { ...p.spanEnd } : undefined,
+          atk: trapStatsAt(id, lv).atk,
+          alive: true,
+        };
+        if (def.shape === "RECT_ALONG_NORMAL") trap.box = crusherHitBox(map, specOf(p.ref), p).corners;
+        s.traps.push(trap);
+        s.records[`t${trap.id}`] = { key: `t${trap.id}`, ref: p.ref, name: def.name, dealt: 0, kills: 0 };
+      }
+    }
+  }
+  for (const u of s.units) if (u.ref) s.records[`u${u.id}`] = { key: `u${u.id}`, ref: u.ref, name: u.name, dealt: 0, kills: 0 };
+
+  // 웨이브 스케줄 평탄화
+  let waveStart = 0;
+  stage.waves.forEach((w, wi) => {
+    waveStart += w.delaySec;
+    s.waveStarts.push(waveStart);
+    let total = 0;
+    for (const g of w.groups) {
+      for (let i = 0; i < g.count; i++) {
+        s.spawnQueue.push({
+          time: waveStart + g.startOffsetSec + i * g.intervalSec,
+          adventurerId: g.adventurerId,
+          spawnId: g.spawnId,
+          isBoss: g.isBoss,
+          wave: wi,
+        });
+        total++;
+      }
+    }
+    s.waveTotals.push(total);
+    s.waveResolved.push(0);
+  });
+  s.spawnQueue.sort((a, b) => a.time - b.time);
+  return s;
+}
+
+function spawnAdventurer(s: BattleState, e: SpawnEntry) {
+  const d = ADVENTURERS[e.adventurerId];
+  const st = adventurerStatsAt(e.adventurerId, s.stage.index, s.stage.difficulty, e.isBoss);
+  const raw = s.map.waypoints[e.spawnId] ?? Object.values(s.map.waypoints)[0];
+  const route = raw.map((p) => ({ ...p }));
+  const last = route[route.length - 1];
+  if (distance(last, s.map.corePoint) > 4) route.push({ ...s.map.corePoint });
+  const laneOffset = (s.rng() * 2 - 1) * LANE_OFFSET;
+  const u: BattleUnit = {
+    ...baseUnit(s.nextId++, "ENEMY", "ADVENTURER"),
+    defId: e.adventurerId,
+    ref: null,
+    name: d.name,
+    pos: lanePoint(route, 0, laneOffset),
+    canHitAir: d.canHitAir,
+    maxHp: st.hp,
+    atk: st.atk,
+    aspd: st.aspd,
+    moveSpeed: st.moveSpeed,
+    radii: d.radii,
+    nature: d.damageNature,
+    shape: d.attackShape,
+    priority: d.targetPriority,
+    abilities: d.abilities,
+    isBoss: e.isBoss,
+    isBackline: d.isBackline,
+    isHealer: d.isHealer,
+    isHero: d.class === "HERO",
+    spriteScale: e.isBoss ? 1.3 : d.class === "HERO" ? 1.12 : 1,
+    route,
+    wp: 1,
+    laneOffset,
+    waveIndex: e.wave,
+    state: "MARCH",
+    facing: Math.PI / 2,
+  };
+  u.attackCd = 0.4 + s.rng() * 0.4;
+  finishUnit(u);
+  s.units.push(u);
+}
+
+function spawnSummon(s: BattleState, owner: BattleUnit, slot: SummonSlot, index: number) {
+  const sm = ability(owner, "SUMMON");
+  if (!sm) return;
+  const ang = (index / Math.max(1, owner.summonSlots.length)) * Math.PI * 2 + Math.PI / 2;
+  const want = add(owner.pos, { x: Math.cos(ang) * 30, y: Math.sin(ang) * 30 });
+  const d = MONSTERS[slot.unitId];
+  const pos = clampToFloor(s.map, want, d.radii.footprint);
+  const u = makeMonster(s, slot.unitId, 1, false, { position: pos, rotation: 0, mode: "FLOOR" }, "SUMMON");
+  // 소환수 스탯 = 리치 스탯의 45%
+  u.maxHp = Math.max(1, Math.round(owner.maxHp * sm.statRatio));
+  u.hp = u.maxHp;
+  u.atk = Math.max(1, Math.round(owner.atk * sm.statRatio));
+  u.ownerId = owner.id;
+  u.attackCd = 0.5;
+  slot.aliveId = u.id;
+  s.units.push(u);
+  pushFx(s, { kind: "RING", pos, r: 18, color: "167,139,250", t0: s.time, life: 0.5, fill: true });
+}
+
+/* ------------------------------------------------------------------ */
+/* 헬퍼                                                                 */
+/* ------------------------------------------------------------------ */
+
+function has(u: BattleUnit, kind: Ability["kind"]): boolean {
+  return u.abilities.some((a) => a.kind === kind);
+}
+
+function ability<K extends Ability["kind"]>(u: BattleUnit, kind: K): Extract<Ability, { kind: K }> | undefined {
+  return u.abilities.find((a) => a.kind === kind) as Extract<Ability, { kind: K }> | undefined;
+}
+
+function abilities<K extends Ability["kind"]>(u: BattleUnit, kind: K): Extract<Ability, { kind: K }>[] {
+  return u.abilities.filter((a) => a.kind === kind) as Extract<Ability, { kind: K }>[];
+}
+
+function status(u: BattleUnit, id: StatusEffectId): ActiveStatus | undefined {
+  return u.statuses.find((x) => x.id === id);
+}
+
+const angleTo = (a: Vec2, b: Vec2) => Math.atan2(b.y - a.y, b.x - a.x);
+
+function angleDiff(a: number, b: number): number {
+  let d = (a - b) % (Math.PI * 2);
+  if (d > Math.PI) d -= Math.PI * 2;
+  if (d < -Math.PI) d += Math.PI * 2;
+  return Math.abs(d);
+}
+
+function pushFx(s: BattleState, f: BattleFx) {
+  if (s.fx.length >= FX_CAP) s.fx.shift();
+  s.fx.push(f);
+}
+
+const SOUND_CAP = 48;
+function cue(s: BattleState, c: SoundCue) {
+  if (s.sounds.length < SOUND_CAP) s.sounds.push(c);
+}
+
+/** 화면 흔들림 (더 강한 흔들림이 우선) */
+function addShake(s: BattleState, amp: number, dur: number) {
+  const left = s.shake.until - s.time;
+  const cur = left > 0 ? s.shake.amp * (left / s.shake.dur) : 0;
+  if (amp < cur) return;
+  s.shake = { amp, until: s.time + dur, dur };
+}
+
+/** 현재 흔들림 오프셋 (렌더용) */
+export function shakeOffset(s: BattleState): Vec2 {
+  const left = s.shake.until - s.time;
+  if (left <= 0) return { x: 0, y: 0 };
+  const k = s.shake.amp * (left / s.shake.dur);
+  return { x: Math.sin(s.time * 91.7) * k, y: Math.cos(s.time * 77.3) * k };
+}
+
+/** 피해 집계 키 — 소환수는 시전자(리치)에게 귀속 */
+function keyOf(u: BattleUnit): string {
+  return `u${u.ownerId ?? u.id}`;
+}
+
+function credit(s: BattleState, key: string | undefined, dealt: number, killed: boolean) {
+  if (!key) return;
+  const r = s.records[key];
+  if (!r) return;
+  r.dealt += dealt;
+  if (killed) r.kills++;
+}
+
+/** 피해량 MVP (아군 개체 중 누적 피해 최대) */
+export function damageMvp(s: BattleState): DamageRecord | null {
+  let best: DamageRecord | null = null;
+  for (const r of Object.values(s.records)) if (r.dealt > 0 && (!best || r.dealt > best.dealt)) best = r;
+  return best;
+}
+
+/** 경로점 i 에 좌우 오프셋을 적용한 지점 */
+function lanePoint(route: Vec2[], i: number, offset: number): Vec2 {
+  const p = route[Math.min(i, route.length - 1)];
+  const a = route[Math.max(0, Math.min(i, route.length - 1) - 1)];
+  const b = route[Math.min(route.length - 1, Math.max(1, i))];
+  const dir = i === 0 ? normalize(sub(route[1] ?? p, p)) : normalize(sub(b, a));
+  // 마지막 점(코어)에는 오프셋을 적용하지 않는다
+  const k = i >= route.length - 1 ? 0 : offset;
+  return { x: p.x + -dir.y * k, y: p.y + dir.x * k };
+}
+
+export function isTargetable(u: BattleUnit): boolean {
+  return u.alive && u.state !== "HIDDEN" && u.leap === null;
+}
+
+function canHit(attacker: BattleUnit, target: BattleUnit): boolean {
+  return !target.air || attacker.canHitAir;
+}
+
+function reach(attacker: BattleUnit, target: BattleUnit): number {
+  return attacker.radii.attack + target.radii.footprint;
+}
+
+function opponents(s: BattleState, u: BattleUnit): BattleUnit[] {
+  return s.units.filter((o) => o.side !== u.side && isTargetable(o) && canHit(u, o));
+}
+
+/** 오라(팔라딘 피감 / 대마법사 공버프) 범위 안인지 */
+function inAura(s: BattleState, target: BattleUnit, kind: "AURA_DAMAGE_REDUCTION" | "AURA_ATK_BUFF"): number {
+  let best = 0;
+  for (const o of s.units) {
+    if (!o.alive || o.side !== target.side) continue;
+    const a = ability(o, kind);
+    if (!a) continue;
+    if (distance(o.pos, target.pos) <= o.radii.aoe) best = Math.max(best, a.ratio);
+  }
+  return best;
+}
+
+function effectiveAtk(s: BattleState, u: BattleUnit): number {
+  return u.atk * (1 + inAura(s, u, "AURA_ATK_BUFF"));
+}
+
+function moveToward(u: BattleUnit, target: Vec2, dist: number): boolean {
+  const d = distance(u.pos, target);
+  if (d <= dist || d < 1e-6) {
+    u.pos = { ...target };
+    return true;
+  }
+  const k = dist / d;
+  u.pos = { x: u.pos.x + (target.x - u.pos.x) * k, y: u.pos.y + (target.y - u.pos.y) * k };
+  u.facing = angleTo(u.prevPos, u.pos);
+  return false;
+}
+
+function moveSpeedOf(u: BattleUnit): number {
+  const slow = status(u, "SLOW") ? (STATUS_EFFECTS.SLOW.moveSpeedReduction ?? 0) : 0;
+  return u.moveSpeed * (1 - slow);
+}
+
+/** 대상 옆 착지 지점 (공격자 쪽) */
+function besidePoint(s: BattleState, from: Vec2, target: BattleUnit, gap: number, fp: number, ground: boolean): Vec2 {
+  const dir = normalize(sub(from, target.pos));
+  const d = dir.x === 0 && dir.y === 0 ? { x: 0, y: -1 } : dir;
+  const p = add(target.pos, scale(d, gap));
+  return ground ? clampToFloor(s.map, p, fp) : p;
+}
+
+function startLeap(u: BattleUnit, to: Vec2, landAir: boolean, then: UnitState, dur = LEAP_SEC) {
+  u.leap = { from: { ...u.pos }, to: { ...to }, t: 0, dur, landAir, then };
+  u.state = "LEAP";
+  u.facing = angleTo(u.pos, to);
+}
+
+/* ------------------------------------------------------------------ */
+/* 상태이상                                                             */
+/* ------------------------------------------------------------------ */
+
+export function applyStatus(s: BattleState, target: BattleUnit, id: StatusEffectId, casterAtk: number, sourceId: string, durationSec?: number) {
+  if (!target.alive || target.kind === "TURRET") return;
+  const def = STATUS_EFFECTS[id];
+  const dur = durationSec ?? def.durationSec;
+  if (dur <= 0) return;
+  const cur = status(target, id);
+  if (cur) {
+    cur.remainingSec = Math.max(cur.remainingSec, dur);
+    cur.stacks = Math.min(def.maxStacks, cur.stacks + 1);
+    cur.casterAtk = Math.max(cur.casterAtk, casterAtk);
+  } else {
+    target.statuses.push({ id, remainingSec: dur, stacks: 1, casterAtk, sourceId });
+    if (id === "STUN" || id === "ROOT" || id === "FEAR") {
+      pushFx(s, { kind: "TEXT", pos: { ...target.pos }, text: STATUS_EFFECTS[id].name, color: STATUS_TEXT_COLOR[id], t0: s.time, life: 0.8 });
+    }
+  }
+}
+
+const STATUS_TEXT_COLOR: Record<StatusEffectId, string> = {
+  BLEED: "#f87171",
+  POISON: "#86efac",
+  BURN: "#fdba74",
+  SLOW: "#93c5fd",
+  STUN: "#fde047",
+  ROOT: "#d6b38a",
+  FEAR: "#c4b5fd",
+};
+
+function tickStatuses(s: BattleState, u: BattleUnit, dt: number) {
+  if (u.statuses.length) {
+    const ticks: { id: "BLEED" | "POISON" | "BURN"; dps: number; src: string }[] = [];
+    for (const st of u.statuses) {
+      if (st.id === "BLEED") ticks.push({ id: "BLEED", dps: bleedDps(u.maxHp, st.stacks, u.isBoss), src: st.sourceId });
+      else if (st.id === "POISON" || st.id === "BURN") {
+        const dps = atkDotDps(st.id, st.casterAtk);
+        if (dps > 0) ticks.push({ id: st.id, dps, src: st.sourceId });
+      }
+      st.remainingSec -= dt;
+    }
+    u.statuses = u.statuses.filter((st) => st.remainingSec > 0);
+    for (const tk of ticks) {
+      if (!u.alive) break;
+      const dealt = dealDamage(s, null, u, tk.dps * dt, "TRUE", { srcKey: tk.src });
+      u.dotAcc[tk.id] = (u.dotAcc[tk.id] ?? 0) + dealt;
+    }
+  }
+  flushDotText(s, u, dt);
+}
+
+const DOT_TEXT_COLOR = { BLEED: DMG_COLOR.BLEED, POISON: DMG_COLOR.POISON, BURN: DMG_COLOR.BURN } as const;
+
+/** 지속 피해를 0.5초 단위로 묶어 색상별 플로팅 텍스트로 표시 */
+function flushDotText(s: BattleState, u: BattleUnit, dt: number) {
+  u.dotTextCd -= dt;
+  if (u.dotTextCd > 0) return;
+  let i = 0;
+  for (const id of ["BLEED", "POISON", "BURN"] as const) {
+    const v = u.dotAcc[id] ?? 0;
+    if (v < 1) continue;
+    pushFx(s, {
+      kind: "TEXT",
+      pos: { x: u.pos.x + 7 + i * 4, y: u.pos.y - 2 - i * 7 - (u.air ? 16 : 0) },
+      text: `${Math.round(v)}`,
+      color: DOT_TEXT_COLOR[id],
+      t0: s.time,
+      life: 0.6,
+      small: true,
+    });
+    u.dotAcc[id] = 0;
+    i++;
+  }
+  if (i > 0) u.dotTextCd = 0.5;
+}
+
+/* ------------------------------------------------------------------ */
+/* 피해 / 회복                                                          */
+/* ------------------------------------------------------------------ */
+
+type DamageKind = DamageNature | "TRUE";
+
+/** 실제 피해량을 반환한다 */
+export function dealDamage(
+  s: BattleState,
+  src: BattleUnit | null,
+  target: BattleUnit,
+  amount: number,
+  nature: DamageKind,
+  opts?: { crit?: boolean; text?: boolean; srcKey?: string },
+): number {
+  if (!target.alive || amount <= 0) return 0;
+  let dmg = amount;
+  if (nature !== "TRUE") {
+    for (const r of abilities(target, "DAMAGE_REDUCTION")) if (r.nature === nature) dmg *= 1 - r.ratio;
+    dmg *= 1 - inAura(s, target, "AURA_DAMAGE_REDUCTION");
+  }
+  if (target.shield > 0) {
+    const absorbed = Math.min(target.shield, dmg);
+    target.shield -= absorbed;
+    dmg -= absorbed;
+  }
+  const before = target.hp;
+  target.hp -= dmg;
+  if (target.hp <= 0) {
+    // 듀라한 Lv.5 각성: 사망 피해 시 1회 4초 불사
+    if (s.time < target.undyingUntil) target.hp = 1;
+    else if (target.undyingCharges > 0) {
+      const u = ability(target, "UNDYING");
+      target.undyingCharges--;
+      target.undyingUntil = s.time + (u?.durationSec ?? 4);
+      target.hp = 1;
+      pushFx(s, { kind: "TEXT", pos: { ...target.pos }, text: "불사!", color: "#fde68a", t0: s.time, life: 1.1, big: true });
+      pushFx(s, { kind: "RING", pos: { ...target.pos }, r: 26, color: "253,230,138", t0: s.time, life: 0.6 });
+    }
+  }
+  const dealt = Math.max(0, before - Math.max(0, target.hp));
+  if (nature !== "TRUE") target.hitFlash = HIT_FLASH_SEC;
+  if (opts?.text !== false && nature !== "TRUE" && dealt >= 0.5) {
+    pushFx(s, {
+      kind: "TEXT",
+      pos: { x: target.pos.x + (s.rng() - 0.5) * 10, y: target.pos.y - target.radii.footprint - (target.air ? 16 : 0) },
+      text: `${Math.round(dealt)}${opts?.crit ? "!" : ""}`,
+      color: opts?.crit ? DMG_COLOR.CRIT : target.side === "ENEMY" ? DMG_COLOR.NORMAL : DMG_COLOR.ALLY_HURT,
+      t0: s.time,
+      life: opts?.crit ? 0.8 : 0.65,
+      big: opts?.crit,
+    });
+  }
+  const killed = target.hp <= 0;
+  if (target.side === "ENEMY") credit(s, opts?.srcKey ?? (src ? keyOf(src) : undefined), dealt, killed);
+  if (killed) kill(s, target, src);
+  return dealt;
+}
+
+export function heal(s: BattleState, target: BattleUnit, amount: number, text = true): number {
+  if (!target.alive || amount <= 0) return 0;
+  const poison = status(target, "POISON");
+  const amt = amount * (poison ? 1 - (STATUS_EFFECTS.POISON.healReduction ?? 0) : 1);
+  const before = target.hp;
+  target.hp = Math.min(target.maxHp, target.hp + amt);
+  const healed = target.hp - before;
+  if (text && healed >= 1) {
+    pushFx(s, { kind: "TEXT", pos: { x: target.pos.x, y: target.pos.y - target.radii.footprint - 6 }, text: `+${Math.round(healed)}`, color: DMG_COLOR.HEAL, t0: s.time, life: 0.7 });
+  }
+  return healed;
+}
+
+function kill(s: BattleState, target: BattleUnit, src: BattleUnit | null) {
+  target.alive = false;
+  target.hp = 0;
+  pushFx(s, { kind: "RING", pos: { ...target.pos }, r: target.radii.footprint + 6, color: target.side === "ENEMY" ? "248,113,113" : "203,213,225", t0: s.time, life: 0.45 });
+  cue(s, "KILL");
+  if (target.side === "ENEMY") {
+    s.kills++;
+    if (target.waveIndex >= 0) s.waveResolved[target.waveIndex]++;
+  } else if (target.ownerId !== null) {
+    const owner = s.units.find((o) => o.id === target.ownerId);
+    const slot = owner?.summonSlots.find((sl) => sl.aliveId === target.id);
+    const sm = owner && ability(owner, "SUMMON");
+    if (slot) {
+      slot.aliveId = null;
+      slot.timer = sm?.cooldownSec ?? 8;
+    }
+  } else if (target.kind === "TURRET") {
+    pushFx(s, { kind: "TEXT", pos: { ...target.pos }, text: "파괴", color: "#fb923c", t0: s.time, life: 0.9 });
+  }
+  // 처치 시 효과 (뱀파이어 Lv.5 각성)
+  if (src && src.alive) {
+    const okh = ability(src, "ON_KILL_HEAL");
+    if (okh) {
+      heal(s, src, src.maxHp * okh.maxHpRatio);
+      if (okh.resetLeap) {
+        src.leapCd = 0;
+        src.attackCd = 0;
+        const next = pickAllyTarget(s, src);
+        if (next) diveTo(s, src, next);
+      }
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 공격 해석                                                            */
+/* ------------------------------------------------------------------ */
+
+const CONE_MIN = 0.45;
+const CONE_MAX = 1.0;
+
+function coneGeom(u: BattleUnit) {
+  const len = Math.max(u.radii.attack, u.radii.aoe);
+  const half = Math.min(CONE_MAX, Math.max(CONE_MIN, Math.atan2(u.radii.aoe || 30, u.radii.attack || 30)));
+  return { len, half };
+}
+
+/** 공격 형태에 따라 피격 대상 목록 */
+function resolveHits(s: BattleState, u: BattleUnit, primary: BattleUnit): BattleUnit[] {
+  const foes = opponents(s, u);
+  switch (u.shape) {
+    case "SINGLE":
+      return [primary];
+    case "CIRCLE":
+      return foes.filter((f) => distance(f.pos, primary.pos) <= u.radii.aoe + f.radii.footprint * 0.5);
+    case "SELF_CIRCLE":
+      return foes.filter((f) => distance(f.pos, u.pos) <= u.radii.aoe + f.radii.footprint * 0.5);
+    case "CONE": {
+      const { len, half } = coneGeom(u);
+      const ang = angleTo(u.pos, primary.pos);
+      return foes.filter((f) => {
+        if (f === primary) return true;
+        const d = distance(u.pos, f.pos);
+        return d <= len + f.radii.footprint && angleDiff(angleTo(u.pos, f.pos), ang) <= half + 0.15;
+      });
+    }
+    case "LINE_PIERCE": {
+      const end = lineEnd(u, primary);
+      return foes.filter((f) => f === primary || distanceToSegment(f.pos, u.pos, end) <= u.radii.aoe + f.radii.footprint * 0.5);
+    }
+  }
+}
+
+function lineEnd(u: BattleUnit, primary: BattleUnit): Vec2 {
+  const dir = normalize(sub(primary.pos, u.pos));
+  return add(u.pos, scale(dir, u.radii.attack + 20));
+}
+
+/** 적중 시 부가 효과 (상태이상·흡혈) */
+function onHit(s: BattleState, u: BattleUnit, target: BattleUnit, dealt: number, atk: number) {
+  for (const a of u.abilities) {
+    if (a.kind === "APPLY_STATUS") {
+      if (a.chance !== undefined && s.rng() > a.chance) continue;
+      applyStatus(s, target, a.status, atk, keyOf(u), a.durationSec);
+    }
+  }
+  const ls = ability(u, "LIFESTEAL");
+  if (ls && dealt > 0) heal(s, u, dealt * ls.ratio, false);
+}
+
+function performAttack(s: BattleState, u: BattleUnit, primary: BattleUnit) {
+  const atk = effectiveAtk(s, u);
+  u.attackCd = 1 / Math.max(0.05, u.aspd);
+  u.attackAnim = 0.18;
+  u.hitCount++;
+  u.facing = angleTo(u.pos, primary.pos);
+
+  // 가고일: 3타마다 흡혈 마법 (35%)
+  const magicLs = ability(u, "NTH_HIT_MAGIC_LIFESTEAL");
+  if (magicLs && u.hitCount % magicLs.every === 0) {
+    const dealt = dealDamage(s, u, primary, atk, "MAGIC");
+    heal(s, u, dealt * magicLs.ratio);
+    pushFx(s, { kind: "PROJ", from: visualPos(u), to: visualPos(primary), style: "ORB", color: "192,38,211", t0: s.time, life: 0.3, width: 3 });
+    pushFx(s, { kind: "RING", pos: { ...primary.pos }, r: 14, color: "192,38,211", t0: s.time, life: 0.35, fill: true });
+    cue(s, "MAGIC");
+    return;
+  }
+
+  // 레인저: 다중 사격 + 치명
+  const targets: BattleUnit[] = [primary];
+  const multi = ability(u, "MULTI_SHOT");
+  if (multi && multi.targets > 1) {
+    const extra = opponents(s, u)
+      .filter((f) => f !== primary && distance(u.pos, f.pos) <= reach(u, f))
+      .sort((a, b) => distance(u.pos, a.pos) - distance(u.pos, b.pos))
+      .slice(0, multi.targets - 1);
+    targets.push(...extra);
+  }
+  const crit = ability(u, "CRIT");
+  const turretBonus = ability(u, "BONUS_VS_TURRET");
+
+  attackSound(s, u);
+  // 보스 스킬: 미세 화면 흔들림
+  if (u.kind === "BOSS" || (u.side === "ENEMY" && u.isBoss)) {
+    addShake(s, u.kind === "BOSS" ? 1.6 + u.radii.aoe / 60 : 1.4, 0.18);
+    if (u.kind === "BOSS" && u.hitCount % 4 === 1) cue(s, "ROAR");
+  }
+  for (const tgt of targets) {
+    const hits = resolveHits(s, u, tgt);
+    attackFx(s, u, tgt);
+    for (const h of hits) {
+      let dmg = atk;
+      let isCrit = false;
+      if (crit && s.rng() < crit.chance) {
+        dmg *= crit.multiplier;
+        isCrit = true;
+      }
+      if (turretBonus && h.kind === "TURRET") dmg *= turretBonus.multiplier;
+      const dealt = dealDamage(s, u, h, dmg, u.nature, { crit: isCrit });
+      onHit(s, u, h, dealt, atk);
+    }
+  }
+
+  // 아이언 골렘: 3타마다 광역
+  const nth = ability(u, "NTH_HIT_AOE");
+  if (nth && u.hitCount % nth.every === 0 && u.radii.aoe > 0) {
+    pushFx(s, { kind: "BLAST", pos: { ...primary.pos }, r: u.radii.aoe, color: "203,213,225", t0: s.time, life: 0.4, seed: u.hitCount });
+    addShake(s, 1, 0.12);
+    cue(s, "CRUSH");
+    for (const f of opponents(s, u)) {
+      if (f === primary || distance(f.pos, primary.pos) > u.radii.aoe + f.radii.footprint * 0.5) continue;
+      dealDamage(s, u, f, atk, u.nature);
+    }
+  }
+
+  // 발록 Lv.5 각성: 착탄 지점 화염 장판
+  const zone = ability(u, "GROUND_ZONE");
+  if (zone) addZone(s, primary.pos, u.radii.aoe, zone.status, atk * zone.dpsAtkRatio, zone.durationSec, keyOf(u));
+
+  // 타락한 세계수: 공격 시 주변 아군 최대HP 4% 치유
+  const healAllies = ability(u, "HEAL_ALLIES_ON_ATTACK");
+  if (healAllies) {
+    for (const a of s.units) {
+      if (!a.alive || a.side !== u.side || a.kind === "TURRET") continue;
+      if (distance(a.pos, u.pos) <= u.radii.aoe && a.hp < a.maxHp) heal(s, a, a.maxHp * healAllies.maxHpRatio);
+    }
+    pushFx(s, { kind: "RING", pos: { ...u.pos }, r: u.radii.aoe, color: "74,222,128", t0: s.time, life: 0.6 });
+  }
+}
+
+/** 공격자별 투사체 모양 */
+function projStyle(u: BattleUnit): ProjStyle {
+  switch (u.defId) {
+    case "balrog":
+    case "dragon":
+      return "FIRE";
+    case "chimera":
+    case "venom-spider":
+    case "giant-spider":
+      return "POISON";
+    case "saint":
+    case "paladin":
+      return "HOLY";
+  }
+  return u.nature === "MAGIC" ? "ORB" : "ARROW";
+}
+
+function attackSound(s: BattleState, u: BattleUnit) {
+  if (u.shape === "LINE_PIERCE") return cue(s, "LASER");
+  if (u.shape === "CONE") return cue(s, "FIRE");
+  if (u.radii.attack >= RANGED_THRESHOLD) {
+    const st = projStyle(u);
+    return cue(s, st === "ARROW" ? "ARROW" : st === "FIRE" ? "FIRE" : st === "POISON" ? "POISON" : "MAGIC");
+  }
+  cue(s, u.shape === "SINGLE" ? "SLASH" : "HIT");
+}
+
+function attackFx(s: BattleState, u: BattleUnit, tgt: BattleUnit) {
+  const from = visualPos(u);
+  const to = visualPos(tgt);
+  const c = attackColor(u);
+  const ranged = u.radii.attack >= RANGED_THRESHOLD;
+  const dist = distance(from, to);
+  // 투사체 비행 시간 (거리 비례, 짧게)
+  const flight = Math.min(0.32, 0.1 + dist / 900);
+  switch (u.shape) {
+    case "SINGLE":
+      if (ranged) pushFx(s, { kind: "PROJ", from, to, style: projStyle(u), color: c, t0: s.time, life: flight, width: u.nature === "MAGIC" ? 2.6 : 1.6 });
+      else pushFx(s, { kind: "SLASH", pos: to, angle: angleTo(from, to), r: 10, color: c, t0: s.time, life: 0.2 });
+      break;
+    case "CIRCLE":
+      if (ranged) {
+        pushFx(s, { kind: "PROJ", from, to, style: projStyle(u), color: c, t0: s.time, life: flight, width: 3.2 });
+        pushFx(s, { kind: "BLAST", pos: { ...tgt.pos }, r: u.radii.aoe, color: c, t0: s.time + flight * 0.85, life: 0.42, seed: u.id * 7 + u.hitCount });
+      } else pushFx(s, { kind: "RING", pos: { ...tgt.pos }, r: u.radii.aoe, color: c, t0: s.time, life: 0.4, fill: true });
+      break;
+    case "SELF_CIRCLE":
+      pushFx(s, { kind: "RING", pos: { ...u.pos }, r: u.radii.aoe, color: c, t0: s.time, life: 0.4, fill: true });
+      break;
+    case "CONE": {
+      const { len, half } = coneGeom(u);
+      pushFx(s, { kind: "CONE", pos: from, angle: angleTo(u.pos, tgt.pos), half, len, color: c, t0: s.time, life: 0.32 });
+      break;
+    }
+    case "LINE_PIERCE":
+      pushFx(s, { kind: "BEAM", from, to: lineEnd(u, tgt), color: c, t0: s.time, life: 0.35, width: u.radii.aoe });
+      break;
+  }
+}
+
+function attackColor(u: BattleUnit): string {
+  switch (u.defId) {
+    case "chimera":
+      return "163,230,53";
+    case "dragon":
+    case "balrog":
+    case "flame-turret":
+      return "251,146,60";
+    case "arcane-colossus":
+      return "125,211,252";
+    case "corrupted-worldtree":
+      return "134,239,172";
+    case "venom-spider":
+    case "giant-spider":
+      return "132,204,22";
+    case "fenrir":
+    case "bat":
+    case "vampire-bat":
+    case "vampire":
+      return "248,113,113";
+  }
+  if (u.side === "ENEMY") return u.nature === "MAGIC" ? "147,197,253" : "254,240,138";
+  return u.nature === "MAGIC" ? "196,181,253" : "255,255,255";
+}
+
+export function visualPos(u: BattleUnit): Vec2 {
+  return u.air ? { x: u.pos.x, y: u.pos.y - 16 } : u.pos;
+}
+
+function addZone(s: BattleState, pos: Vec2, radius: number, st: StatusEffectId, dps: number, duration: number, srcKey?: string) {
+  s.zones.push({
+    srcKey,
+    id: s.nextId++,
+    pos: { ...pos },
+    radius,
+    status: st,
+    dps,
+    remaining: duration,
+    duration,
+    color: st === "POISON" ? "132,204,22" : "249,115,22",
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* 아군 AI                                                              */
+/* ------------------------------------------------------------------ */
+
+function pickAllyTarget(s: BattleState, u: BattleUnit): BattleUnit | null {
+  const range = u.immobile ? u.radii.attack : u.radii.detect;
+  let best: BattleUnit | null = null;
+  let bestScore = Infinity;
+  for (const e of s.units) {
+    if (e.side === u.side || !isTargetable(e) || !canHit(u, e)) continue;
+    const d = distance(u.pos, e.pos);
+    // 뱀파이어: 후방(힐러·마법사·궁수)은 전열 너머까지 찾아 급강하한다
+    const backlineReach = u.priority === "BACKLINE" && e.isBackline ? BACKLINE_REACH : 1;
+    const lim = u.immobile ? range + e.radii.footprint : range * backlineReach;
+    if (d > lim) continue;
+    if (!u.immobile && distance(u.home, e.pos) > leashOf(u) * backlineReach) continue;
+    let score = d;
+    // 뱀파이어: 후방 힐러·마법사·궁수 우선
+    if (u.priority === "BACKLINE" && e.isBackline) score -= 1000;
+    // 저지 중인 적을 계속 상대
+    if (e.blockerId === u.id) score -= 500;
+    if (score < bestScore) {
+      bestScore = score;
+      best = e;
+    }
+  }
+  return best;
+}
+
+function leashOf(u: BattleUnit): number {
+  return u.radii.detect + LEASH_EXTRA;
+}
+
+function diveTo(s: BattleState, u: BattleUnit, target: BattleUnit) {
+  const land = besidePoint(s, u.pos, target, target.radii.footprint + u.radii.footprint * 0.8, u.radii.footprint, true);
+  startLeap(u, land, false, "ENGAGE", LEAP_SEC);
+  u.targetId = target.id;
+  u.air = true;
+}
+
+function updateAlly(s: BattleState, u: BattleUnit, dt: number) {
+  // 리치 소환
+  if (u.summonSlots.length) {
+    u.summonSlots.forEach((slot, i) => {
+      if (slot.aliveId !== null) return;
+      slot.timer -= dt;
+      if (slot.timer <= 0) spawnSummon(s, u, slot, i);
+    });
+  }
+  // 트롤 재생
+  const regen = ability(u, "REGEN");
+  if (regen && u.hp < u.maxHp) heal(s, u, u.maxHp * regen.maxHpRatioPerSec * dt, false);
+
+  if (status(u, "STUN")) return;
+
+  const ambush = has(u, "AMBUSH_LEAP");
+  const dive = has(u, "DIVE");
+
+  // 은신 매복: 감지 반경 진입 시 도약
+  if (u.state === "HIDDEN") {
+    const t = pickAllyTarget(s, u);
+    if (t) {
+      const land = besidePoint(s, u.pos, t, t.radii.footprint + u.radii.footprint * 0.8, u.radii.footprint, true);
+      startLeap(u, land, false, "ENGAGE");
+      u.targetId = t.id;
+      u.attackCd = Math.min(u.attackCd, 0.05);
+    }
+    return;
+  }
+
+  let target = u.targetId !== null ? s.units.find((o) => o.id === u.targetId) ?? null : null;
+  if (target && (!isTargetable(target) || !canHit(u, target))) target = null;
+  if (target && !u.immobile && distance(u.home, target.pos) > leashOf(u) * (u.priority === "BACKLINE" && target.isBackline ? BACKLINE_REACH : 1)) target = null;
+  if (target && u.immobile && distance(u.pos, target.pos) > reach(u, target)) target = null;
+  // 더 우선순위가 높은 대상으로 재선정 (저지 대상·후방)
+  const fresh = pickAllyTarget(s, u);
+  if (!target || (fresh && fresh !== target && (fresh.blockerId === u.id || (u.priority === "BACKLINE" && fresh.isBackline && !target.isBackline)))) target = fresh;
+
+  if (!target) {
+    u.targetId = null;
+    u.idleTime += dt;
+    if (u.immobile || u.kind === "TURRET") return;
+    const atHome = distance(u.pos, u.home) < 2;
+    if (ambush) {
+      if (u.idleTime >= AMBUSH_RETURN_SEC) {
+        if (atHome) {
+          u.state = "HIDDEN";
+          u.facing = u.rotation;
+        } else startLeap(u, u.home, false, "HIDDEN", LEAP_SEC * 1.4);
+      }
+      return;
+    }
+    if (dive && !u.air) {
+      if (u.idleTime >= 0.8) startLeap(u, u.home, true, "IDLE", Math.max(0.4, distance(u.pos, u.home) / (u.moveSpeed * 2.5)));
+      return;
+    }
+    if (!atHome) {
+      u.state = "RETURN";
+      moveToward(u, u.home, moveSpeedOf(u) * dt);
+      if (!u.air) u.pos = clampToFloor(s.map, u.pos, u.radii.footprint);
+    } else u.state = "IDLE";
+    return;
+  }
+
+  u.idleTime = 0;
+  u.targetId = target.id;
+  u.state = "ENGAGE";
+  const d = distance(u.pos, target.pos);
+  const r = reach(u, target);
+
+  if (d > r) {
+    if (u.immobile) return;
+    // 뱀파이어: 공중에서 감지 시 지상으로 급강하
+    if (dive && u.air) {
+      diveTo(s, u, target);
+      return;
+    }
+    // 펜리르: 고속 도약
+    if (has(u, "LEAP") && u.leapCd <= 0 && d > r + 8) {
+      const land = besidePoint(s, u.pos, target, target.radii.footprint + u.radii.footprint * 0.7, u.radii.footprint, !u.air);
+      startLeap(u, land, u.air, "ENGAGE", LEAP_SEC);
+      u.leapCd = FENRIR_LEAP_COOLDOWN;
+      u.attackCd = 0;
+      pushFx(s, { kind: "BOLT", from: { ...u.pos }, to: land, color: "226,232,240", t0: s.time, life: 0.3, width: 4 });
+      addShake(s, 1.2, 0.14);
+      cue(s, "ROAR");
+      return;
+    }
+    // 사거리 경계까지 접근
+    const stop = Math.max(0, r - 3);
+    const goal = add(target.pos, scale(normalize(sub(u.pos, target.pos)), stop));
+    moveToward(u, goal, moveSpeedOf(u) * dt);
+    if (!u.air) u.pos = clampToFloor(s.map, u.pos, u.radii.footprint);
+    return;
+  }
+
+  if (u.attackCd <= 0) performAttack(s, u, target);
+}
+
+function updateTurret(s: BattleState, u: BattleUnit) {
+  if (u.attackCd > 0) return;
+  const wall = u.mode === "WALL";
+  let best: BattleUnit | null = null;
+  let bestD = Infinity;
+  for (const e of opponents(s, u)) {
+    const d = distance(u.pos, e.pos);
+    if (d > u.radii.attack + e.radii.footprint) continue;
+    // 벽 부착 화염 포탑은 통로 방향 120° 안만 조준
+    if (wall && u.shape === "CONE" && angleDiff(angleTo(u.pos, e.pos), u.rotation) > Math.PI / 3) continue;
+    if (d < bestD) {
+      bestD = d;
+      best = e;
+    }
+  }
+  if (!best) return;
+  performAttack(s, u, best);
+}
+
+/* ------------------------------------------------------------------ */
+/* 모험가 AI                                                            */
+/* ------------------------------------------------------------------ */
+
+function findBlocker(s: BattleState, e: BattleUnit): BattleUnit | null {
+  let best: BattleUnit | null = null;
+  let bestD = Infinity;
+  for (const a of s.units) {
+    if (a.side !== "ALLY" || !a.alive || !a.blocksGround || a.air || a.kind === "TURRET") continue;
+    if (a.state === "HIDDEN" || a.leap) continue;
+    const d = distance(a.pos, e.pos);
+    if (d <= a.radii.footprint + e.radii.footprint + BLOCK_SLACK && d < bestD) {
+      bestD = d;
+      best = a;
+    }
+  }
+  return best;
+}
+
+function pickEnemyTarget(s: BattleState, e: BattleUnit, blocker: BattleUnit | null): { target: BattleUnit | null; pursue: boolean } {
+  const foes = opponents(s, e);
+  // 기사: 감지 범위 안 터렛 우선 (추격)
+  if (e.priority === "TURRET") {
+    let turret: BattleUnit | null = null;
+    let td = Infinity;
+    for (const f of foes) {
+      if (f.kind !== "TURRET") continue;
+      const d = distance(e.pos, f.pos);
+      if (d <= e.radii.detect + f.radii.footprint && d < td) {
+        td = d;
+        turret = f;
+      }
+    }
+    if (turret) return { target: turret, pursue: true };
+  }
+  if (blocker && distance(e.pos, blocker.pos) <= reach(e, blocker) + 2) return { target: blocker, pursue: false };
+  let best: BattleUnit | null = null;
+  let bestScore = Infinity;
+  for (const f of foes) {
+    const d = distance(e.pos, f.pos);
+    if (d > reach(e, f)) continue;
+    let score = d;
+    if (e.priority === "AIR" && f.air) score -= 1000;
+    if (score < bestScore) {
+      bestScore = score;
+      best = f;
+    }
+  }
+  return { target: best, pursue: false };
+}
+
+function updateHealer(s: BattleState, e: BattleUnit): boolean {
+  const h = ability(e, "HEAL");
+  if (!h || e.attackCd > 0) return false;
+  const amount = effectiveAtk(s, e) * h.powerAtkRatio;
+  if (h.area) {
+    // 성녀: 광역 회복
+    const hurt = s.units.filter((a) => a.alive && a.side === e.side && a.hp < a.maxHp && distance(a.pos, e.pos) <= e.radii.aoe);
+    if (!hurt.length) return false;
+    for (const a of hurt) heal(s, a, amount);
+    pushFx(s, { kind: "RING", pos: { ...e.pos }, r: e.radii.aoe, color: "250,204,21", t0: s.time, life: 0.5, fill: true });
+    cue(s, "HEAL");
+  } else {
+    // 힐러: 체력 비율 최저 아군 단일 회복
+    let best: BattleUnit | null = null;
+    let ratio = 1;
+    for (const a of s.units) {
+      if (!a.alive || a.side !== e.side || a.hp >= a.maxHp) continue;
+      if (distance(a.pos, e.pos) > e.radii.attack + a.radii.footprint) continue;
+      const r = a.hp / a.maxHp;
+      if (r < ratio) {
+        ratio = r;
+        best = a;
+      }
+    }
+    if (!best) return false;
+    heal(s, best, amount);
+    pushFx(s, { kind: "PROJ", from: { ...e.pos }, to: { ...best.pos }, style: "HOLY", color: "190,242,100", t0: s.time, life: 0.28, width: 2.2 });
+    cue(s, "HEAL");
+  }
+  e.attackCd = 1 / e.aspd;
+  e.attackAnim = 0.18;
+  return true;
+}
+
+function marchStep(s: BattleState, e: BattleUnit, dist: number) {
+  // 밀려서 이미 지나친 경로점은 건너뛴다 (되돌아가며 정체되는 현상 방지)
+  while (e.wp < e.route.length - 1) {
+    const a = e.route[e.wp];
+    const b = e.route[e.wp + 1];
+    const passed = (e.pos.x - a.x) * (b.x - a.x) + (e.pos.y - a.y) * (b.y - a.y) > 0;
+    if (!passed && distance(e.pos, lanePoint(e.route, e.wp, e.laneOffset)) > 8) break;
+    e.wp++;
+  }
+  let left = dist;
+  for (let guard = 0; guard < 4 && left > 0; guard++) {
+    if (e.wp >= e.route.length) break;
+    const goal = lanePoint(e.route, e.wp, e.laneOffset);
+    const d = distance(e.pos, goal);
+    if (d <= left) {
+      e.pos = goal;
+      left -= d;
+      e.wp++;
+    } else {
+      moveToward(e, goal, left);
+      left = 0;
+    }
+  }
+  e.facing = angleTo(e.prevPos, e.pos);
+}
+
+/** 공포: 경로를 역주행 */
+function retreatStep(e: BattleUnit, dist: number) {
+  const prev = Math.max(0, e.wp - 1);
+  const goal = lanePoint(e.route, prev, e.laneOffset);
+  if (moveToward(e, goal, dist) && e.wp > 1) e.wp--;
+}
+
+/** 압착 벽면 넉백: 진행 경로 반대 방향으로 */
+function knockBack(s: BattleState, e: BattleUnit, dist: number) {
+  retreatStep(e, dist);
+  if (!isOnFloor(s.map, e.pos)) e.pos = clampToFloor(s.map, e.pos, e.radii.footprint);
+}
+
+function updateEnemy(s: BattleState, e: BattleUnit, dt: number) {
+  if (status(e, "STUN")) {
+    e.blockerId = null;
+    return;
+  }
+  if (status(e, "FEAR")) {
+    e.blockerId = null;
+    retreatStep(e, moveSpeedOf(e) * dt);
+    return;
+  }
+
+  // 팔라딘: 8초마다 보호막
+  const shield = ability(e, "PERIODIC_SHIELD");
+  if (shield) {
+    e.periodic -= dt;
+    if (e.periodic <= 0) {
+      e.periodic = shield.intervalSec;
+      e.shield = Math.max(e.shield, e.maxHp * shield.maxHpRatio);
+      pushFx(s, { kind: "RING", pos: { ...e.pos }, r: e.radii.footprint + 6, color: "226,232,240", t0: s.time, life: 0.5 });
+    }
+  }
+  // 성녀: 6초마다 출혈·독 중 1종 정화
+  const cleanse = ability(e, "PERIODIC_CLEANSE");
+  if (cleanse) {
+    e.periodic -= dt;
+    if (e.periodic <= 0) {
+      e.periodic = cleanse.intervalSec;
+      const near = s.units.filter((a) => a.alive && a.side === e.side && distance(a.pos, e.pos) <= Math.max(e.radii.aoe, e.radii.attack));
+      for (let n = 0; n < cleanse.count; n++) {
+        let pick: StatusEffectId | null = null;
+        let most = 0;
+        for (const st of cleanse.statuses) {
+          const c = near.filter((a) => status(a, st)).length;
+          if (c > most) {
+            most = c;
+            pick = st;
+          }
+        }
+        if (!pick) break;
+        for (const a of near) a.statuses = a.statuses.filter((x) => x.id !== pick);
+        pushFx(s, { kind: "RING", pos: { ...e.pos }, r: Math.max(e.radii.aoe, e.radii.attack), color: "254,249,195", t0: s.time, life: 0.6 });
+        pushFx(s, { kind: "TEXT", pos: { ...e.pos }, text: `정화(${STATUS_EFFECTS[pick].name})`, color: "#fef9c3", t0: s.time, life: 1 });
+      }
+    }
+  }
+
+  const rooted = !!status(e, "ROOT");
+  const blocker = findBlocker(s, e);
+  e.blockerId = blocker?.id ?? null;
+
+  let engaged = false;
+  let pursueGoal: Vec2 | null = null;
+  if (e.isHealer) {
+    updateHealer(s, e);
+  } else {
+    const { target, pursue } = pickEnemyTarget(s, e, blocker);
+    if (target) {
+      const d = distance(e.pos, target.pos);
+      const r = reach(e, target);
+      e.targetId = target.id;
+      if (d <= r) {
+        if (e.attackCd <= 0) performAttack(s, e, target);
+        // 원거리는 이동하며 사격한다 (멈춰 서면 사거리 밖 아군과 교착). 터렛 공략 중인 기사만 정지.
+        if (pursue) engaged = true;
+      } else if (pursue) {
+        pursueGoal = add(target.pos, scale(normalize(sub(e.pos, target.pos)), Math.max(0, r - 3)));
+      }
+    } else e.targetId = null;
+  }
+
+  if (rooted || blocker || engaged) return;
+  const speed = moveSpeedOf(e) * dt;
+  if (pursueGoal) {
+    moveToward(e, pursueGoal, speed);
+    if (!isOnFloor(s.map, e.pos)) e.pos = clampToFloor(s.map, e.pos, e.radii.footprint);
+    return;
+  }
+  marchStep(s, e, speed);
+
+  // 코어 도달
+  if (e.wp >= e.route.length || distance(e.pos, s.map.corePoint) <= CORE_RADIUS + e.radii.footprint * 0.5) {
+    e.alive = false;
+    e.leaked = true;
+    s.leaks++;
+    if (e.waveIndex >= 0) s.waveResolved[e.waveIndex]++;
+    const dmg = e.isBoss ? CORE_LEAK_DAMAGE.FLOOR_BOSS : e.isHero ? CORE_LEAK_DAMAGE.HERO : CORE_LEAK_DAMAGE.BASIC;
+    s.coreHp = Math.max(0, s.coreHp - dmg);
+    s.coreHitAt = s.time;
+    addShake(s, 2.2, 0.22);
+    cue(s, "CORE");
+    pushFx(s, { kind: "RING", pos: { ...s.map.corePoint }, r: 30, color: "248,113,113", t0: s.time, life: 0.5, fill: true });
+    pushFx(s, { kind: "TEXT", pos: { x: s.map.corePoint.x, y: s.map.corePoint.y - 22 }, text: `코어 -${dmg}`, color: "#f87171", t0: s.time, life: 1, big: true });
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 함정 발동 (매복 / 설치)                                               */
+/* ------------------------------------------------------------------ */
+
+function updateTraps(s: BattleState) {
+  const enemies = s.units.filter((e) => e.side === "ENEMY" && e.alive && !e.air);
+  for (const t of s.traps) {
+    if (!t.alive) continue;
+    const def = TRAPS[t.defId];
+    const trig = def.radii.trigger ?? 0;
+    let fired = false;
+    if (def.shape === "SPAN_LINE" && t.spanEnd) {
+      // 인계철선: 이동 선분 교차 또는 선분 접촉
+      fired = enemies.some(
+        (e) => segmentsIntersect(e.prevPos, e.pos, t.pos, t.spanEnd!) || distanceToSegment(e.pos, t.pos, t.spanEnd!) <= trig + e.radii.footprint * 0.5,
+      );
+    } else if (def.shape === "RECT_ALONG_NORMAL" && t.box) {
+      fired = enemies.some((e) => pointInQuad(e.pos, t.box!));
+    } else {
+      fired = enemies.some((e) => distance(e.pos, t.pos) <= trig + e.radii.footprint * 0.5);
+    }
+    if (!fired) continue;
+    t.alive = false;
+    fireTrap(s, t, enemies);
+  }
+}
+
+function pointInQuad(p: Vec2, q: Vec2[]): boolean {
+  let sign = 0;
+  for (let i = 0; i < q.length; i++) {
+    const a = q[i];
+    const b = q[(i + 1) % q.length];
+    const c = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+    if (c === 0) continue;
+    const sg = Math.sign(c);
+    if (sign === 0) sign = sg;
+    else if (sg !== sign) return false;
+  }
+  return true;
+}
+
+function fireTrap(s: BattleState, t: BattleTrap, enemies: BattleUnit[]) {
+  const def = TRAPS[t.defId];
+  const aoe = def.radii.aoe;
+  const src = `t${t.id}`;
+  const applyAll = (e: BattleUnit) => {
+    for (const a of def.abilities) if (a.kind === "APPLY_STATUS") applyStatus(s, e, a.status, t.atk, src, a.durationSec);
+  };
+  switch (t.defId) {
+    case "poison-gas": {
+      // 5초 독 장판 (초당 ATK)
+      const z = def.abilities.find((a) => a.kind === "GROUND_ZONE");
+      const dur = z && z.kind === "GROUND_ZONE" ? z.durationSec : 5;
+      const ratio = z && z.kind === "GROUND_ZONE" ? z.dpsAtkRatio : 1;
+      addZone(s, t.pos, aoe, "POISON", t.atk * ratio, dur, src);
+      pushFx(s, { kind: "BLAST", pos: { ...t.pos }, r: aoe, color: "132,204,22", t0: s.time, life: 0.5, seed: t.id });
+      cue(s, "POISON");
+      return;
+    }
+    case "fire-tripwire": {
+      const a = t.pos;
+      const b = t.spanEnd ?? t.pos;
+      const len = distance(a, b);
+      const n = Math.max(2, Math.ceil(len / 22));
+      for (let i = 0; i <= n; i++) {
+        const p = { x: a.x + ((b.x - a.x) * i) / n, y: a.y + ((b.y - a.y) * i) / n };
+        pushFx(s, { kind: "BLAST", pos: p, r: aoe, color: "249,115,22", t0: s.time + i * 0.035, life: 0.45, seed: t.id * 31 + i });
+      }
+      addShake(s, 1.8, 0.2);
+      cue(s, "EXPLOSION");
+      cue(s, "FIRE");
+      for (const e of enemies) {
+        if (distanceToSegment(e.pos, a, b) > aoe + e.radii.footprint * 0.5) continue;
+        dealDamage(s, null, e, t.atk, def.damageNature, { srcKey: src });
+        applyAll(e);
+      }
+      return;
+    }
+    case "crusher-wall": {
+      const box = t.box ?? [];
+      if (box.length === 4) {
+        const base = { x: (box[0].x + box[3].x) / 2, y: (box[0].y + box[3].y) / 2 };
+        const far = { x: (box[1].x + box[2].x) / 2, y: (box[1].y + box[2].y) / 2 };
+        pushFx(s, { kind: "CRUSH", base, angle: angleTo(base, far), depth: distance(base, far), halfWidth: distance(box[0], box[3]) / 2, t0: s.time, life: 0.6 });
+      }
+      addShake(s, 2.4, 0.22);
+      cue(s, "CRUSH");
+      const kb = def.abilities.find((x) => x.kind === "KNOCKBACK");
+      for (const e of enemies) {
+        if (!pointInQuad(e.pos, box) && distance(e.pos, t.pos) > aoe) continue;
+        dealDamage(s, null, e, t.atk, def.damageNature, { srcKey: src });
+        if (kb && kb.kind === "KNOCKBACK" && e.alive) knockBack(s, e, kb.distance);
+      }
+      return;
+    }
+    default: {
+      if (t.defId === "lightning-trap") {
+        pushFx(s, { kind: "LIGHTNING", from: { x: t.pos.x + (s.rng() - 0.5) * 30, y: t.pos.y - 120 }, to: { ...t.pos }, color: "253,224,71", t0: s.time, life: 0.4, seed: t.id });
+        pushFx(s, { kind: "RING", pos: { ...t.pos }, r: aoe, color: "253,224,71", t0: s.time, life: 0.45, fill: true });
+        addShake(s, 2, 0.18);
+        cue(s, "LIGHTNING");
+      } else if (t.defId === "spike-floor") {
+        pushFx(s, { kind: "SPIKES", pos: { ...t.pos }, r: aoe, t0: s.time, life: 0.55, seed: t.id });
+        cue(s, "SLASH");
+        cue(s, "HIT");
+      } else {
+        pushFx(s, { kind: "BLAST", pos: { ...t.pos }, r: aoe, color: "251,146,60", t0: s.time, life: 0.55, seed: t.id });
+        addShake(s, 2.2, 0.2);
+        cue(s, "EXPLOSION");
+      }
+      for (const e of enemies) {
+        if (distance(e.pos, t.pos) > aoe + e.radii.footprint * 0.5) continue;
+        dealDamage(s, null, e, t.atk, def.damageNature, { srcKey: src });
+        applyAll(e);
+      }
+    }
+  }
+}
+
+function updateZones(s: BattleState, dt: number) {
+  for (const z of s.zones) {
+    z.remaining -= dt;
+    for (const e of s.units) {
+      if (e.side !== "ENEMY" || !e.alive || e.air) continue;
+      if (distance(e.pos, z.pos) > z.radius + e.radii.footprint * 0.5) continue;
+      const dealt = dealDamage(s, null, e, z.dps * dt, "TRUE", { srcKey: z.srcKey });
+      const k = z.status === "POISON" ? "POISON" : "BURN";
+      e.dotAcc[k] = (e.dotAcc[k] ?? 0) + dealt;
+      // 장판 표식 (독: 치유 감소 50%) — 피해는 장판이 직접 주므로 casterAtk 0
+      applyStatus(s, e, z.status, 0, `z${z.id}`, 0.5);
+    }
+  }
+  s.zones = s.zones.filter((z) => z.remaining > 0);
+}
+
+/* ------------------------------------------------------------------ */
+/* 메인 스텝                                                            */
+/* ------------------------------------------------------------------ */
+
+function resolveSeparation(s: BattleState) {
+  const ground = s.units.filter((u) => u.alive && u.side === "ENEMY" && !u.air);
+  for (let i = 0; i < ground.length; i++) {
+    for (let j = i + 1; j < ground.length; j++) {
+      const a = ground[i];
+      const b = ground[j];
+      const min = (a.radii.footprint + b.radii.footprint) * 0.8;
+      const dx = b.pos.x - a.pos.x;
+      const dy = b.pos.y - a.pos.y;
+      const d = Math.hypot(dx, dy);
+      if (d >= min || d < 1e-4) continue;
+      const push = ((min - d) / d) * 0.25;
+      a.pos = { x: a.pos.x - dx * push, y: a.pos.y - dy * push };
+      b.pos = { x: b.pos.x + dx * push, y: b.pos.y + dy * push };
+    }
+  }
+  for (const u of ground) if (!isOnFloor(s.map, u.pos)) u.pos = clampToFloor(s.map, u.pos, u.radii.footprint);
+}
+
+function updateWaves(s: BattleState) {
+  // 필드가 비면 다음 웨이브를 앞당긴다
+  const anyEnemy = s.units.some((u) => u.side === "ENEMY" && u.alive);
+  const next = s.spawnQueue[0];
+  if (!anyEnemy && next && next.time - s.time > EARLY_CALL_SEC) {
+    const startedAll = s.waveStarts.every((ws, i) => ws > s.time || s.waveResolved[i] >= s.waveTotals[i]);
+    if (startedAll) {
+      const shift = next.time - s.time - EARLY_CALL_SEC;
+      for (const e of s.spawnQueue) e.time -= shift;
+      for (let i = 0; i < s.waveStarts.length; i++) if (s.waveStarts[i] > s.time) s.waveStarts[i] -= shift;
+    }
+  }
+  while (s.spawnQueue.length && s.spawnQueue[0].time <= s.time) spawnAdventurer(s, s.spawnQueue.shift()!);
+}
+
+/** 고정 스텝 1회 */
+export function stepBattle(s: BattleState, dt: number) {
+  if (s.outcome) return;
+  s.time += dt;
+  updateWaves(s);
+
+  for (const u of s.units) {
+    if (!u.alive) continue;
+    u.prevPos = { ...u.pos };
+    u.attackCd -= dt;
+    u.leapCd -= dt;
+    u.hitFlash = Math.max(0, u.hitFlash - dt);
+    u.attackAnim = Math.max(0, u.attackAnim - dt);
+  }
+
+  for (const u of s.units) {
+    if (!u.alive) continue;
+    tickStatuses(s, u, dt);
+    if (!u.alive) continue;
+    if (u.leap) {
+      const l = u.leap;
+      l.t += dt;
+      const k = Math.min(1, l.t / l.dur);
+      u.pos = { x: l.from.x + (l.to.x - l.from.x) * k, y: l.from.y + (l.to.y - l.from.y) * k };
+      if (k >= 1) {
+        u.leap = null;
+        u.air = l.landAir;
+        u.state = l.then;
+        u.idleTime = 0;
+        if (l.then === "HIDDEN") u.facing = u.rotation;
+      }
+      continue;
+    }
+    if (u.side === "ENEMY") updateEnemy(s, u, dt);
+    else if (u.kind === "TURRET") updateTurret(s, u);
+    else updateAlly(s, u, dt);
+  }
+
+  updateTraps(s);
+  updateZones(s, dt);
+  resolveSeparation(s);
+
+  // 죽은 개체 정리 (렌더 페이드용으로 잠시 남기지 않고 즉시 제거)
+  if (s.units.some((u) => !u.alive)) s.units = s.units.filter((u) => u.alive);
+  s.fx = s.fx.filter((f) => s.time - f.t0 <= f.life);
+
+  // 승패 판정
+  if (s.coreHp <= 0) s.outcome = "DEFEAT";
+  else if (!s.spawnQueue.length && !s.units.some((u) => u.side === "ENEMY")) s.outcome = "VICTORY";
+}
+
+/* ------------------------------------------------------------------ */
+/* 진행 정보                                                            */
+/* ------------------------------------------------------------------ */
+
+/** 시작된 웨이브 수 (1-base 표시용, 0 = 첫 웨이브 대기) */
+export function currentWave(s: BattleState): number {
+  let n = 0;
+  for (const ws of s.waveStarts) if (ws <= s.time) n++;
+  return n;
+}
+
+/** 다음 웨이브 시작까지 남은 초 (없으면 null) */
+export function nextWaveIn(s: BattleState): number | null {
+  const ws = s.waveStarts.find((w) => w > s.time);
+  return ws === undefined ? null : ws - s.time;
+}
+
+/** 패배 보상용: 모든 개체가 처리된 웨이브 비율 */
+export function waveClearRatio(s: BattleState): number {
+  if (!s.totalWaves) return 0;
+  let cleared = 0;
+  for (let i = 0; i < s.totalWaves; i++) if (s.waveStarts[i] <= s.time && s.waveResolved[i] >= s.waveTotals[i]) cleared++;
+  return cleared / s.totalWaves;
+}
+
+export function enemiesRemaining(s: BattleState): number {
+  return s.spawnQueue.length + s.units.filter((u) => u.side === "ENEMY").length;
+}
+
+/* ------------------------------------------------------------------ */
+/* requestAnimationFrame 고정 타임스텝 루프                               */
+/* ------------------------------------------------------------------ */
+
+export interface BattleLoopOptions {
+  getSpeed: () => number;
+  isPaused: () => boolean;
+  /** 매 프레임 (시뮬레이션 후) */
+  onFrame?: (s: BattleState) => void;
+  /** 승패 확정 시 1회 */
+  onEnd?: (outcome: BattleOutcome, s: BattleState) => void;
+}
+
+/**
+ * - 실시간 dt 를 MAX_FRAME_DT 로 클램핑한 뒤 배속을 곱해 누적, FIXED_DT 단위로 소모한다.
+ * - 반환값: 루프 정지 함수
+ */
+export function createBattleLoop(s: BattleState, opts: BattleLoopOptions): () => void {
+  let raf = 0;
+  let last = -1;
+  let acc = 0;
+  let ended = false;
+  const frame = (now: number) => {
+    raf = requestAnimationFrame(frame);
+    const real = last < 0 ? 0 : Math.min(MAX_FRAME_DT, Math.max(0, (now - last) / 1000));
+    last = now;
+    if (!opts.isPaused() && !s.outcome) {
+      acc += real * Math.max(0, opts.getSpeed());
+      let steps = 0;
+      const maxSteps = Math.ceil((MAX_FRAME_DT * 3) / FIXED_DT) + 1;
+      while (acc >= FIXED_DT && steps < maxSteps && !s.outcome) {
+        stepBattle(s, FIXED_DT);
+        acc -= FIXED_DT;
+        steps++;
+      }
+      if (steps >= maxSteps) acc = 0;
+    }
+    opts.onFrame?.(s);
+    if (s.outcome && !ended) {
+      ended = true;
+      opts.onEnd?.(s.outcome, s);
+    }
+  };
+  raf = requestAnimationFrame(frame);
+  return () => cancelAnimationFrame(raf);
+}

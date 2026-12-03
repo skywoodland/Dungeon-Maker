@@ -1,0 +1,121 @@
+"use client";
+
+/**
+ * 9:16 모바일 게임 뷰포트 (SPEC §1.1)
+ *
+ * - 루트: h-dvh w-screen overflow-hidden select-none + 레터박스 #0a0a0c
+ * - 스테이지: 가상 좌표 360x640 을 화면에 맞춰 transform: scale 로 확대/축소 (모든 씬은 360x640 기준으로 설계)
+ * - 씬 전환: 0.2초 검은 페이드 오버레이 (store.transitioning)
+ * - 도감 / 설정: 씬을 이탈하지 않는 오버레이 모달
+ */
+
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+
+import { LETTERBOX_COLOR, SCENE_FADE_SEC, VIRTUAL_HEIGHT, VIRTUAL_WIDTH } from "@/data/balance";
+import { initSound, syncSoundSettings } from "@/engine/sound";
+import { useGameStore } from "@/store/useGameStore";
+
+import { CodexModal } from "./modals/CodexModal";
+import { SettingsModal } from "./modals/SettingsModal";
+
+/** 네이티브 스크롤을 허용하는 영역 (그 밖의 한 손가락 드래그는 브라우저 기본 동작 차단) */
+const NATIVE_SCROLL_SELECTOR = ".game-scroll, .dock-scroll, input, textarea, select";
+
+/**
+ * 모바일 브라우저 기본 제스처 차단 — 게임 입력(pointer 이벤트)은 그대로 둔다.
+ * - iOS Safari 는 viewport `user-scalable=no` 를 무시하므로 gesture* / 멀티터치 touchmove 를 직접 막는다.
+ * - 스크롤 영역 밖 드래그는 당겨서 새로고침 · 러버밴드 · 주소창 접힘을 일으키지 않도록 막는다.
+ *   (touchmove 를 막아도 pointermove 는 계속 발생하므로 드래그 배치에는 영향 없음)
+ * - 데스크톱 트랙패드 핀치(ctrl+wheel)로 페이지가 확대되지 않도록 막는다.
+ */
+function guardTouchGestures(): () => void {
+  const prevent = (e: Event) => e.preventDefault();
+  const onTouchMove = (e: TouchEvent) => {
+    if (e.touches.length > 1) {
+      e.preventDefault();
+      return;
+    }
+    const target = e.target instanceof Element ? e.target : null;
+    if (!target?.closest(NATIVE_SCROLL_SELECTOR) && e.cancelable) e.preventDefault();
+  };
+  const onWheel = (e: WheelEvent) => {
+    if (e.ctrlKey) e.preventDefault();
+  };
+  const active = { passive: false } as const;
+  const gestures = ["gesturestart", "gesturechange", "gestureend"] as const;
+  gestures.forEach((g) => document.addEventListener(g, prevent, active));
+  document.addEventListener("touchmove", onTouchMove, active);
+  document.addEventListener("dblclick", prevent, active);
+  document.addEventListener("wheel", onWheel, active);
+  return () => {
+    gestures.forEach((g) => document.removeEventListener(g, prevent));
+    document.removeEventListener("touchmove", onTouchMove);
+    document.removeEventListener("dblclick", prevent);
+    document.removeEventListener("wheel", onWheel);
+  };
+}
+
+export function GameViewport({ children }: { children: ReactNode }) {
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState<number | null>(null);
+
+  const transitioning = useGameStore((s) => s.transitioning);
+  const overlay = useGameStore((s) => s.overlay);
+  const muted = useGameStore((s) => s.settings.muted);
+  const sfxVolume = useGameStore((s) => s.settings.sfxVolume);
+
+  // Web Audio 효과음: 첫 입력 시 컨텍스트 해제 + 설정 모달 음소거/볼륨 연동
+  useEffect(() => initSound(), []);
+  useEffect(() => syncSoundSettings({ muted, sfxVolume }), [muted, sfxVolume]);
+  useEffect(() => guardTouchGestures(), []);
+
+  useLayoutEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const fit = () => {
+      const { clientWidth: w, clientHeight: h } = el;
+      setScale(Math.min(w / VIRTUAL_WIDTH, h / VIRTUAL_HEIGHT));
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  return (
+    <div
+      ref={rootRef}
+      className="relative h-dvh w-screen overflow-hidden select-none bg-[#0a0a0c]"
+      style={{ backgroundColor: LETTERBOX_COLOR, overscrollBehavior: "none" }}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      <div
+        className="absolute top-1/2 left-1/2 overflow-hidden bg-abyss text-bone shadow-[0_0_60px_rgb(0_0_0/0.9)]"
+        style={{
+          width: VIRTUAL_WIDTH,
+          height: VIRTUAL_HEIGHT,
+          transform: `translate(-50%, -50%) scale(${scale ?? 1})`,
+          visibility: scale === null ? "hidden" : "visible",
+        }}
+      >
+        {/* 현재 씬 */}
+        <div className="absolute inset-0">{children}</div>
+
+        {/* 공통 오버레이 모달 (씬 유지) */}
+        {overlay === "SETTINGS" ? <SettingsModal /> : null}
+        {overlay === "CODEX" ? <CodexModal /> : null}
+
+        {/* 씬 전환 페이드 (0.2초) — 전환 중에는 입력 차단 */}
+        <div
+          aria-hidden
+          className="absolute inset-0 z-[100] bg-black transition-opacity ease-linear"
+          style={{
+            opacity: transitioning ? 1 : 0,
+            transitionDuration: `${SCENE_FADE_SEC}s`,
+            pointerEvents: transitioning ? "auto" : "none",
+          }}
+        />
+      </div>
+    </div>
+  );
+}
