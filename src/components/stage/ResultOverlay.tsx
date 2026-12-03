@@ -12,7 +12,7 @@
 import { ChevronsRight, Clock, Crown, Hammer, Map as MapIcon, RotateCcw, ScrollText, Skull, Sparkles, Swords, Trophy, Unlock } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { ALLY_BOSSES, MONSTERS, TRAPS } from "@/data/balance";
+import { ALLY_BOSSES, MONSTERS, TRAPS, UNLOCK_LEVEL } from "@/data/balance";
 import { chapterOf, floorOf, getStage, isStageUnlocked, parseStageKey } from "@/data/stages";
 import { playSfx } from "@/engine/sound";
 import { useGameStore, type BattleSummary, type StageOutcome, type UnlockNotice } from "@/store/useGameStore";
@@ -45,7 +45,7 @@ function bannerOf(n: UnlockNotice): UnlockBanner | null {
         key: `M:${n.id}`,
         tag: d.tier === "ELITE" ? "정예 유닛" : "상위 유닛",
         title: d.name,
-        sub: d.tier === "ELITE" ? "Lv.5 달성 시 고유 각성 패시브" : `${d.evolvesFrom ? MONSTERS[d.evolvesFrom].name : ""} Lv.5 달성 해금 (하위 유닛 유지)`,
+        sub: d.tier === "ELITE" ? `Lv.${UNLOCK_LEVEL} 달성 시 고유 각성 패시브` : `${d.evolvesFrom ? MONSTERS[d.evolvesFrom].name : ""} Lv.${UNLOCK_LEVEL} 달성 해금 (하위 유닛 유지)`,
         sprite: n.id,
       };
     }
@@ -119,7 +119,6 @@ export function ResultOverlay({ onRetry }: { onRetry: () => void }) {
   const stageRecords = useGameStore((s) => s.stageRecords);
   const seenStoryCards = useGameStore((s) => s.seenStoryCards);
   const changeScene = useGameStore((s) => s.changeScene);
-  const selectStage = useGameStore((s) => s.selectStage);
   const markStoryCardSeen = useGameStore((s) => s.markStoryCardSeen);
   const clearUnlockNotices = useGameStore((s) => s.clearUnlockNotices);
 
@@ -166,9 +165,9 @@ export function ResultOverlay({ onRetry }: { onRetry: () => void }) {
 
   // 스테이지 선택은 출발 직전에 — selectedStage 가 바뀌면 DungeonStage 가 새 인스턴스로 교체된다
   const depart = (st: NonNullable<typeof nextStage>) => {
-    if (!selectStage({ difficulty: st.difficulty, index: st.index })) return;
+    // 출전 스테이지는 페이드가 끝나 화면이 바뀌는 순간에 교체 (현재 결과 화면이 먼저 바뀌지 않도록)
+    if (!changeScene("DEPLOY", { stage: { difficulty: st.difficulty, index: st.index } })) return;
     leaving.current = true;
-    changeScene("DEPLOY");
   };
 
   const goNext = () => {

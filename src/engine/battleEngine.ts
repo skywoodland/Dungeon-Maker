@@ -70,8 +70,6 @@ const AMBUSH_RETURN_SEC = 2.5;
 const LEAP_SEC = 0.32;
 /** 펜리르 고속 도약 쿨타임 (초) */
 const FENRIR_LEAP_COOLDOWN = 4;
-/** 웨이브 사이 필드가 비면 다음 웨이브를 이 시간 뒤로 당긴다 */
-const EARLY_CALL_SEC = 2;
 const FX_CAP = 260;
 
 /* ------------------------------------------------------------------ */
@@ -106,6 +104,8 @@ export interface BattleUnit {
   defId: MonsterId | AllyBossId | AdventurerId | TrapId;
   /** 렌더용 배치 참조 (모험가는 null) */
   ref: PlaceableRef | null;
+  /** 배치(Placement.uid) 출신 개체 — 소환수·모험가는 null */
+  placementUid: string | null;
   name: string;
   pos: Vec2;
   prevPos: Vec2;
@@ -169,6 +169,7 @@ export interface BattleTrap {
   id: number;
   defId: TrapId;
   ref: PlaceableRef;
+  placementUid: string | null;
   pos: Vec2;
   rotation: number;
   mode: ResolvedMode;
@@ -255,6 +256,13 @@ export const HIT_FLASH_SEC = 0.08;
 
 export type BattleOutcome = "VICTORY" | "DEFEAT";
 
+/**
+ * 웨이브 진행 단계
+ * - WAVE: 웨이브 진행 중 (출현 대기 포함)
+ * - INTERMISSION: 웨이브 클리어 후 정비 — [웨이브 시작](startNextWave) 전까지 다음 웨이브가 오지 않는다
+ */
+export type BattlePhase = "WAVE" | "INTERMISSION";
+
 interface SpawnEntry {
   time: number;
   adventurerId: AdventurerId;
@@ -275,10 +283,20 @@ export interface BattleState {
   coreMaxHp: number;
   coreHitAt: number;
   spawnQueue: SpawnEntry[];
+  /** 웨이브별 출현 목록 (time = 웨이브 시작 기준 상대 초) */
+  waveEntries: SpawnEntry[][];
+  /** 웨이브 시작 시각 (아직 시작 안 한 웨이브는 Infinity) */
   waveStarts: number[];
   waveTotals: number[];
   waveResolved: number[];
   totalWaves: number;
+  phase: BattlePhase;
+  /** 마지막으로 시작한 웨이브 (0-base, 시작 전 -1) */
+  activeWave: number;
+  /** 정비 단계에 들어가면 즉시 다음 웨이브를 자동 시작 (헤드리스 검증용) */
+  autoStartWaves: boolean;
+  /** 중간 배치에 쓰는 레벨 정보 */
+  levels: Pick<BattleInput, "unitLevels" | "trapLevels" | "awakenedUnits">;
   kills: number;
   leaks: number;
   outcome: BattleOutcome | null;
@@ -300,6 +318,8 @@ export interface BattleInput {
   trapLevels: Partial<Record<TrapId, number>>;
   awakenedUnits: readonly MonsterId[];
   seed?: number;
+  /** true 면 웨이브 사이 정비 없이 바로 다음 웨이브를 시작 (헤드리스 검증용) */
+  autoStartWaves?: boolean;
 }
 
 /* ------------------------------------------------------------------ */
@@ -313,6 +333,7 @@ function baseUnit(id: number, side: Side, kind: UnitKind): Omit<BattleUnit, "def
     kind,
     prevPos: { x: 0, y: 0 },
     home: { x: 0, y: 0 },
+    placementUid: null,
     rotation: 0,
     mode: "FLOOR",
     air: false,
@@ -465,10 +486,15 @@ export function createBattle(input: BattleInput): BattleState {
     coreMaxHp: DUNGEON_CORE_HP,
     coreHitAt: -10,
     spawnQueue: [],
+    waveEntries: [],
     waveStarts: [],
     waveTotals: [],
     waveResolved: [],
     totalWaves: stage.waves.length,
+    phase: "WAVE",
+    activeWave: -1,
+    autoStartWaves: input.autoStartWaves ?? false,
+    levels: { unitLevels: input.unitLevels, trapLevels: input.trapLevels, awakenedUnits: input.awakenedUnits },
     kills: 0,
     leaks: 0,
     outcome: null,
@@ -479,23 +505,64 @@ export function createBattle(input: BattleInput): BattleState {
     shake: { amp: 0, until: -1, dur: 0.2 },
   };
 
-  for (const p of input.placements) {
+  deployPlacements(s, input.placements);
+
+  // 웨이브별 출현 목록 (상대 시각)
+  stage.waves.forEach((w, wi) => {
+    const entries: SpawnEntry[] = [];
+    for (const g of w.groups) {
+      for (let i = 0; i < g.count; i++) {
+        entries.push({
+          time: w.delaySec + g.startOffsetSec + i * g.intervalSec,
+          adventurerId: g.adventurerId,
+          spawnId: g.spawnId,
+          isBoss: g.isBoss,
+          wave: wi,
+        });
+      }
+    }
+    entries.sort((a, b) => a.time - b.time);
+    s.waveEntries.push(entries);
+    s.waveStarts.push(Infinity);
+    s.waveTotals.push(entries.length);
+    s.waveResolved.push(0);
+  });
+
+  // 첫 웨이브는 [전투 시작]과 동시에 진행
+  startWave(s);
+  return s;
+}
+
+/** 배치 목록을 전투 개체로 생성 (전투 시작 + 정비 중 추가 배치 공용) */
+function deployPlacements(s: BattleState, placements: readonly Placement[]) {
+  const { unitLevels, trapLevels, awakenedUnits } = s.levels;
+  for (const p of placements) {
     if (p.ref.kind === "MONSTER") {
       const id = p.ref.id;
-      s.units.push(makeMonster(s, id, input.unitLevels[id] ?? 1, input.awakenedUnits.includes(id), p));
+      const u = makeMonster(s, id, unitLevels[id] ?? 1, awakenedUnits.includes(id), p);
+      u.placementUid = p.uid;
+      s.units.push(u);
+      s.records[`u${u.id}`] = { key: `u${u.id}`, ref: p.ref, name: u.name, dealt: 0, kills: 0 };
     } else if (p.ref.kind === "BOSS") {
-      s.units.push(makeBoss(p.ref.id, stage.difficulty, s, p));
+      const u = makeBoss(p.ref.id, s.stage.difficulty, s, p);
+      u.placementUid = p.uid;
+      s.units.push(u);
+      s.records[`u${u.id}`] = { key: `u${u.id}`, ref: p.ref, name: u.name, dealt: 0, kills: 0 };
     } else {
       const id = p.ref.id;
       const def = TRAPS[id];
-      const lv = input.trapLevels[id] ?? 1;
+      const lv = trapLevels[id] ?? 1;
       if (def.category === "TURRET") {
-        s.units.push(makeTurret(id, lv, s, p));
+        const u = makeTurret(id, lv, s, p);
+        u.placementUid = p.uid;
+        s.units.push(u);
+        s.records[`u${u.id}`] = { key: `u${u.id}`, ref: p.ref, name: u.name, dealt: 0, kills: 0 };
       } else {
         const trap: BattleTrap = {
           id: s.nextId++,
           defId: id,
           ref: p.ref,
+          placementUid: p.uid,
           pos: { ...p.position },
           rotation: p.rotation,
           mode: p.mode,
@@ -503,37 +570,61 @@ export function createBattle(input: BattleInput): BattleState {
           atk: trapStatsAt(id, lv).atk,
           alive: true,
         };
-        if (def.shape === "RECT_ALONG_NORMAL") trap.box = crusherHitBox(map, specOf(p.ref), p).corners;
+        if (def.shape === "RECT_ALONG_NORMAL") trap.box = crusherHitBox(s.map, specOf(p.ref), p).corners;
         s.traps.push(trap);
         s.records[`t${trap.id}`] = { key: `t${trap.id}`, ref: p.ref, name: def.name, dealt: 0, kills: 0 };
       }
     }
   }
-  for (const u of s.units) if (u.ref) s.records[`u${u.id}`] = { key: `u${u.id}`, ref: u.ref, name: u.name, dealt: 0, kills: 0 };
+}
 
-  // 웨이브 스케줄 평탄화
-  let waveStart = 0;
-  stage.waves.forEach((w, wi) => {
-    waveStart += w.delaySec;
-    s.waveStarts.push(waveStart);
-    let total = 0;
-    for (const g of w.groups) {
-      for (let i = 0; i < g.count; i++) {
-        s.spawnQueue.push({
-          time: waveStart + g.startOffsetSec + i * g.intervalSec,
-          adventurerId: g.adventurerId,
-          spawnId: g.spawnId,
-          isBoss: g.isBoss,
-          wave: wi,
-        });
-        total++;
-      }
-    }
-    s.waveTotals.push(total);
-    s.waveResolved.push(0);
-  });
+/** 다음 웨이브의 출현을 예약한다 (웨이브의 delaySec 뒤 첫 출현) */
+function startWave(s: BattleState) {
+  const w = s.activeWave + 1;
+  if (w >= s.totalWaves) return;
+  s.activeWave = w;
+  s.phase = "WAVE";
+  s.waveStarts[w] = s.time + s.stage.waves[w].delaySec;
+  for (const e of s.waveEntries[w]) s.spawnQueue.push({ ...e, time: s.time + e.time });
   s.spawnQueue.sort((a, b) => a.time - b.time);
-  return s;
+}
+
+/** 정비 중 [웨이브 시작] — 정비 단계가 아니면 false */
+export function startNextWave(s: BattleState): boolean {
+  if (s.outcome || s.phase !== "INTERMISSION" || s.activeWave >= s.totalWaves - 1) return false;
+  startWave(s);
+  return true;
+}
+
+/** 정비 중 추가 배치 — 정비 단계가 아니면 false */
+export function addPlacements(s: BattleState, placements: readonly Placement[]): boolean {
+  if (s.outcome || s.phase !== "INTERMISSION") return false;
+  deployPlacements(s, placements);
+  return true;
+}
+
+/** 정비 중 방금 추가한 배치를 되돌린다 (해당 uid 개체 제거) */
+export function removePlacement(s: BattleState, uid: string): boolean {
+  if (s.outcome || s.phase !== "INTERMISSION") return false;
+  const before = s.units.length + s.traps.length;
+  s.units = s.units.filter((u) => u.placementUid !== uid);
+  s.traps = s.traps.filter((t) => t.placementUid !== uid);
+  return s.units.length + s.traps.length < before;
+}
+
+/** 아직 살아 있는(발동 전 함정 포함) 배치 uid — 정비 중 배치 겹침 판정용 */
+export function aliveDeployedUids(s: BattleState): Set<string> {
+  const out = new Set<string>();
+  for (const u of s.units) if (u.alive && u.placementUid) out.add(u.placementUid);
+  for (const t of s.traps) if (t.alive && t.placementUid) out.add(t.placementUid);
+  return out;
+}
+
+/** 정비 단계 전환까지 클리어한 웨이브 수 */
+export function wavesCleared(s: BattleState): number {
+  let n = 0;
+  for (let i = 0; i < s.totalWaves; i++) if (s.waveStarts[i] <= s.time && s.waveResolved[i] >= s.waveTotals[i]) n++;
+  return n;
 }
 
 function spawnAdventurer(s: BattleState, e: SpawnEntry) {
@@ -686,8 +777,24 @@ export function isTargetable(u: BattleUnit): boolean {
   return u.alive && u.state !== "HIDDEN" && u.leap === null;
 }
 
-function canHit(attacker: BattleUnit, target: BattleUnit): boolean {
-  return !target.air || attacker.canHitAir;
+/** 근접 교전 거리 — 이 안쪽은 시야 판정 없이 공격 가능 (모서리에 맞붙은 근접전이 막히지 않도록) */
+const LOS_MELEE_SLACK = 14;
+
+/** 두 지점 사이 시야 — 던전 벽(바닥 경계)을 가로지르면 false */
+export function hasLineOfSight(s: BattleState, from: Vec2, to: Vec2): boolean {
+  for (const w of s.map.wallSegments) {
+    if (segmentsIntersect(from, to, w.a, w.b)) return false;
+  }
+  return true;
+}
+
+function canHit(s: BattleState, attacker: BattleUnit, target: BattleUnit): boolean {
+  if (target.air && !attacker.canHitAir) return false;
+  // 원거리 공격은 벽을 통과할 수 없다 (공중에 떠 있는 유닛은 벽 위로 넘겨 본다)
+  if (attacker.air) return true;
+  const d = distance(attacker.pos, target.pos);
+  if (d <= attacker.radii.footprint + target.radii.footprint + LOS_MELEE_SLACK) return true;
+  return hasLineOfSight(s, attacker.pos, target.pos);
 }
 
 function reach(attacker: BattleUnit, target: BattleUnit): number {
@@ -695,7 +802,7 @@ function reach(attacker: BattleUnit, target: BattleUnit): number {
 }
 
 function opponents(s: BattleState, u: BattleUnit): BattleUnit[] {
-  return s.units.filter((o) => o.side !== u.side && isTargetable(o) && canHit(u, o));
+  return s.units.filter((o) => o.side !== u.side && isTargetable(o) && canHit(s, u, o));
 }
 
 /** 오라(팔라딘 피감 / 대마법사 공버프) 범위 안인지 */
@@ -852,7 +959,7 @@ export function dealDamage(
   const before = target.hp;
   target.hp -= dmg;
   if (target.hp <= 0) {
-    // 듀라한 Lv.5 각성: 사망 피해 시 1회 4초 불사
+    // 듀라한 Lv.10 각성: 사망 피해 시 1회 4초 불사
     if (s.time < target.undyingUntil) target.hp = 1;
     else if (target.undyingCharges > 0) {
       const u = ability(target, "UNDYING");
@@ -914,7 +1021,7 @@ function kill(s: BattleState, target: BattleUnit, src: BattleUnit | null) {
   } else if (target.kind === "TURRET") {
     pushFx(s, { kind: "TEXT", pos: { ...target.pos }, text: "파괴", color: "#fb923c", t0: s.time, life: 0.9 });
   }
-  // 처치 시 효과 (뱀파이어 Lv.5 각성)
+  // 처치 시 효과 (뱀파이어 Lv.10 각성)
   if (src && src.alive) {
     const okh = ability(src, "ON_KILL_HEAL");
     if (okh) {
@@ -1050,7 +1157,7 @@ function performAttack(s: BattleState, u: BattleUnit, primary: BattleUnit) {
     }
   }
 
-  // 발록 Lv.5 각성: 착탄 지점 화염 장판
+  // 발록 Lv.10 각성: 착탄 지점 화염 장판
   const zone = ability(u, "GROUND_ZONE");
   if (zone) addZone(s, primary.pos, u.radii.aoe, zone.status, atk * zone.dpsAtkRatio, zone.durationSec, keyOf(u));
 
@@ -1177,7 +1284,7 @@ function pickAllyTarget(s: BattleState, u: BattleUnit): BattleUnit | null {
   let best: BattleUnit | null = null;
   let bestScore = Infinity;
   for (const e of s.units) {
-    if (e.side === u.side || !isTargetable(e) || !canHit(u, e)) continue;
+    if (e.side === u.side || !isTargetable(e) || !canHit(s, u, e)) continue;
     const d = distance(u.pos, e.pos);
     // 뱀파이어: 후방(힐러·마법사·궁수)은 전열 너머까지 찾아 급강하한다
     const backlineReach = u.priority === "BACKLINE" && e.isBackline ? BACKLINE_REACH : 1;
@@ -1239,7 +1346,7 @@ function updateAlly(s: BattleState, u: BattleUnit, dt: number) {
   }
 
   let target = u.targetId !== null ? s.units.find((o) => o.id === u.targetId) ?? null : null;
-  if (target && (!isTargetable(target) || !canHit(u, target))) target = null;
+  if (target && (!isTargetable(target) || !canHit(s, u, target))) target = null;
   if (target && !u.immobile && distance(u.home, target.pos) > leashOf(u) * (u.priority === "BACKLINE" && target.isBackline ? BACKLINE_REACH : 1)) target = null;
   if (target && u.immobile && distance(u.pos, target.pos) > reach(u, target)) target = null;
   // 더 우선순위가 높은 대상으로 재선정 (저지 대상·후방)
@@ -1704,18 +1811,12 @@ function resolveSeparation(s: BattleState) {
 }
 
 function updateWaves(s: BattleState) {
-  // 필드가 비면 다음 웨이브를 앞당긴다
-  const anyEnemy = s.units.some((u) => u.side === "ENEMY" && u.alive);
-  const next = s.spawnQueue[0];
-  if (!anyEnemy && next && next.time - s.time > EARLY_CALL_SEC) {
-    const startedAll = s.waveStarts.every((ws, i) => ws > s.time || s.waveResolved[i] >= s.waveTotals[i]);
-    if (startedAll) {
-      const shift = next.time - s.time - EARLY_CALL_SEC;
-      for (const e of s.spawnQueue) e.time -= shift;
-      for (let i = 0; i < s.waveStarts.length; i++) if (s.waveStarts[i] > s.time) s.waveStarts[i] -= shift;
-    }
-  }
   while (s.spawnQueue.length && s.spawnQueue[0].time <= s.time) spawnAdventurer(s, s.spawnQueue.shift()!);
+  // 현재 웨이브를 모두 처리하면 정비 단계 — 다음 웨이브는 [웨이브 시작]을 눌러야 온다
+  if (s.phase !== "WAVE" || s.spawnQueue.length || s.activeWave >= s.totalWaves - 1) return;
+  if (s.units.some((u) => u.side === "ENEMY" && u.alive)) return;
+  s.phase = "INTERMISSION";
+  if (s.autoStartWaves) startWave(s);
 }
 
 /** 고정 스텝 1회 */
@@ -1766,7 +1867,7 @@ export function stepBattle(s: BattleState, dt: number) {
 
   // 승패 판정
   if (s.coreHp <= 0) s.outcome = "DEFEAT";
-  else if (!s.spawnQueue.length && !s.units.some((u) => u.side === "ENEMY")) s.outcome = "VICTORY";
+  else if (s.activeWave >= s.totalWaves - 1 && !s.spawnQueue.length && !s.units.some((u) => u.side === "ENEMY")) s.outcome = "VICTORY";
 }
 
 /* ------------------------------------------------------------------ */

@@ -22,7 +22,6 @@ import {
   nextEvolution,
   rewardMultiplier,
   stageReward,
-  sweepReward,
   trapUpgradeCost,
   unitUpgradeCost,
   type Reward,
@@ -174,7 +173,11 @@ export interface GameState extends SaveFields {
   newlyUnlocked: UnlockNotice[];
 
   /* 씬 */
-  changeScene: (scene: Scene, opts?: { instant?: boolean }) => boolean;
+  /**
+   * - stage: 전환이 실제로 일어나는 순간 출전 스테이지를 바꾼다 (RESULT → 다음 스테이지 DEPLOY 등, 페이드 중 화면 교체 방지)
+   * - STAGE_SELECT 진입 / RESULT → BARRACKS 는 출전 스테이지를 비운다 (병영에서 나가면 다시 층을 고르도록)
+   */
+  changeScene: (scene: Scene, opts?: { instant?: boolean; stage?: StageRef }) => boolean;
   openOverlay: (modal: OverlayModal) => void;
   closeOverlay: () => void;
 
@@ -200,7 +203,6 @@ export interface GameState extends SaveFields {
   selectStage: (stage: StageRef) => boolean;
   completeStage: (stage?: StageRef) => ActionResult<StageOutcome>;
   failStage: (progressRatio: number, stage?: StageRef) => ActionResult<StageOutcome>;
-  sweepStage: (stage: StageRef) => ActionResult<{ reward: Reward }>;
 
   /* 알림 큐 */
   shiftUnlockNotice: () => UnlockNotice | undefined;
@@ -309,12 +311,12 @@ export const useGameStore = create<GameState>()(
       };
 
       /** 페이드 아웃(0.2초) → 씬 교체 → transitioning 해제 시 뷰가 페이드 인 */
-      const fadeTo = (scene: Scene) => {
+      const fadeTo = (scene: Scene, extra: Partial<GameState> = {}) => {
         set({ pendingScene: scene, transitioning: true });
         if (fadeTimer) clearTimeout(fadeTimer);
         fadeTimer = setTimeout(() => {
           fadeTimer = null;
-          set({ currentScene: scene, pendingScene: null, transitioning: false, overlay: null });
+          set({ currentScene: scene, pendingScene: null, transitioning: false, overlay: null, ...extra });
         }, SCENE_FADE_MS);
       };
 
@@ -341,12 +343,20 @@ export const useGameStore = create<GameState>()(
           if (transitioning || scene === currentScene) return false;
           if (!SCENE_TRANSITIONS[currentScene].includes(scene)) return false;
 
+          let extra: Partial<GameState> = {};
+          if (opts?.stage) {
+            if (!isValidStage(opts.stage) || !isStageUnlocked(get(), opts.stage.difficulty, opts.stage.index)) return false;
+            extra = { selectedStage: { ...opts.stage } };
+          } else if (scene === "STAGE_SELECT" || (currentScene === "RESULT" && scene === "BARRACKS")) {
+            extra = { selectedStage: null };
+          }
+
           const seamless = SEAMLESS_TRANSITIONS.some(([a, b]) => a === currentScene && b === scene);
           if (opts?.instant || seamless) {
-            set({ currentScene: scene, pendingScene: null, transitioning: false, overlay: null });
+            set({ currentScene: scene, pendingScene: null, transitioning: false, overlay: null, ...extra });
             return true;
           }
-          fadeTo(scene);
+          fadeTo(scene, extra);
           return true;
         },
 
@@ -426,7 +436,7 @@ export const useGameStore = create<GameState>()(
           const unlocked: UnlockNotice[] = [];
           let awakenedUnits = s.awakenedUnits;
 
-          // 일반/고급 Lv.5 → 대응 상위 등급 즉시 해금 (하위 유닛은 소모되지 않음)
+          // 일반/고급 Lv.10 → 대응 상위 등급 즉시 해금 (하위 유닛은 소모되지 않음)
           if ((def.tier === "COMMON" || def.tier === "ADVANCED") && newLevel >= UNLOCK_LEVEL) {
             const next = nextEvolution(id);
             if (next && unitLevels[next] === undefined) {
@@ -434,7 +444,7 @@ export const useGameStore = create<GameState>()(
               unlocked.push({ kind: "MONSTER", id: next });
             }
           }
-          // 정예 Lv.5 → 고유 각성 패시브 활성화
+          // 정예 Lv.10 → 고유 각성 패시브 활성화
           if (def.tier === "ELITE" && def.awakening && newLevel >= def.awakening.level && !awakenedUnits.includes(id)) {
             awakenedUnits = [...awakenedUnits, id];
             unlocked.push({ kind: "AWAKENING", id });
@@ -568,15 +578,6 @@ export const useGameStore = create<GameState>()(
             ...touch(),
           });
           return { ok: true, ...outcome };
-        },
-
-        sweepStage: (stage) => {
-          if (!isValidStage(stage)) return { ok: false, reason: "NO_STAGE" };
-          const s = get();
-          if (!isStageCleared(s, stage.difficulty, stage.index)) return { ok: false, reason: "NOT_CLEARED" };
-          const reward = sweepReward(stage.index, stage.difficulty);
-          set({ gold: s.gold + reward.gold, magicStone: s.magicStone + reward.magicStone, ...touch() });
-          return { ok: true, reward };
         },
 
         /* ---------------- 알림 큐 ---------------- */

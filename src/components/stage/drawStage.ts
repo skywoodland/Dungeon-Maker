@@ -754,6 +754,36 @@ function drawRanges(ctx: CanvasRenderingContext2D, map: MapDef, spec: PlaceableS
 /* 드래그 고스트 + 설치 마커                                              */
 /* ------------------------------------------------------------------ */
 
+/**
+ * 전투 Canvas 위 편집 오버레이 (웨이브 정비 중 추가 배치) — drawBattle 직후 월드 변환 상태에서 호출
+ * - occupied: 아직 살아 있는 배치 (드래그 중 같은 레이어 점유 반경 표시)
+ * - selected: 방금 추가해 되돌릴 수 있는 개체 선택 시 범위 표시
+ */
+export function drawEditOverlay(
+  ctx: CanvasRenderingContext2D,
+  map: MapDef,
+  view: { occupied: readonly Placement[]; selected: Placement | null; drag: DragView | null; fx: Fx[] },
+  t: number,
+) {
+  const { drag, selected } = view;
+  if (selected && !drag) drawRanges(ctx, map, specOf(selected.ref), selected, true, t);
+  if (drag) {
+    const conflictSet = new Set(drag.preview?.conflicts ?? []);
+    for (const p of view.occupied) {
+      const sp = specOf(p.ref);
+      if (sp.layer !== drag.spec.layer) continue;
+      ctx.save();
+      ctx.setLineDash([2, 3]);
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = conflictSet.has(p.uid) ? `rgba(${BAD},0.95)` : "rgba(255,255,255,0.28)";
+      strokeShape(ctx, sp, p);
+      ctx.restore();
+    }
+    drawDrag(ctx, map, drag, t);
+  }
+  drawFx(ctx, view.fx, t);
+}
+
 function drawDrag(ctx: CanvasRenderingContext2D, map: MapDef, drag: DragView, t: number) {
   const pv = drag.preview;
   if (!pv) return;
