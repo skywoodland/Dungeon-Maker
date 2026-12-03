@@ -34,7 +34,7 @@ export function WaveLineup({ wave, size = "md", className }: { wave: WaveDef; si
             key={`${e.adventurerId}-${e.isBoss ? "b" : "n"}`}
             className={cx(
               "flex items-center gap-0.5 rounded border font-bold whitespace-nowrap",
-              sm ? "px-0.5 py-px text-[8.5px]" : "px-1 py-0.5 text-[9.5px]",
+              sm ? "px-0.5 py-px text-[9px]" : "px-1 py-0.5 text-[10px]",
               chipTone(e),
             )}
           >
@@ -49,7 +49,7 @@ export function WaveLineup({ wave, size = "md", className }: { wave: WaveDef; si
           title={traitText(wave.trait)}
           className={cx(
             "flex items-center gap-0.5 rounded border border-violet-400/80 bg-violet-950/80 font-black whitespace-nowrap text-violet-100",
-            sm ? "px-0.5 py-px text-[8.5px]" : "px-1 py-0.5 text-[9.5px]",
+            sm ? "px-0.5 py-px text-[9px]" : "px-1 py-0.5 text-[10px]",
           )}
         >
           <Sparkles className={sm ? "size-2.5" : "size-3"} />
@@ -93,7 +93,7 @@ export function WavePreviewSheet({ stage, onClose }: { stage: StageDef; onClose:
               </li>
             ))}
           </ol>
-          <p className="mt-2 text-center text-[9.5px] leading-snug font-bold text-stone-500">
+          <p className="mt-2 text-center text-[10px] leading-snug font-bold text-stone-500">
             웨이브를 막아 낼 때마다 정비 시간이 주어지고 추가 배치 슬롯이 늘어납니다
             <br />
             (함정 +{stage.waveBonus.trap} · {bonusTierLabel(stage)} +1)

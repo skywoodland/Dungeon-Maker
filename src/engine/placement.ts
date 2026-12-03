@@ -421,26 +421,28 @@ export function visualCenter(p: Placement): Vec2 {
   return p.position;
 }
 
-/** 탭 지점에서 가장 가까운 개체 (공중 → 지상 유닛 → 함정 순으로 위에 그려지므로 우선) */
-export function hitTest(placements: readonly Placement[], p: Vec2, minRadius = 14): Placement | null {
+/**
+ * 탭 지점의 개체.
+ * 1) 실제 스프라이트(footprint) 안을 눌렀으면 위에 그려진 레이어(공중 → 지상 유닛 → 함정) 우선
+ * 2) 아니면 넓힌 터치 반경(slop) 안에서 가장 가까운 개체 — 작은 맵에서도 손가락으로 집기 쉽게
+ */
+export function hitTest(placements: readonly Placement[], p: Vec2, minRadius = 14, slop = 0): Placement | null {
   const order: RenderLayer[] = ["AIR_UNIT", "GROUND_UNIT", "GROUND_TRAP"];
+  const scored = placements.map((pl) => {
+    const spec = specOf(pl.ref);
+    const body = spec.footprint * spec.spriteScale;
+    let d = distance(visualCenter(pl), p);
+    if (pl.spanEnd) d = Math.min(d, distanceToSegment(p, pl.position, pl.spanEnd) + 4);
+    return { pl, layer: spec.layer, d, body, reach: Math.max(minRadius, body + slop) };
+  });
   for (const layer of order) {
-    let best: Placement | null = null;
-    let bestD = Infinity;
-    for (const pl of placements) {
-      const spec = specOf(pl.ref);
-      if (spec.layer !== layer) continue;
-      const r = Math.max(minRadius, spec.footprint * spec.spriteScale);
-      let d = distance(visualCenter(pl), p);
-      if (pl.spanEnd) d = Math.min(d, distanceToSegment(p, pl.position, pl.spanEnd) + 4);
-      if (d <= r && d < bestD) {
-        best = pl;
-        bestD = d;
-      }
-    }
-    if (best) return best;
+    let best: (typeof scored)[number] | null = null;
+    for (const s of scored) if (s.layer === layer && s.d <= s.body && (!best || s.d < best.d)) best = s;
+    if (best) return best.pl;
   }
-  return null;
+  let near: (typeof scored)[number] | null = null;
+  for (const s of scored) if (s.d <= s.reach && (!near || s.d < near.d)) near = s;
+  return near?.pl ?? null;
 }
 
 /* ------------------------------------------------------------------ */

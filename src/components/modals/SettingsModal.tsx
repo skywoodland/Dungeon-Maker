@@ -88,14 +88,14 @@ function AppRow() {
   );
 }
 
-/** 배치 도움말 — 카드별 '다시 보지 않기'를 한 번에 되돌린다 */
+/** 배치 도움말 — 한 번 본 카드도 다시 처음 잡을 때 자동 표시되도록 되돌린다 */
 function TipsRow() {
   const [off, setOff] = useState(() => hasTipsOff());
   return (
     <Row icon={<Lightbulb className="size-4" />} label="배치 도움말">
       {off ? (
         <GameButton
-          className="h-7 px-2 text-[11px]"
+          className="h-8 px-2.5 text-[11px]"
           onClick={() => {
             resetTips();
             setOff(false);
@@ -104,7 +104,7 @@ function TipsRow() {
           다시 보기
         </GameButton>
       ) : (
-        <span className="text-[11px] font-bold text-stone-400">모든 카드 표시 중</span>
+        <span className="text-[11px] font-bold text-stone-400">처음 잡을 때 표시</span>
       )}
     </Row>
   );
@@ -175,7 +175,7 @@ export function SettingsModal() {
         </div>
         <div className="rounded-lg border border-stone-800 bg-black/30 px-2.5 py-1.5">
           <p className="text-[10px] font-bold text-ash">배경음 (CC0 · OpenGameArt.org)</p>
-          <ul className="mt-0.5 space-y-px text-[9.5px] leading-snug text-stone-400">
+          <ul className="mt-0.5 space-y-px text-[10px] leading-snug text-stone-400">
             {BGM_CREDITS.map((c) => (
               <li key={c.track}>
                 <span className="text-stone-300">{c.track}</span> — {c.title} / {c.author}

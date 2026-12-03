@@ -9,6 +9,7 @@ import { BookOpen, ChevronLeft, Coins, Gem, Maximize, Minimize, Settings } from 
 import { useCallback, useRef, useState, useSyncExternalStore, type ButtonHTMLAttributes, type ReactNode } from "react";
 
 import { canFullscreen, isFullscreen, isStandalone, subscribeFullscreen, toggleFullscreen } from "@/engine/pwa";
+import { playSfx } from "@/engine/sound";
 import { useGameStore } from "@/store/useGameStore";
 import type { UnitTier } from "@/types/game";
 
@@ -80,19 +81,30 @@ const VARIANT: Record<Variant, string> = {
     "border-violet-300/60 bg-gradient-to-b from-violet-600 to-indigo-900 text-violet-50 shadow-[inset_0_1px_0_rgb(220_210_255/0.5),0_3px_0_rgb(20_10_60)] active:translate-y-[2px]",
 };
 
+/** 누르는 순간 짧은 탭음 — 진동이 없는 iPhone 에서도 손끝 반응을 준다 */
+export function tapFeedback() {
+  playSfx("CLICK");
+}
+
 export function GameButton({
   variant = "secondary",
   className,
   children,
   disabled,
+  silent,
+  onPointerDown,
   ...rest
-}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant }) {
+}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; silent?: boolean }) {
   return (
     <button
       type="button"
       disabled={disabled}
+      onPointerDown={(e) => {
+        if (!silent && !disabled) tapFeedback();
+        onPointerDown?.(e);
+      }}
       className={cx(
-        "relative inline-flex items-center justify-center gap-1.5 rounded-lg border font-bold tracking-tight transition-[transform,box-shadow,filter] duration-75",
+        "touch-hit inline-flex items-center justify-center gap-1.5 rounded-lg border font-bold tracking-tight transition-[transform,box-shadow,filter] duration-75 active:brightness-110",
         VARIANT[variant],
         disabled && "pointer-events-none opacity-40 grayscale",
         className,
@@ -108,14 +120,19 @@ export function IconButton({
   label,
   children,
   className,
+  onPointerDown,
   ...rest
 }: ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
   return (
     <button
       type="button"
       aria-label={label}
+      onPointerDown={(e) => {
+        tapFeedback();
+        onPointerDown?.(e);
+      }}
       className={cx(
-        "flex size-9 items-center justify-center rounded-lg border border-stone-600/50 bg-gradient-to-b from-stone-800 to-stone-950 text-bone/90 shadow-[inset_0_1px_0_rgb(255_255_255/0.08),0_2px_6px_rgb(0_0_0/0.6)] active:scale-95",
+        "touch-hit flex size-9 items-center justify-center rounded-lg border border-stone-600/50 bg-gradient-to-b from-stone-800 to-stone-950 text-bone/90 shadow-[inset_0_1px_0_rgb(255_255_255/0.08),0_2px_6px_rgb(0_0_0/0.6)] active:scale-95",
         className,
       )}
       {...rest}
@@ -232,9 +249,12 @@ export function Segmented<T extends string>({
             key={o.value}
             type="button"
             disabled={o.disabled}
+            onPointerDown={() => {
+              if (!o.disabled && !active) tapFeedback();
+            }}
             onClick={() => onChange(o.value)}
             className={cx(
-              "flex flex-1 items-center justify-center gap-1 rounded-md px-2 py-1.5 text-xs font-bold transition-colors",
+              "touch-hit-y flex min-h-8 flex-1 items-center justify-center gap-1 rounded-md px-2 py-1.5 text-xs font-bold transition-colors",
               active
                 ? "bg-gradient-to-b from-amber-600 to-orange-900 text-amber-50 shadow-[inset_0_1px_0_rgb(255_220_160/0.5)]"
                 : "text-ash active:text-bone",

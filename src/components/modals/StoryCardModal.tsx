@@ -41,7 +41,7 @@ export function StoryCardModal({ card, isBoss, label, onDone }: { card: StoryCar
             e.stopPropagation();
             onDone();
           }}
-          className="flex items-center gap-1 rounded-full border border-stone-600/60 bg-black/60 px-3 py-1 text-[11px] font-bold text-bone/80 active:scale-95"
+          className="touch-hit flex items-center gap-1 rounded-full border border-stone-600/60 bg-black/60 px-4 py-2 text-[12px] font-bold text-bone/80 active:scale-95"
         >
           스킵 <ChevronsRight className="size-3.5" />
         </button>

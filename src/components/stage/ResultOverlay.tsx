@@ -222,7 +222,7 @@ export function ResultOverlay({ onRetry }: { onRetry: () => void }) {
               <p className={cx("text-[22px] leading-none font-black tracking-tight", victory ? "text-amber-100" : "text-red-100")}>{victory ? "방어 성공" : "코어 함락"}</p>
               <p className={cx("mt-0.5 text-[10.5px] font-bold", stage.difficulty === "ADVANCED" ? "text-red-300" : "text-amber-300/90")}>
                 {stage.label} · {stage.isBossStage ? "보스전" : `${stage.floor}층`}
-                {result.firstClear ? <span className="ml-1 rounded bg-amber-400 px-1 text-[9px] font-black text-amber-950">최초 클리어</span> : null}
+                {result.firstClear ? <span className="ml-1 rounded bg-amber-400 px-1 text-[9.5px] font-black text-amber-950">최초 클리어</span> : null}
               </p>
             </div>
           </div>
@@ -251,20 +251,20 @@ export function ResultOverlay({ onRetry }: { onRetry: () => void }) {
               <div className="flex items-center justify-between">
                 <Stars count={result.stars ?? 1} size={22} className="animate-pop-in" />
                 {(result.stars ?? 0) > (result.prevStars ?? 0) && (result.prevStars ?? 0) > 0 ? (
-                  <span className="rounded bg-amber-400 px-1 text-[9px] font-black text-amber-950">최고 기록 갱신</span>
+                  <span className="rounded bg-amber-400 px-1 text-[9.5px] font-black text-amber-950">최고 기록 갱신</span>
                 ) : null}
               </div>
               <ul className="mt-1 flex flex-col gap-0.5">
                 {result.starChecks.map((c) => (
                   <li key={c.label} className={cx("flex items-center gap-1 text-[10px] font-bold", c.met ? "text-amber-100" : "text-stone-500")}>
                     <span className={c.met ? "text-amber-300" : "text-stone-600"}>{c.met ? "★" : "☆"}</span>
-                    {c.challenge ? <span className="rounded bg-violet-500/25 px-0.5 text-[8px] text-violet-200">과제</span> : null}
+                    {c.challenge ? <span className="rounded bg-violet-500/25 px-0.5 text-[9px] text-violet-200">과제</span> : null}
                     <span className="min-w-0 flex-1 truncate">{c.label}</span>
-                    {c.progress ? <span className="shrink-0 font-mono text-[9px] opacity-80">{c.progress}</span> : null}
+                    {c.progress ? <span className="shrink-0 font-mono text-[9.5px] opacity-80">{c.progress}</span> : null}
                   </li>
                 ))}
               </ul>
-              {result.bonusNote ? <p className="mt-1 text-[9px] font-bold text-emerald-300/90">유물 보너스 · {result.bonusNote}</p> : null}
+              {result.bonusNote ? <p className="mt-1 text-[9.5px] font-bold text-emerald-300/90">유물 보너스 · {result.bonusNote}</p> : null}
             </div>
           ) : null}
 
@@ -274,12 +274,12 @@ export function ResultOverlay({ onRetry }: { onRetry: () => void }) {
               <p className="text-[10px] font-black text-rose-300">아깝다!</p>
               <ul className="mt-0.5 flex flex-col gap-0.5">
                 {misses.map((c) => (
-                  <li key={c.label} className="text-[9.5px] leading-snug font-bold text-rose-100/90">
+                  <li key={c.label} className="text-[10px] leading-snug font-bold text-rose-100/90">
                     ☆ {c.label} — <span className="text-rose-300">{c.shortfall}</span>
                   </li>
                 ))}
                 {nudge ? (
-                  <li className="text-[9.5px] leading-snug font-bold text-amber-100/90">
+                  <li className="text-[10px] leading-snug font-bold text-amber-100/90">
                     ▲ {nudge.text}
                     {nudge.hint ? <span className="text-amber-300"> · {nudge.hint}</span> : null}
                   </li>
@@ -299,7 +299,7 @@ export function ResultOverlay({ onRetry }: { onRetry: () => void }) {
               <span className="text-[10px] font-black text-ash">획득 보상</span>
               <div className="flex flex-wrap justify-end gap-1">
                 {multiplierBadges(result).map((b) => (
-                  <span key={b.text} className={cx("rounded border px-1.5 py-px text-[9.5px] font-black", b.cls)}>
+                  <span key={b.text} className={cx("rounded border px-1.5 py-px text-[10px] font-black", b.cls)}>
                     {b.text}
                   </span>
                 ))}
@@ -325,11 +325,11 @@ export function ResultOverlay({ onRetry }: { onRetry: () => void }) {
                     {b.sprite ? <SpriteToken id={b.sprite} size={36} /> : <Unlock className="size-5 text-yellow-200" />}
                   </div>
                   <div className="relative min-w-0 flex-1">
-                    <p className="flex items-center gap-1 text-[9px] font-black text-yellow-200">
+                    <p className="flex items-center gap-1 text-[9.5px] font-black text-yellow-200">
                       <Sparkles className="size-3" /> 해금 · {b.tag}
                     </p>
                     <p className="truncate text-[13px] leading-tight font-black text-yellow-50">{b.title}</p>
-                    <p className="truncate text-[9.5px] font-bold text-yellow-100/75">{b.sub}</p>
+                    <p className="truncate text-[10px] font-bold text-yellow-100/75">{b.sub}</p>
                   </div>
                 </div>
               ))}
@@ -344,7 +344,7 @@ export function ResultOverlay({ onRetry }: { onRetry: () => void }) {
             <span className="flex items-center gap-1">
               <Hammer className="size-3.5" /> 강화하러 가기
             </span>
-            <span className="text-[9px] font-bold opacity-70">병영</span>
+            <span className="text-[9.5px] font-bold opacity-70">병영</span>
           </GameButton>
           <GameButton
             variant={victory ? "secondary" : "primary"}
@@ -359,13 +359,13 @@ export function ResultOverlay({ onRetry }: { onRetry: () => void }) {
             <span className="flex items-center gap-1">
               <RotateCcw className="size-3.5" /> 재도전
             </span>
-            <span className="text-[9px] font-bold opacity-70">배치 유지</span>
+            <span className="text-[9.5px] font-bold opacity-70">배치 유지</span>
           </GameButton>
           {victory ? (
             <GameButton variant="primary" className="h-11 text-[12.5px]" disabled={!nextStage} onClick={() => go(goNext)}>
               <ChevronsRight className="size-4" />
               다음 스테이지
-              {nextStage ? <span className="text-[9.5px] font-bold opacity-75">{nextStage.label}</span> : null}
+              {nextStage ? <span className="text-[10px] font-bold opacity-75">{nextStage.label}</span> : null}
             </GameButton>
           ) : null}
           <GameButton className={cx("h-11 text-[12.5px]", !victory && "col-span-2")} onClick={() => go(() => changeScene("STAGE_SELECT"))}>
@@ -395,7 +395,7 @@ function StatsBlock({ battle, victory }: { battle: BattleSummary | null; victory
       <div className="grid grid-cols-3 gap-1">
         {cells.map(([icon, k, v]) => (
           <div key={k} className="rounded-lg border border-stone-800 bg-black/45 px-1 py-1 text-center">
-            <p className="flex items-center justify-center gap-0.5 text-[9px] font-bold text-ash">
+            <p className="flex items-center justify-center gap-0.5 text-[9.5px] font-bold text-ash">
               {icon}
               {k}
             </p>
@@ -407,10 +407,10 @@ function StatsBlock({ battle, victory }: { battle: BattleSummary | null; victory
         <div className={cx("mt-1.5 flex items-center gap-2 rounded-xl border p-1.5", victory ? "border-amber-500/50 bg-amber-950/40" : "border-stone-600/60 bg-stone-900/50")}>
           <div className="relative flex size-12 shrink-0 items-center justify-center rounded-lg border border-amber-300/50 bg-black/50">
             <SpriteToken id={mvp.ref.id} size={44} />
-            <span className="absolute -top-1.5 -left-1.5 rounded bg-amber-400 px-1 text-[8.5px] font-black text-amber-950">MVP</span>
+            <span className="absolute -top-1.5 -left-1.5 rounded bg-amber-400 px-1 text-[9px] font-black text-amber-950">MVP</span>
           </div>
           <div className="min-w-0 flex-1">
-            <p className="text-[9px] font-black text-amber-300">피해량 MVP</p>
+            <p className="text-[9.5px] font-black text-amber-300">피해량 MVP</p>
             <p className="truncate text-[13.5px] leading-tight font-black text-bone">{mvp.name}</p>
             <div className="mt-0.5 h-1.5 overflow-hidden rounded-full bg-black/60">
               <div className="h-full rounded-full bg-gradient-to-r from-amber-600 to-yellow-300" style={{ width: `${share}%` }} />
@@ -418,7 +418,7 @@ function StatsBlock({ battle, victory }: { battle: BattleSummary | null; victory
           </div>
           <div className="shrink-0 text-right">
             <p className="font-mono text-[14px] leading-tight font-black text-amber-100 tabular-nums">{fmt(Math.round(mvp.dealt))}</p>
-            <p className="text-[9px] font-bold text-ash">
+            <p className="text-[9.5px] font-bold text-ash">
               {share}% · {mvp.kills}처치
             </p>
           </div>

@@ -155,7 +155,7 @@ export const BOSS_TIPS: Record<AllyBossId, PlacementTip> = {
   },
 };
 
-/* ───────────── 카드별 '다시 보지 않기' ───────────── */
+/* ───────────── 카드별 '이미 본 도움말' (처음 잡을 때 한 번만 자동 표시) ───────────── */
 const KEY = "dm_placement_tips_off";
 
 function read(): Set<string> {

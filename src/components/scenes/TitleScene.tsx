@@ -68,7 +68,7 @@ function IosInstallGuide() {
             <span>
               <b className="text-amber-200">1.</b> Safari <b>공유</b> 버튼
               <br />
-              <span className="text-[9.5px] text-ash">(안 보이면 ⋯ 메뉴 → 공유)</span>
+              <span className="text-[10px] text-ash">(안 보이면 ⋯ 메뉴 → 공유)</span>
             </span>
           </li>
           <li className="flex flex-1 flex-col items-center gap-1.5 rounded-lg bg-black/40 p-2 text-center">
@@ -78,7 +78,7 @@ function IosInstallGuide() {
             <span>
               <b className="text-amber-200">2.</b> <b>홈 화면에 추가</b>
               <br />
-              <span className="text-[9.5px] text-ash">(목록을 아래로 내려서)</span>
+              <span className="text-[10px] text-ash">(목록을 아래로 내려서)</span>
             </span>
           </li>
           <li className="flex flex-1 flex-col items-center gap-1.5 rounded-lg bg-black/40 p-2 text-center">
@@ -151,7 +151,7 @@ export function TitleScene() {
         <p className="text-center text-[10px] text-ash/70">{hasSave ? "저장된 던전이 있습니다" : "저장된 던전이 없습니다"}</p>
       </div>
 
-      <p className="absolute right-3 bottom-2 font-mono text-[9px] tracking-widest text-ash/40">v2.1 · LANDSCAPE 16:9</p>
+      <p className="absolute right-3 bottom-2 font-mono text-[9.5px] tracking-widest text-ash/40">v2.1 · LANDSCAPE 16:9</p>
 
       <IosInstallGuide />
 

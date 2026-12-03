@@ -26,7 +26,7 @@ import { ModalFrame } from "./ModalFrame";
 type Tab = "UNIT" | "TRAP" | "ADVENTURER";
 
 function Chip({ children, className }: { children: ReactNode; className?: string }) {
-  return <span className={cx("rounded px-1.5 py-px text-[9px] font-bold", className ?? "bg-stone-800 text-ash")}>{children}</span>;
+  return <span className={cx("rounded px-1.5 py-px text-[9.5px] font-bold", className ?? "bg-stone-800 text-ash")}>{children}</span>;
 }
 
 function Entry({
@@ -57,7 +57,7 @@ function Entry({
           {chips}
         </div>
         <p className="mt-0.5 font-mono text-[10px] text-amber-100/80 tabular-nums">{stats}</p>
-        <p className="font-mono text-[9.5px] text-ash">R {radii}</p>
+        <p className="font-mono text-[10px] text-ash">R {radii}</p>
         <p className="mt-0.5 text-[10.5px] leading-snug text-bone/70">{desc}</p>
         {extra}
       </div>
@@ -96,7 +96,7 @@ export function CodexModal() {
             { value: "ADVENTURER", label: "모험가" },
           ]}
         />
-        <p className="mt-1.5 text-center text-[9.5px] text-ash">수치는 Lv.1 기준 · R = 점유-감지-사거리-광역 (px)</p>
+        <p className="mt-1.5 text-center text-[10px] text-ash">수치는 Lv.1 기준 · R = 점유-감지-사거리-광역 (px)</p>
       </div>
 
       <div className="game-scroll flex-1 px-3 pb-3">
