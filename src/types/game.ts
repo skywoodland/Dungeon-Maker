@@ -533,11 +533,13 @@ export interface SaveData {
   createdAt: string;
   updatedAt: string;
   gold: number;
-  manaStone: number;
+  magicStone: number;
   /** 해금된 유닛과 레벨 (1~10). 키가 없으면 미해금 */
   unitLevels: Partial<Record<MonsterId, number>>;
   /** 해금된 함정과 레벨 (1~10). 키가 없으면 미해금 */
   trapLevels: Partial<Record<TrapId, number>>;
+  /** Lv.5 고유 각성 패시브가 활성화된 정예 유닛 */
+  awakenedUnits: MonsterId[];
   stageRecords: Partial<Record<StageKey, StageRecord>>;
   /** 스테이지별 마지막 배치 (재도전 시 복원) */
   lastDeployments: Partial<Record<StageKey, PlacedEntity[]>>;

@@ -200,14 +200,14 @@ export function adventurerStatsAt(
 
 export interface Reward {
   gold: number;
-  manaStone: number;
+  magicStone: number;
 }
 
 /** 일반 1배수 보상 */
 export function baseReward(stage: number): Reward {
   return {
     gold: Math.round(90 + 35 * stage + 1.4 * stage * stage),
-    manaStone: Math.round(10 + 3.5 * stage + 0.14 * stage * stage),
+    magicStone: Math.round(10 + 3.5 * stage + 0.14 * stage * stage),
   };
 }
 
@@ -241,7 +241,7 @@ export function rewardMultiplier(input: RewardInput): number {
 export function stageReward(input: RewardInput): Reward {
   const base = baseReward(input.stage);
   const m = rewardMultiplier(input);
-  return { gold: Math.round(base.gold * m), manaStone: Math.round(base.manaStone * m) };
+  return { gold: Math.round(base.gold * m), magicStone: Math.round(base.magicStone * m) };
 }
 
 /** 빠른 소탕 = 반복 클리어 보상 */
@@ -262,21 +262,21 @@ export const TIER_COST_MULTIPLIER: Record<UnitTier, number> = {
 
 export interface UpgradeCost {
   gold: number;
-  manaStone: number;
+  magicStone: number;
 }
 
 /** 현재 레벨 lv → lv+1 강화 비용. 최대 레벨이면 null */
 export function unitUpgradeCost(tier: UnitTier, lv: number): UpgradeCost | null {
   if (lv >= MAX_LEVEL) return null;
   const g = Math.pow(1.48, clampLevel(lv) - 1) * TIER_COST_MULTIPLIER[tier];
-  return { gold: Math.round(50 * g), manaStone: Math.round(5 * g) };
+  return { gold: Math.round(50 * g), magicStone: Math.round(5 * g) };
 }
 
 /** 현재 레벨 lv → lv+1 강화 비용. 최대 레벨이면 null */
 export function trapUpgradeCost(lv: number): UpgradeCost | null {
   if (lv >= MAX_LEVEL) return null;
   const g = Math.pow(1.62, clampLevel(lv) - 1);
-  return { gold: Math.round(60 * g), manaStone: Math.round(6 * g) };
+  return { gold: Math.round(60 * g), magicStone: Math.round(6 * g) };
 }
 
 /* ------------------------------------------------------------------ */
