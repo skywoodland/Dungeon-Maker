@@ -42,7 +42,12 @@ export function canPromptInstall() {
 
 export function isStandalone() {
   if (typeof window === "undefined") return false;
-  return window.matchMedia?.("(display-mode: standalone)").matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
+  const mq = (q: string) => window.matchMedia?.(q).matches === true;
+  return (
+    mq("(display-mode: fullscreen)") ||
+    mq("(display-mode: standalone)") ||
+    (navigator as Navigator & { standalone?: boolean }).standalone === true
+  );
 }
 
 export function isIos() {
@@ -58,6 +63,86 @@ export async function promptInstall(): Promise<boolean> {
   await ev.prompt();
   const choice = await ev.userChoice.catch(() => ({ outcome: "dismissed" as const }));
   return choice.outcome === "accepted";
+}
+
+/* ───────────── 전체 화면 (Fullscreen API) ─────────────
+ * - Android Chrome · 데스크톱 브라우저: 주소창/탭을 숨기고 게임만 화면 전체에 표시.
+ * - iPhone Safari 는 요소 전체 화면을 지원하지 않으므로 '홈 화면에 추가' 안내로 대신한다.
+ */
+
+type FsDoc = Document & { webkitFullscreenElement?: Element | null; webkitExitFullscreen?: () => Promise<void> | void };
+type FsEl = HTMLElement & { webkitRequestFullscreen?: () => Promise<void> | void };
+
+export function canFullscreen() {
+  if (typeof document === "undefined") return false;
+  const el = document.documentElement as FsEl;
+  return !!(el.requestFullscreen || el.webkitRequestFullscreen) && (document.fullscreenEnabled ?? true);
+}
+
+export function isFullscreen() {
+  if (typeof document === "undefined") return false;
+  const d = document as FsDoc;
+  return !!(d.fullscreenElement || d.webkitFullscreenElement);
+}
+
+export function subscribeFullscreen(cb: () => void) {
+  document.addEventListener("fullscreenchange", cb);
+  document.addEventListener("webkitfullscreenchange", cb);
+  return () => {
+    document.removeEventListener("fullscreenchange", cb);
+    document.removeEventListener("webkitfullscreenchange", cb);
+  };
+}
+
+async function lockLandscape() {
+  const o = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
+  try {
+    await o?.lock?.("landscape");
+  } catch {
+    /* 지원하지 않는 환경 무시 */
+  }
+}
+
+export async function enterFullscreen() {
+  if (isFullscreen() || !canFullscreen()) return;
+  const el = document.documentElement as FsEl;
+  try {
+    if (el.requestFullscreen) await el.requestFullscreen({ navigationUI: "hide" });
+    else await el.webkitRequestFullscreen?.();
+    await lockLandscape();
+  } catch {
+    /* 사용자가 거부했거나 제스처 밖 호출 */
+  }
+}
+
+export async function exitFullscreen() {
+  if (!isFullscreen()) return;
+  const d = document as FsDoc;
+  try {
+    if (d.exitFullscreen) await d.exitFullscreen();
+    else await d.webkitExitFullscreen?.();
+  } catch {
+    /* 무시 */
+  }
+}
+
+export function toggleFullscreen() {
+  return isFullscreen() ? exitFullscreen() : enterFullscreen();
+}
+
+/**
+ * 모바일 브라우저(설치 안 된 상태)에서는 첫 터치 때 자동으로 전체 화면에 들어간다.
+ * 사용자가 직접 빠져나오면 다시 강제하지 않는다 (다음 접속 때만 다시 시도).
+ */
+export function autoFullscreenOnFirstTouch(): () => void {
+  if (typeof window === "undefined" || isStandalone() || !canFullscreen()) return () => {};
+  if (!window.matchMedia?.("(pointer: coarse)").matches) return () => {};
+  const onDown = () => {
+    window.removeEventListener("pointerdown", onDown, true);
+    void enterFullscreen();
+  };
+  window.addEventListener("pointerdown", onDown, true);
+  return () => window.removeEventListener("pointerdown", onDown, true);
 }
 
 /** 공유: Web Share API → 실패 시 링크 복사. 결과 문구를 돌려준다. */

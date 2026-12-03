@@ -21,6 +21,7 @@ export const metadata: Metadata = {
   title: "던전 메이커",
   description: DESCRIPTION,
   applicationName: "던전 메이커",
+  other: { "mobile-web-app-capable": "yes" },
   appleWebApp: { capable: true, title: "던전 메이커", statusBarStyle: "black-translucent" },
   formatDetection: { telephone: false },
   icons: {
@@ -53,6 +54,8 @@ export const viewport: Viewport = {
   initialScale: 1,
   maximumScale: 1,
   userScalable: false,
+  // 노치/홈 인디케이터 영역까지 화면 사용 (게임 영역은 GameViewport 에서 safe-area 안쪽에 맞춤)
+  viewportFit: "cover",
   themeColor: "#0a0a0c",
 };
 

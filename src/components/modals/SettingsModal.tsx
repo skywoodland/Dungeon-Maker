@@ -79,7 +79,7 @@ function AppRow() {
       </div>
       {!standalone && !canInstall && (
         <p className="mt-1.5 text-[10.5px] leading-snug text-stone-400">
-          {ios ? "Safari 공유 버튼 → '홈 화면에 추가'로 앱처럼 설치할 수 있어요." : "브라우저 메뉴의 '앱 설치' 또는 '홈 화면에 추가'로 설치할 수 있어요."}
+          {ios ? "Safari 공유 버튼 → '홈 화면에 추가' 후 홈 화면 아이콘으로 실행하면 주소창 없이 전체 화면으로 즐길 수 있어요." : "브라우저 메뉴의 '앱 설치' 또는 '홈 화면에 추가'로 설치하면 주소창 없이 전체 화면으로 실행돼요."}
         </p>
       )}
       {note && <p className="mt-1.5 break-all text-[10.5px] text-amber-200/80">{note}</p>}

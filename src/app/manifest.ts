@@ -7,7 +7,9 @@ export default function manifest(): MetadataRoute.Manifest {
     description: "모험가를 심층으로 유인해 코어를 지키는 모바일 가로형 던전 디펜스",
     start_url: "/",
     scope: "/",
-    display: "standalone",
+    // 설치 후 실행 시 상태바·주소창 없이 전체 화면 (지원 안 하면 standalone 으로 대체)
+    display: "fullscreen",
+    display_override: ["fullscreen", "standalone"],
     orientation: "landscape",
     background_color: "#0a0a0c",
     theme_color: "#0a0a0c",

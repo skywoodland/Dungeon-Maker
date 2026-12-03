@@ -13,7 +13,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 
 import { LETTERBOX_COLOR, SCENE_FADE_SEC, VIRTUAL_HEIGHT, VIRTUAL_WIDTH } from "@/data/balance";
 import { initBgm, setBgm, syncBgmSettings, type BgmTrack } from "@/engine/bgm";
-import { initPwa } from "@/engine/pwa";
+import { autoFullscreenOnFirstTouch, initPwa } from "@/engine/pwa";
 import { initSound, syncSoundSettings } from "@/engine/sound";
 import type { Scene } from "@/types/game";
 import { useGameStore } from "@/store/useGameStore";
@@ -71,6 +71,7 @@ const SCENE_BGM: Record<Scene, BgmTrack | null> = {
 
 export function GameViewport({ children }: { children: ReactNode }) {
   const rootRef = useRef<HTMLDivElement>(null);
+  const safeRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState<number | null>(null);
 
   const transitioning = useGameStore((s) => s.transitioning);
@@ -87,6 +88,7 @@ export function GameViewport({ children }: { children: ReactNode }) {
   useEffect(() => guardTouchGestures(), []);
   useEffect(() => initBgm(), []);
   useEffect(() => initPwa(), []);
+  useEffect(() => autoFullscreenOnFirstTouch(), []);
   useEffect(() => syncBgmSettings({ muted, bgmVolume }), [muted, bgmVolume]);
   useEffect(() => setBgm(SCENE_BGM[scene]), [scene]);
 
@@ -101,7 +103,7 @@ export function GameViewport({ children }: { children: ReactNode }) {
   }, [overlay, closeOverlay]);
 
   useLayoutEffect(() => {
-    const el = rootRef.current;
+    const el = safeRef.current;
     if (!el) return;
     const fit = () => {
       const { clientWidth: w, clientHeight: h } = el;
@@ -120,11 +122,25 @@ export function GameViewport({ children }: { children: ReactNode }) {
       style={{ backgroundColor: LETTERBOX_COLOR, overscrollBehavior: "none" }}
       onContextMenu={(e) => e.preventDefault()}
     >
+      {/* 노치·홈 인디케이터를 피한 안전 영역 — 게임 화면은 이 안에 맞춰 확대 */}
       <div
-        className="absolute top-1/2 left-1/2 overflow-hidden bg-abyss text-bone shadow-[0_0_60px_rgb(0_0_0/0.9)]"
+        ref={safeRef}
+        aria-hidden
+        className="pointer-events-none absolute"
+        style={{
+          top: "env(safe-area-inset-top)",
+          right: "env(safe-area-inset-right)",
+          bottom: "env(safe-area-inset-bottom)",
+          left: "env(safe-area-inset-left)",
+        }}
+      />
+      <div
+        className="absolute overflow-hidden bg-abyss text-bone shadow-[0_0_60px_rgb(0_0_0/0.9)]"
         style={{
           width: VIRTUAL_WIDTH,
           height: VIRTUAL_HEIGHT,
+          top: "calc(50% + (env(safe-area-inset-top) - env(safe-area-inset-bottom)) / 2)",
+          left: "calc(50% + (env(safe-area-inset-left) - env(safe-area-inset-right)) / 2)",
           transform: `translate(-50%, -50%) scale(${scale ?? 1})`,
           visibility: scale === null ? "hidden" : "visible",
         }}
