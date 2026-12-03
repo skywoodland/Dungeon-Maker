@@ -18,7 +18,7 @@
  * - 배치된 개체 탭 → 스펙 미니 팝업 [이동 / 회수], 탭한 채 끌면 바로 이동
  */
 
-import { ChevronLeft, Crown, Flag, Gem, Move, Pause, Play, Skull, Swords, Trophy, Undo2, X } from "lucide-react";
+import { ChevronLeft, Crown, Flag, Gem, Move, PackageOpen, Pause, Play, Skull, Swords, Trophy, Undo2, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 
 import {
@@ -56,16 +56,19 @@ import {
   createBattle,
   createBattleLoop,
   currentWave,
+  damageMvp,
   enemiesRemaining,
   nextWaveIn,
   waveClearRatio,
   type BattleOutcome,
   type BattleState,
 } from "@/engine/battleEngine";
+import { playSfx } from "@/engine/sound";
 import { useGameStore } from "@/store/useGameStore";
 import type { BattleSpeed, UnitTier, Vec2 } from "@/types/game";
 
 import { drawBattle } from "./stage/drawBattle";
+import { ResultOverlay } from "./stage/ResultOverlay";
 import { cssToWorld, drawStage, makeCamera, pruneFx, worldToCss, type Camera, type Fx, type StageView, type TerrainCache } from "./stage/drawStage";
 import { ALLY_BOSS_ICON, MONSTER_ICON, TRAP_ICON, Token } from "./ui/EntityIcon";
 import { GameButton, TIER_LABEL, TIER_STYLE, cx, fmt, useToast } from "./ui/GameUI";
@@ -102,8 +105,8 @@ const DRAG_START_PX = 8;
 const nowSec = () => performance.now() / 1000;
 
 const SPEEDS: BattleSpeed[] = [1, 2, 3];
-/** 승패 배너 표시 후 RESULT 로 넘어가기까지 (ms) */
-const END_BANNER_MS = 1600;
+/** 승패 배너 표시 후 RESULT 팝업으로 넘어가기까지 (ms) */
+const END_BANNER_MS = 1300;
 
 interface BattleHud {
   wave: number;
@@ -167,8 +170,10 @@ interface Armed {
 /* 컴포넌트                                                             */
 /* ------------------------------------------------------------------ */
 
-export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" }) {
+export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" | "RESULT" }) {
   const editable = mode === "DEPLOY";
+  /** 전투 Canvas 를 보여 주는 모드 (BATTLE 진행 중 + RESULT 정지 화면) */
+  const battleView = mode !== "DEPLOY";
 
   const selectedStage = useGameStore((s) => s.selectedStage);
   const unitLevels = useGameStore((s) => s.unitLevels);
@@ -243,7 +248,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" }
   const endedRef = useRef(false);
   const endTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loopCtl = useRef({ speed: battleSpeed as number, paused: false });
-  const battling = mode === "BATTLE";
+  const battling = battleView;
 
   /* ---------------- 캔버스 루프 ---------------- */
 
@@ -266,7 +271,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" }
 
   useLayoutEffect(() => {
     frameRef.current = {
-      battling,
+      battling: battleView,
       map,
       placements,
       selectedUid,
@@ -414,6 +419,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" }
     }
     spawnTimesRef.current.set(uid, t);
     fxRef.current.push({ kind: "PLACE", pos: visualCenter({ uid, ref: d.spec.ref, ...patch }), t0: t });
+    playSfx("PLACE");
     buzz(14);
   };
 
@@ -556,8 +562,42 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" }
     fxRef.current.push({ kind: "RECALL", pos: visualCenter(p), t0: nowSec() });
     commit(placements.filter((x) => x.uid !== uid));
     setSelectedUid(null);
+    playSfx("RECALL");
     buzz(10);
   };
+
+  /** 일괄 회수 — 2번 탭으로 확정 (프리셋을 통째로 비울 때) */
+  const [confirmRecallAll, setConfirmRecallAll] = useState(false);
+  useEffect(() => {
+    if (!confirmRecallAll) return;
+    const tm = setTimeout(() => setConfirmRecallAll(false), 2200);
+    return () => clearTimeout(tm);
+  }, [confirmRecallAll]);
+  const recallAll = () => {
+    if (!placements.length) return;
+    if (!confirmRecallAll) {
+      setConfirmRecallAll(true);
+      buzz(6);
+      return;
+    }
+    const t = nowSec();
+    for (const p of placements) fxRef.current.push({ kind: "RECALL", pos: visualCenter(p), t0: t });
+    toast.show(`${placements.length}기 일괄 회수`);
+    commit([]);
+    setSelectedUid(null);
+    setArmed(null);
+    setConfirmRecallAll(false);
+    playSfx("RECALL");
+    buzz([10, 30, 10]);
+  };
+
+  // 직전 배치(프리셋) 복원 안내 — 진입 / 재도전 시
+  useEffect(() => {
+    if (mode !== "DEPLOY" || placements.length === 0) return;
+    toast.show(`직전 배치 ${placements.length}기 유지 · [일괄 회수]로 비우기`);
+    // 모드 전환 시점에만
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode]);
 
   const armMove = (uid: string) => {
     const p = placements.find((x) => x.uid === uid);
@@ -593,6 +633,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" }
     setEndBanner(null);
     // DEPLOY → BATTLE 은 페이드 없는 심리스 전환 (같은 DungeonStage 인스턴스 유지)
     if (!changeScene("BATTLE")) battleRef.current = null;
+    else playSfx("BATTLE_START");
     buzz(20);
   };
 
@@ -605,10 +646,39 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" }
 
   const finishBattle = useCallback((outcome: BattleOutcome, ratio: number) => {
     const store = useGameStore.getState();
+    const b = battleRef.current;
+    if (b) {
+      const mvp = damageMvp(b);
+      const totalDamage = Object.values(b.records).reduce((sum, r) => sum + r.dealt, 0);
+      store.recordBattleSummary({
+        kills: b.kills,
+        totalEnemies: b.waveTotals.reduce((x, y) => x + y, 0),
+        leaks: b.leaks,
+        coreHp: b.coreHp,
+        coreMaxHp: b.coreMaxHp,
+        durationSec: b.time,
+        totalDamage,
+        mvp: mvp ? { ref: mvp.ref, name: mvp.name, dealt: mvp.dealt, kills: mvp.kills } : null,
+      });
+    }
     if (outcome === "VICTORY") store.completeStage();
     else store.failStage(ratio);
+    // BATTLE → RESULT 는 Canvas 를 유지하는 심리스 전환 (정지된 전투 화면 위에 결과 팝업)
     store.changeScene("RESULT");
   }, []);
+
+  /** 재도전: 같은 인스턴스로 DEPLOY 복귀 → 직전 배치(프리셋) 그대로 */
+  const retry = () => {
+    if (endTimerRef.current) clearTimeout(endTimerRef.current);
+    // 전투 상태만 정리하고 배치(placements)는 그대로 둔다
+    battleRef.current = null;
+    endedRef.current = false;
+    setEndBanner(null);
+    setHud(null);
+    setPaused(false);
+    setConfirmQuit(false);
+    useGameStore.getState().changeScene("DEPLOY", { instant: true });
+  };
 
   useEffect(() => {
     const battle = battleRef.current;
@@ -618,6 +688,11 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" }
       getSpeed: () => loopCtl.current.speed,
       isPaused: () => loopCtl.current.paused,
       onFrame: (b) => {
+        // 엔진 사운드 큐 소비
+        if (b.sounds.length) {
+          for (const c of b.sounds) playSfx(c);
+          b.sounds.length = 0;
+        }
         const next = hudOf(b);
         if (!sameHud(lastHud, next)) {
           lastHud = next;
@@ -628,6 +703,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" }
         if (endedRef.current) return;
         endedRef.current = true;
         setEndBanner(outcome);
+        playSfx(outcome === "VICTORY" ? "VICTORY" : "DEFEAT");
         const ratio = waveClearRatio(b);
         endTimerRef.current = setTimeout(() => finishBattle(outcome, ratio), END_BANNER_MS);
       },
@@ -648,6 +724,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" }
     endedRef.current = true;
     battle.outcome = "DEFEAT";
     setConfirmQuit(false);
+    playSfx("DEFEAT");
     finishBattle("DEFEAT", waveClearRatio(battle));
   };
 
@@ -719,7 +796,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" }
           onSpeed={(v) => updateSettings({ battleSpeed: v })}
           onPause={() => setPaused((p) => !p)}
           onQuit={() => setConfirmQuit(true)}
-          disabled={endBanner !== null}
+          disabled={endBanner !== null || mode === "RESULT"}
         />
       </header>
 
@@ -735,7 +812,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" }
         />
 
         {/* 전투: 웨이브 예고 */}
-        {battling && hud && hud.nextIn !== null && hud.nextIn <= 5 && !endBanner ? (
+        {mode === "BATTLE" && hud && hud.nextIn !== null && hud.nextIn <= 5 && !endBanner ? (
           <div
             key={`wave-${hud.wave}`}
             className="pointer-events-none absolute top-2 left-1/2 z-10 -translate-x-1/2 animate-pop-in rounded-md border border-red-400/60 bg-black/80 px-2.5 py-1 text-[11px] font-black whitespace-nowrap text-red-100"
@@ -745,7 +822,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" }
         ) : null}
 
         {/* 전투: 일시정지 / 포기 확인 */}
-        {battling && (paused || confirmQuit) && !endBanner ? (
+        {mode === "BATTLE" && (paused || confirmQuit) && !endBanner ? (
           <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/65">
             <div className="panel-stone w-[230px] animate-pop-in rounded-xl p-3 text-center">
               {confirmQuit ? (
@@ -783,7 +860,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" }
         ) : null}
 
         {/* 전투: 승패 배너 */}
-        {endBanner ? (
+        {endBanner && mode === "BATTLE" ? (
           <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-black/45">
             <div
               className={cx(
@@ -852,15 +929,29 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" }
           battling && "pointer-events-none translate-y-full",
         )}
       >
-        <div className="flex h-5 shrink-0 items-center justify-between px-2.5 text-[9.5px] font-bold">
-          <span className={dragging ? "text-amber-300" : "text-ash"}>
+        <div className="flex h-5 shrink-0 items-center justify-between gap-1.5 px-2.5 text-[9.5px] font-bold">
+          <span className={cx("min-w-0 truncate", dragging ? "text-amber-300" : "text-ash")}>
             {dragging
               ? dragUi?.overMap
                 ? `${dragUi.name} — 손을 떼면 설치`
                 : "도크로 내려 놓으면 취소"
-              : "카드를 위로 끌어 배치 · 탭하면 선택 · 배치된 개체 탭 → 이동/회수"}
+              : "카드를 위로 끌어 배치 · 탭 선택 · 개체 탭 → 이동/회수"}
           </span>
-          <span className="font-mono text-stone-500 tabular-nums">{placements.length}기 배치</span>
+          <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+            <span className="font-mono text-stone-500 tabular-nums">{placements.length}기 배치</span>
+            <button
+              type="button"
+              disabled={!editable || placements.length === 0}
+              onClick={recallAll}
+              className={cx(
+                "flex items-center gap-0.5 rounded border px-1 py-px text-[9px] font-black transition-colors disabled:opacity-35",
+                confirmRecallAll ? "border-red-400 bg-red-600 text-white" : "border-stone-600 bg-stone-900 text-stone-300 active:bg-stone-800",
+              )}
+            >
+              <PackageOpen className="size-2.5" />
+              {confirmRecallAll ? "한 번 더 탭" : "일괄 회수"}
+            </button>
+          </span>
         </div>
 
         <div className="flex min-h-0 flex-1 gap-1.5 px-1.5 pb-2">
@@ -906,6 +997,9 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" }
           </GameButton>
         </div>
       </footer>
+
+      {/* ── RESULT: 정지된 전투 Canvas 위 결과 팝업 ── */}
+      {mode === "RESULT" ? <ResultOverlay onRetry={retry} /> : null}
 
       {toast.node}
     </div>

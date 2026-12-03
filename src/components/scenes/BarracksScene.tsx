@@ -17,6 +17,7 @@ import {
   unitUpgradeCost,
   type UpgradeCost,
 } from "@/data/balance";
+import { playSfx } from "@/engine/sound";
 import { useGameStore, type ActionFailReason, type UnlockNotice } from "@/store/useGameStore";
 import type { MonsterId, TrapCategory, TrapId } from "@/types/game";
 
@@ -304,7 +305,12 @@ function UnitSheet({ id, onClose, onResult }: { id: MonsterId; onClose: () => vo
 
   const onUpgrade = () => {
     const r = upgradeUnit(id);
-    if (!r.ok) return onResult(FAIL_TEXT[r.reason]);
+    if (!r.ok) {
+      playSfx("CLICK");
+      return onResult(FAIL_TEXT[r.reason]);
+    }
+    playSfx("LEVEL_UP");
+    if (r.unlocked.length) setTimeout(() => playSfx("UNLOCK"), 450);
     onResult(r.unlocked.length ? `Lv.${r.newLevel} 달성 · ${r.unlocked.map(noticeText).join(" · ")}` : `${m.name} Lv.${r.newLevel}`);
   };
 
@@ -381,6 +387,7 @@ function TrapCard({ id, onResult }: { id: TrapId; onResult: (t: string) => void 
 
   const onUpgrade = () => {
     const r = upgradeTrap(id);
+    playSfx(r.ok ? "LEVEL_UP" : "CLICK");
     onResult(r.ok ? `${t.name} Lv.${r.newLevel}` : FAIL_TEXT[r.reason]);
   };
 

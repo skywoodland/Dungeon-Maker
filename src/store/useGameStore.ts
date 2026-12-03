@@ -38,6 +38,7 @@ import {
   unlocksOnFirstClear,
 } from "../data/stages";
 import type {
+  AllyBossId,
   Difficulty,
   GameSettings,
   MonsterId,
@@ -74,7 +75,11 @@ export const SCENE_TRANSITIONS: Record<Scene, readonly Scene[]> = {
 };
 
 /** 페이드 없이 즉시 전환되는 경로 — DEPLOY → BATTLE 은 심리스 전환 (SPEC §1.2) */
-const SEAMLESS_TRANSITIONS: ReadonlyArray<[Scene, Scene]> = [["DEPLOY", "BATTLE"]];
+/** BATTLE → RESULT 도 Canvas 를 유지한 채 결과 팝업만 띄운다 (전투 종료 화면을 어둡게 깔기 위해) */
+const SEAMLESS_TRANSITIONS: ReadonlyArray<[Scene, Scene]> = [
+  ["DEPLOY", "BATTLE"],
+  ["BATTLE", "RESULT"],
+];
 
 const DEFAULT_SETTINGS: GameSettings = {
   battleSpeed: 1,
@@ -117,6 +122,20 @@ export interface UpgradeOutcome {
   unlocked: UnlockNotice[];
 }
 
+export type BattleRef = { kind: "MONSTER"; id: MonsterId } | { kind: "TRAP"; id: TrapId } | { kind: "BOSS"; id: AllyBossId };
+
+/** RESULT 팝업용 전투 통계 (비영속) */
+export interface BattleSummary {
+  kills: number;
+  totalEnemies: number;
+  leaks: number;
+  coreHp: number;
+  coreMaxHp: number;
+  durationSec: number;
+  totalDamage: number;
+  mvp: { ref: BattleRef; name: string; dealt: number; kills: number } | null;
+}
+
 export interface StageOutcome {
   stage: StageRef;
   victory: boolean;
@@ -151,6 +170,7 @@ export interface GameState extends SaveFields {
   /* 진행 컨텍스트 (비영속) */
   selectedStage: StageRef | null;
   lastResult: StageOutcome | null;
+  lastBattle: BattleSummary | null;
   newlyUnlocked: UnlockNotice[];
 
   /* 씬 */
@@ -169,6 +189,7 @@ export interface GameState extends SaveFields {
   resetSave: () => void;
   updateSettings: (patch: Partial<GameSettings>) => void;
   saveDeployment: (key: StageKey, entities: PlacedEntity[]) => void;
+  recordBattleSummary: (summary: BattleSummary) => void;
   markStoryCardSeen: (key: StageKey) => void;
 
   /* 강화 */
@@ -310,6 +331,7 @@ export const useGameStore = create<GameState>()(
 
         selectedStage: null,
         lastResult: null,
+        lastBattle: null,
         newlyUnlocked: [],
 
         /* ---------------- 씬 ---------------- */
@@ -366,6 +388,7 @@ export const useGameStore = create<GameState>()(
             confirmingNewGame: false,
             selectedStage: null,
             lastResult: null,
+            lastBattle: null,
             newlyUnlocked: [],
           }),
 
@@ -377,6 +400,8 @@ export const useGameStore = create<GameState>()(
         },
 
         updateSettings: (patch) => set((s) => ({ settings: { ...s.settings, ...patch }, ...touch() })),
+
+        recordBattleSummary: (summary) => set({ lastBattle: summary }),
 
         saveDeployment: (key, entities) =>
           set((s) => ({ lastDeployments: { ...s.lastDeployments, [key]: entities }, ...touch() })),

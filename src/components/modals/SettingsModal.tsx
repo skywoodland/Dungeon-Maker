@@ -3,6 +3,7 @@
 import { AudioLines, AudioWaveform, Settings, Trash2, Vibrate, Volume2, VolumeX } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
+import { playSfx, syncSoundSettings } from "@/engine/sound";
 import { useGameStore } from "@/store/useGameStore";
 
 import { GameButton, cx } from "../ui/GameUI";
@@ -68,13 +69,26 @@ export function SettingsModal() {
     <ModalFrame title="설정" icon={<Settings className="size-4" />} onClose={closeOverlay}>
       <div className="flex flex-col gap-2 p-3">
         <Row icon={settings.muted ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />} label="음소거">
-          <Toggle label="음소거" on={settings.muted} onChange={(muted) => updateSettings({ muted })} />
+          <Toggle
+            label="음소거"
+            on={settings.muted}
+            onChange={(muted) => {
+              updateSettings({ muted });
+              // 해제 즉시 확인음 (스토어 → 사운드 동기화보다 먼저 반영)
+              syncSoundSettings({ muted, sfxVolume: settings.sfxVolume });
+              if (!muted) playSfx("CLICK");
+            }}
+          />
         </Row>
         <Row icon={<AudioLines className="size-4" />} label="배경음" dim={settings.muted}>
           <Slider label="배경음" value={settings.bgmVolume} disabled={settings.muted} onChange={(bgmVolume) => updateSettings({ bgmVolume })} />
         </Row>
         <Row icon={<AudioWaveform className="size-4" />} label="효과음" dim={settings.muted}>
-          <Slider label="효과음" value={settings.sfxVolume} disabled={settings.muted} onChange={(sfxVolume) => updateSettings({ sfxVolume })} />
+          <Slider label="효과음" value={settings.sfxVolume} disabled={settings.muted} onChange={(sfxVolume) => {
+              updateSettings({ sfxVolume });
+              syncSoundSettings({ muted: settings.muted, sfxVolume });
+              playSfx("HIT");
+            }} />
         </Row>
         <Row icon={<Vibrate className="size-4" />} label="진동">
           <Toggle label="진동" on={settings.vibration} onChange={(vibration) => updateSettings({ vibration })} />

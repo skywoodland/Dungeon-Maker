@@ -160,7 +160,8 @@ export interface BattleUnit {
   leaked: boolean;
   hitFlash: number;
   attackAnim: number;
-  dotAcc: number;
+  /** 상태이상/장판 피해 누적 (플로팅 텍스트 묶음 표시용, 색상별) */
+  dotAcc: Partial<Record<"BLEED" | "POISON" | "BURN", number>>;
   dotTextCd: number;
 }
 
@@ -187,16 +188,70 @@ export interface GroundZone {
   remaining: number;
   duration: number;
   color: string;
+  /** 피해 집계 키 */
+  srcKey?: string;
 }
 
 export type BattleFx =
-  | { kind: "TEXT"; pos: Vec2; text: string; color: string; t0: number; life: number; big?: boolean }
+  | { kind: "TEXT"; pos: Vec2; text: string; color: string; t0: number; life: number; big?: boolean; small?: boolean }
   | { kind: "RING"; pos: Vec2; r: number; color: string; t0: number; life: number; fill?: boolean }
   | { kind: "BOLT"; from: Vec2; to: Vec2; color: string; t0: number; life: number; width: number }
   | { kind: "BEAM"; from: Vec2; to: Vec2; color: string; t0: number; life: number; width: number }
   | { kind: "CONE"; pos: Vec2; angle: number; half: number; len: number; color: string; t0: number; life: number }
   | { kind: "SLASH"; pos: Vec2; angle: number; r: number; color: string; t0: number; life: number }
-  | { kind: "POLY"; points: Vec2[]; color: string; t0: number; life: number };
+  | { kind: "POLY"; points: Vec2[]; color: string; t0: number; life: number }
+  /** 투사체 (화살·마법구·화염구·독침·성광) */
+  | { kind: "PROJ"; from: Vec2; to: Vec2; style: ProjStyle; color: string; t0: number; life: number; width: number }
+  /** 폭발: 섬광 + 충격파 + 파편 */
+  | { kind: "BLAST"; pos: Vec2; r: number; color: string; t0: number; life: number; seed: number }
+  /** 벼락: 하늘에서 내려꽂히는 지그재그 번개 */
+  | { kind: "LIGHTNING"; from: Vec2; to: Vec2; color: string; t0: number; life: number; seed: number }
+  /** 압착 벽면 돌출: 벽에서 통로 방향으로 석판이 튀어나왔다 들어간다 */
+  | { kind: "CRUSH"; base: Vec2; angle: number; depth: number; halfWidth: number; t0: number; life: number }
+  /** 가시 바닥: 바닥에서 가시가 솟구친다 */
+  | { kind: "SPIKES"; pos: Vec2; r: number; t0: number; life: number; seed: number };
+
+export type ProjStyle = "ARROW" | "ORB" | "FIRE" | "POISON" | "HOLY";
+
+/** 엔진 → UI 사운드 큐 (UI 가 매 프레임 비운다) */
+export type SoundCue =
+  | "HIT"
+  | "SLASH"
+  | "ARROW"
+  | "MAGIC"
+  | "FIRE"
+  | "EXPLOSION"
+  | "LIGHTNING"
+  | "LASER"
+  | "CRUSH"
+  | "POISON"
+  | "HEAL"
+  | "KILL"
+  | "CORE"
+  | "ROAR";
+
+/** 피해량 MVP 집계 (아군 유닛·보스·함정 단위, 사망 후에도 유지) */
+export interface DamageRecord {
+  key: string;
+  ref: PlaceableRef;
+  name: string;
+  dealt: number;
+  kills: number;
+}
+
+/** 텍스트 색 — 일반 흰색 / 치명 노랑 / 출혈 빨강 / 독 초록 / 화상 주황 / 회복 연두 */
+export const DMG_COLOR = {
+  NORMAL: "#ffffff",
+  ALLY_HURT: "#fecaca",
+  CRIT: "#fde047",
+  BLEED: "#ef4444",
+  POISON: "#22c55e",
+  BURN: "#fb923c",
+  HEAL: "#a3e635",
+} as const;
+
+/** 피격 화이트 플래시 (초) */
+export const HIT_FLASH_SEC = 0.08;
 
 export type BattleOutcome = "VICTORY" | "DEFEAT";
 
@@ -229,6 +284,12 @@ export interface BattleState {
   outcome: BattleOutcome | null;
   rng: () => number;
   nextId: number;
+  /** 피해량 집계 (key = u{id} / t{id}) */
+  records: Record<string, DamageRecord>;
+  /** UI 가 소비하는 사운드 큐 */
+  sounds: SoundCue[];
+  /** 화면 흔들림: 진폭(px) · 종료 시각 · 지속 */
+  shake: { amp: number; until: number; dur: number };
 }
 
 export interface BattleInput {
@@ -288,7 +349,7 @@ function baseUnit(id: number, side: Side, kind: UnitKind): Omit<BattleUnit, "def
     leaked: false,
     hitFlash: 0,
     attackAnim: 0,
-    dotAcc: 0,
+    dotAcc: {},
     dotTextCd: 0,
   };
 }
@@ -413,6 +474,9 @@ export function createBattle(input: BattleInput): BattleState {
     outcome: null,
     rng: createRng(input.seed ?? (Date.now() & 0xffffff)),
     nextId: 1,
+    records: {},
+    sounds: [],
+    shake: { amp: 0, until: -1, dur: 0.2 },
   };
 
   for (const p of input.placements) {
@@ -441,9 +505,11 @@ export function createBattle(input: BattleInput): BattleState {
         };
         if (def.shape === "RECT_ALONG_NORMAL") trap.box = crusherHitBox(map, specOf(p.ref), p).corners;
         s.traps.push(trap);
+        s.records[`t${trap.id}`] = { key: `t${trap.id}`, ref: p.ref, name: def.name, dealt: 0, kills: 0 };
       }
     }
   }
+  for (const u of s.units) if (u.ref) s.records[`u${u.id}`] = { key: `u${u.id}`, ref: u.ref, name: u.name, dealt: 0, kills: 0 };
 
   // 웨이브 스케줄 평탄화
   let waveStart = 0;
@@ -564,6 +630,47 @@ function pushFx(s: BattleState, f: BattleFx) {
   s.fx.push(f);
 }
 
+const SOUND_CAP = 48;
+function cue(s: BattleState, c: SoundCue) {
+  if (s.sounds.length < SOUND_CAP) s.sounds.push(c);
+}
+
+/** 화면 흔들림 (더 강한 흔들림이 우선) */
+function addShake(s: BattleState, amp: number, dur: number) {
+  const left = s.shake.until - s.time;
+  const cur = left > 0 ? s.shake.amp * (left / s.shake.dur) : 0;
+  if (amp < cur) return;
+  s.shake = { amp, until: s.time + dur, dur };
+}
+
+/** 현재 흔들림 오프셋 (렌더용) */
+export function shakeOffset(s: BattleState): Vec2 {
+  const left = s.shake.until - s.time;
+  if (left <= 0) return { x: 0, y: 0 };
+  const k = s.shake.amp * (left / s.shake.dur);
+  return { x: Math.sin(s.time * 91.7) * k, y: Math.cos(s.time * 77.3) * k };
+}
+
+/** 피해 집계 키 — 소환수는 시전자(리치)에게 귀속 */
+function keyOf(u: BattleUnit): string {
+  return `u${u.ownerId ?? u.id}`;
+}
+
+function credit(s: BattleState, key: string | undefined, dealt: number, killed: boolean) {
+  if (!key) return;
+  const r = s.records[key];
+  if (!r) return;
+  r.dealt += dealt;
+  if (killed) r.kills++;
+}
+
+/** 피해량 MVP (아군 개체 중 누적 피해 최대) */
+export function damageMvp(s: BattleState): DamageRecord | null {
+  let best: DamageRecord | null = null;
+  for (const r of Object.values(s.records)) if (r.dealt > 0 && (!best || r.dealt > best.dealt)) best = r;
+  return best;
+}
+
 /** 경로점 i 에 좌우 오프셋을 적용한 지점 */
 function lanePoint(route: Vec2[], i: number, offset: number): Vec2 {
   const p = route[Math.min(i, route.length - 1)];
@@ -671,24 +778,49 @@ const STATUS_TEXT_COLOR: Record<StatusEffectId, string> = {
 };
 
 function tickStatuses(s: BattleState, u: BattleUnit, dt: number) {
-  if (!u.statuses.length) return;
-  let dps = 0;
-  for (const st of u.statuses) {
-    if (st.id === "BLEED") dps += bleedDps(u.maxHp, st.stacks, u.isBoss);
-    else if (st.id === "POISON" || st.id === "BURN") dps += atkDotDps(st.id, st.casterAtk);
-    st.remainingSec -= dt;
-  }
-  u.statuses = u.statuses.filter((st) => st.remainingSec > 0);
-  if (dps > 0) {
-    const dealt = dealDamage(s, null, u, dps * dt, "TRUE");
-    u.dotAcc += dealt;
-    u.dotTextCd -= dt;
-    if (u.dotTextCd <= 0 && u.dotAcc >= 1) {
-      pushFx(s, { kind: "TEXT", pos: { x: u.pos.x + 6, y: u.pos.y - 4 }, text: `${Math.round(u.dotAcc)}`, color: "#c084fc", t0: s.time, life: 0.6 });
-      u.dotAcc = 0;
-      u.dotTextCd = 0.5;
+  if (u.statuses.length) {
+    const ticks: { id: "BLEED" | "POISON" | "BURN"; dps: number; src: string }[] = [];
+    for (const st of u.statuses) {
+      if (st.id === "BLEED") ticks.push({ id: "BLEED", dps: bleedDps(u.maxHp, st.stacks, u.isBoss), src: st.sourceId });
+      else if (st.id === "POISON" || st.id === "BURN") {
+        const dps = atkDotDps(st.id, st.casterAtk);
+        if (dps > 0) ticks.push({ id: st.id, dps, src: st.sourceId });
+      }
+      st.remainingSec -= dt;
+    }
+    u.statuses = u.statuses.filter((st) => st.remainingSec > 0);
+    for (const tk of ticks) {
+      if (!u.alive) break;
+      const dealt = dealDamage(s, null, u, tk.dps * dt, "TRUE", { srcKey: tk.src });
+      u.dotAcc[tk.id] = (u.dotAcc[tk.id] ?? 0) + dealt;
     }
   }
+  flushDotText(s, u, dt);
+}
+
+const DOT_TEXT_COLOR = { BLEED: DMG_COLOR.BLEED, POISON: DMG_COLOR.POISON, BURN: DMG_COLOR.BURN } as const;
+
+/** 지속 피해를 0.5초 단위로 묶어 색상별 플로팅 텍스트로 표시 */
+function flushDotText(s: BattleState, u: BattleUnit, dt: number) {
+  u.dotTextCd -= dt;
+  if (u.dotTextCd > 0) return;
+  let i = 0;
+  for (const id of ["BLEED", "POISON", "BURN"] as const) {
+    const v = u.dotAcc[id] ?? 0;
+    if (v < 1) continue;
+    pushFx(s, {
+      kind: "TEXT",
+      pos: { x: u.pos.x + 7 + i * 4, y: u.pos.y - 2 - i * 7 - (u.air ? 16 : 0) },
+      text: `${Math.round(v)}`,
+      color: DOT_TEXT_COLOR[id],
+      t0: s.time,
+      life: 0.6,
+      small: true,
+    });
+    u.dotAcc[id] = 0;
+    i++;
+  }
+  if (i > 0) u.dotTextCd = 0.5;
 }
 
 /* ------------------------------------------------------------------ */
@@ -698,7 +830,14 @@ function tickStatuses(s: BattleState, u: BattleUnit, dt: number) {
 type DamageKind = DamageNature | "TRUE";
 
 /** 실제 피해량을 반환한다 */
-export function dealDamage(s: BattleState, src: BattleUnit | null, target: BattleUnit, amount: number, nature: DamageKind, opts?: { crit?: boolean; text?: boolean }): number {
+export function dealDamage(
+  s: BattleState,
+  src: BattleUnit | null,
+  target: BattleUnit,
+  amount: number,
+  nature: DamageKind,
+  opts?: { crit?: boolean; text?: boolean; srcKey?: string },
+): number {
   if (!target.alive || amount <= 0) return 0;
   let dmg = amount;
   if (nature !== "TRUE") {
@@ -725,19 +864,21 @@ export function dealDamage(s: BattleState, src: BattleUnit | null, target: Battl
     }
   }
   const dealt = Math.max(0, before - Math.max(0, target.hp));
-  if (nature !== "TRUE") target.hitFlash = 0.12;
+  if (nature !== "TRUE") target.hitFlash = HIT_FLASH_SEC;
   if (opts?.text !== false && nature !== "TRUE" && dealt >= 0.5) {
     pushFx(s, {
       kind: "TEXT",
       pos: { x: target.pos.x + (s.rng() - 0.5) * 10, y: target.pos.y - target.radii.footprint - (target.air ? 16 : 0) },
       text: `${Math.round(dealt)}${opts?.crit ? "!" : ""}`,
-      color: target.side === "ENEMY" ? (opts?.crit ? "#fde047" : "#fff7ed") : "#fca5a5",
+      color: opts?.crit ? DMG_COLOR.CRIT : target.side === "ENEMY" ? DMG_COLOR.NORMAL : DMG_COLOR.ALLY_HURT,
       t0: s.time,
-      life: 0.65,
+      life: opts?.crit ? 0.8 : 0.65,
       big: opts?.crit,
     });
   }
-  if (target.hp <= 0) kill(s, target, src);
+  const killed = target.hp <= 0;
+  if (target.side === "ENEMY") credit(s, opts?.srcKey ?? (src ? keyOf(src) : undefined), dealt, killed);
+  if (killed) kill(s, target, src);
   return dealt;
 }
 
@@ -749,7 +890,7 @@ export function heal(s: BattleState, target: BattleUnit, amount: number, text = 
   target.hp = Math.min(target.maxHp, target.hp + amt);
   const healed = target.hp - before;
   if (text && healed >= 1) {
-    pushFx(s, { kind: "TEXT", pos: { x: target.pos.x, y: target.pos.y - target.radii.footprint - 6 }, text: `+${Math.round(healed)}`, color: "#4ade80", t0: s.time, life: 0.7 });
+    pushFx(s, { kind: "TEXT", pos: { x: target.pos.x, y: target.pos.y - target.radii.footprint - 6 }, text: `+${Math.round(healed)}`, color: DMG_COLOR.HEAL, t0: s.time, life: 0.7 });
   }
   return healed;
 }
@@ -758,6 +899,7 @@ function kill(s: BattleState, target: BattleUnit, src: BattleUnit | null) {
   target.alive = false;
   target.hp = 0;
   pushFx(s, { kind: "RING", pos: { ...target.pos }, r: target.radii.footprint + 6, color: target.side === "ENEMY" ? "248,113,113" : "203,213,225", t0: s.time, life: 0.45 });
+  cue(s, "KILL");
   if (target.side === "ENEMY") {
     s.kills++;
     if (target.waveIndex >= 0) s.waveResolved[target.waveIndex]++;
@@ -836,7 +978,7 @@ function onHit(s: BattleState, u: BattleUnit, target: BattleUnit, dealt: number,
   for (const a of u.abilities) {
     if (a.kind === "APPLY_STATUS") {
       if (a.chance !== undefined && s.rng() > a.chance) continue;
-      applyStatus(s, target, a.status, atk, `u${u.id}`, a.durationSec);
+      applyStatus(s, target, a.status, atk, keyOf(u), a.durationSec);
     }
   }
   const ls = ability(u, "LIFESTEAL");
@@ -855,8 +997,9 @@ function performAttack(s: BattleState, u: BattleUnit, primary: BattleUnit) {
   if (magicLs && u.hitCount % magicLs.every === 0) {
     const dealt = dealDamage(s, u, primary, atk, "MAGIC");
     heal(s, u, dealt * magicLs.ratio);
-    pushFx(s, { kind: "BOLT", from: visualPos(u), to: visualPos(primary), color: "192,38,211", t0: s.time, life: 0.3, width: 3 });
+    pushFx(s, { kind: "PROJ", from: visualPos(u), to: visualPos(primary), style: "ORB", color: "192,38,211", t0: s.time, life: 0.3, width: 3 });
     pushFx(s, { kind: "RING", pos: { ...primary.pos }, r: 14, color: "192,38,211", t0: s.time, life: 0.35, fill: true });
+    cue(s, "MAGIC");
     return;
   }
 
@@ -873,6 +1016,12 @@ function performAttack(s: BattleState, u: BattleUnit, primary: BattleUnit) {
   const crit = ability(u, "CRIT");
   const turretBonus = ability(u, "BONUS_VS_TURRET");
 
+  attackSound(s, u);
+  // 보스 스킬: 미세 화면 흔들림
+  if (u.kind === "BOSS" || (u.side === "ENEMY" && u.isBoss)) {
+    addShake(s, u.kind === "BOSS" ? 1.6 + u.radii.aoe / 60 : 1.4, 0.18);
+    if (u.kind === "BOSS" && u.hitCount % 4 === 1) cue(s, "ROAR");
+  }
   for (const tgt of targets) {
     const hits = resolveHits(s, u, tgt);
     attackFx(s, u, tgt);
@@ -892,7 +1041,9 @@ function performAttack(s: BattleState, u: BattleUnit, primary: BattleUnit) {
   // 아이언 골렘: 3타마다 광역
   const nth = ability(u, "NTH_HIT_AOE");
   if (nth && u.hitCount % nth.every === 0 && u.radii.aoe > 0) {
-    pushFx(s, { kind: "RING", pos: { ...primary.pos }, r: u.radii.aoe, color: "203,213,225", t0: s.time, life: 0.4, fill: true });
+    pushFx(s, { kind: "BLAST", pos: { ...primary.pos }, r: u.radii.aoe, color: "203,213,225", t0: s.time, life: 0.4, seed: u.hitCount });
+    addShake(s, 1, 0.12);
+    cue(s, "CRUSH");
     for (const f of opponents(s, u)) {
       if (f === primary || distance(f.pos, primary.pos) > u.radii.aoe + f.radii.footprint * 0.5) continue;
       dealDamage(s, u, f, atk, u.nature);
@@ -901,7 +1052,7 @@ function performAttack(s: BattleState, u: BattleUnit, primary: BattleUnit) {
 
   // 발록 Lv.5 각성: 착탄 지점 화염 장판
   const zone = ability(u, "GROUND_ZONE");
-  if (zone) addZone(s, primary.pos, u.radii.aoe, zone.status, atk * zone.dpsAtkRatio, zone.durationSec);
+  if (zone) addZone(s, primary.pos, u.radii.aoe, zone.status, atk * zone.dpsAtkRatio, zone.durationSec, keyOf(u));
 
   // 타락한 세계수: 공격 시 주변 아군 최대HP 4% 치유
   const healAllies = ability(u, "HEAL_ALLIES_ON_ATTACK");
@@ -914,18 +1065,51 @@ function performAttack(s: BattleState, u: BattleUnit, primary: BattleUnit) {
   }
 }
 
+/** 공격자별 투사체 모양 */
+function projStyle(u: BattleUnit): ProjStyle {
+  switch (u.defId) {
+    case "balrog":
+    case "dragon":
+      return "FIRE";
+    case "chimera":
+    case "venom-spider":
+    case "giant-spider":
+      return "POISON";
+    case "saint":
+    case "paladin":
+      return "HOLY";
+  }
+  return u.nature === "MAGIC" ? "ORB" : "ARROW";
+}
+
+function attackSound(s: BattleState, u: BattleUnit) {
+  if (u.shape === "LINE_PIERCE") return cue(s, "LASER");
+  if (u.shape === "CONE") return cue(s, "FIRE");
+  if (u.radii.attack >= RANGED_THRESHOLD) {
+    const st = projStyle(u);
+    return cue(s, st === "ARROW" ? "ARROW" : st === "FIRE" ? "FIRE" : st === "POISON" ? "POISON" : "MAGIC");
+  }
+  cue(s, u.shape === "SINGLE" ? "SLASH" : "HIT");
+}
+
 function attackFx(s: BattleState, u: BattleUnit, tgt: BattleUnit) {
   const from = visualPos(u);
   const to = visualPos(tgt);
   const c = attackColor(u);
+  const ranged = u.radii.attack >= RANGED_THRESHOLD;
+  const dist = distance(from, to);
+  // 투사체 비행 시간 (거리 비례, 짧게)
+  const flight = Math.min(0.32, 0.1 + dist / 900);
   switch (u.shape) {
     case "SINGLE":
-      if (u.radii.attack >= RANGED_THRESHOLD) pushFx(s, { kind: "BOLT", from, to, color: c, t0: s.time, life: 0.2, width: u.nature === "MAGIC" ? 2.6 : 1.6 });
+      if (ranged) pushFx(s, { kind: "PROJ", from, to, style: projStyle(u), color: c, t0: s.time, life: flight, width: u.nature === "MAGIC" ? 2.6 : 1.6 });
       else pushFx(s, { kind: "SLASH", pos: to, angle: angleTo(from, to), r: 10, color: c, t0: s.time, life: 0.2 });
       break;
     case "CIRCLE":
-      if (u.radii.attack >= RANGED_THRESHOLD) pushFx(s, { kind: "BOLT", from, to, color: c, t0: s.time, life: 0.22, width: 3 });
-      pushFx(s, { kind: "RING", pos: { ...tgt.pos }, r: u.radii.aoe, color: c, t0: s.time, life: 0.4, fill: true });
+      if (ranged) {
+        pushFx(s, { kind: "PROJ", from, to, style: projStyle(u), color: c, t0: s.time, life: flight, width: 3.2 });
+        pushFx(s, { kind: "BLAST", pos: { ...tgt.pos }, r: u.radii.aoe, color: c, t0: s.time + flight * 0.85, life: 0.42, seed: u.id * 7 + u.hitCount });
+      } else pushFx(s, { kind: "RING", pos: { ...tgt.pos }, r: u.radii.aoe, color: c, t0: s.time, life: 0.4, fill: true });
       break;
     case "SELF_CIRCLE":
       pushFx(s, { kind: "RING", pos: { ...u.pos }, r: u.radii.aoe, color: c, t0: s.time, life: 0.4, fill: true });
@@ -970,8 +1154,9 @@ export function visualPos(u: BattleUnit): Vec2 {
   return u.air ? { x: u.pos.x, y: u.pos.y - 16 } : u.pos;
 }
 
-function addZone(s: BattleState, pos: Vec2, radius: number, st: StatusEffectId, dps: number, duration: number) {
+function addZone(s: BattleState, pos: Vec2, radius: number, st: StatusEffectId, dps: number, duration: number, srcKey?: string) {
   s.zones.push({
+    srcKey,
     id: s.nextId++,
     pos: { ...pos },
     radius,
@@ -1107,6 +1292,8 @@ function updateAlly(s: BattleState, u: BattleUnit, dt: number) {
       u.leapCd = FENRIR_LEAP_COOLDOWN;
       u.attackCd = 0;
       pushFx(s, { kind: "BOLT", from: { ...u.pos }, to: land, color: "226,232,240", t0: s.time, life: 0.3, width: 4 });
+      addShake(s, 1.2, 0.14);
+      cue(s, "ROAR");
       return;
     }
     // 사거리 경계까지 접근
@@ -1200,6 +1387,7 @@ function updateHealer(s: BattleState, e: BattleUnit): boolean {
     if (!hurt.length) return false;
     for (const a of hurt) heal(s, a, amount);
     pushFx(s, { kind: "RING", pos: { ...e.pos }, r: e.radii.aoe, color: "250,204,21", t0: s.time, life: 0.5, fill: true });
+    cue(s, "HEAL");
   } else {
     // 힐러: 체력 비율 최저 아군 단일 회복
     let best: BattleUnit | null = null;
@@ -1215,7 +1403,8 @@ function updateHealer(s: BattleState, e: BattleUnit): boolean {
     }
     if (!best) return false;
     heal(s, best, amount);
-    pushFx(s, { kind: "BOLT", from: { ...e.pos }, to: { ...best.pos }, color: "134,239,172", t0: s.time, life: 0.3, width: 2.2 });
+    pushFx(s, { kind: "PROJ", from: { ...e.pos }, to: { ...best.pos }, style: "HOLY", color: "190,242,100", t0: s.time, life: 0.28, width: 2.2 });
+    cue(s, "HEAL");
   }
   e.attackCd = 1 / e.aspd;
   e.attackAnim = 0.18;
@@ -1349,6 +1538,8 @@ function updateEnemy(s: BattleState, e: BattleUnit, dt: number) {
     const dmg = e.isBoss ? CORE_LEAK_DAMAGE.FLOOR_BOSS : e.isHero ? CORE_LEAK_DAMAGE.HERO : CORE_LEAK_DAMAGE.BASIC;
     s.coreHp = Math.max(0, s.coreHp - dmg);
     s.coreHitAt = s.time;
+    addShake(s, 2.2, 0.22);
+    cue(s, "CORE");
     pushFx(s, { kind: "RING", pos: { ...s.map.corePoint }, r: 30, color: "248,113,113", t0: s.time, life: 0.5, fill: true });
     pushFx(s, { kind: "TEXT", pos: { x: s.map.corePoint.x, y: s.map.corePoint.y - 22 }, text: `코어 -${dmg}`, color: "#f87171", t0: s.time, life: 1, big: true });
   }
@@ -1408,8 +1599,9 @@ function fireTrap(s: BattleState, t: BattleTrap, enemies: BattleUnit[]) {
       const z = def.abilities.find((a) => a.kind === "GROUND_ZONE");
       const dur = z && z.kind === "GROUND_ZONE" ? z.durationSec : 5;
       const ratio = z && z.kind === "GROUND_ZONE" ? z.dpsAtkRatio : 1;
-      addZone(s, t.pos, aoe, "POISON", t.atk * ratio, dur);
-      pushFx(s, { kind: "RING", pos: { ...t.pos }, r: aoe, color: "132,204,22", t0: s.time, life: 0.5, fill: true });
+      addZone(s, t.pos, aoe, "POISON", t.atk * ratio, dur, src);
+      pushFx(s, { kind: "BLAST", pos: { ...t.pos }, r: aoe, color: "132,204,22", t0: s.time, life: 0.5, seed: t.id });
+      cue(s, "POISON");
       return;
     }
     case "fire-tripwire": {
@@ -1419,33 +1611,53 @@ function fireTrap(s: BattleState, t: BattleTrap, enemies: BattleUnit[]) {
       const n = Math.max(2, Math.ceil(len / 22));
       for (let i = 0; i <= n; i++) {
         const p = { x: a.x + ((b.x - a.x) * i) / n, y: a.y + ((b.y - a.y) * i) / n };
-        pushFx(s, { kind: "RING", pos: p, r: aoe, color: "249,115,22", t0: s.time + i * 0.03, life: 0.45, fill: true });
+        pushFx(s, { kind: "BLAST", pos: p, r: aoe, color: "249,115,22", t0: s.time + i * 0.035, life: 0.45, seed: t.id * 31 + i });
       }
+      addShake(s, 1.8, 0.2);
+      cue(s, "EXPLOSION");
+      cue(s, "FIRE");
       for (const e of enemies) {
         if (distanceToSegment(e.pos, a, b) > aoe + e.radii.footprint * 0.5) continue;
-        dealDamage(s, null, e, t.atk, def.damageNature);
+        dealDamage(s, null, e, t.atk, def.damageNature, { srcKey: src });
         applyAll(e);
       }
       return;
     }
     case "crusher-wall": {
       const box = t.box ?? [];
-      pushFx(s, { kind: "POLY", points: box.map((p) => ({ ...p })), color: "214,211,209", t0: s.time, life: 0.45 });
+      if (box.length === 4) {
+        const base = { x: (box[0].x + box[3].x) / 2, y: (box[0].y + box[3].y) / 2 };
+        const far = { x: (box[1].x + box[2].x) / 2, y: (box[1].y + box[2].y) / 2 };
+        pushFx(s, { kind: "CRUSH", base, angle: angleTo(base, far), depth: distance(base, far), halfWidth: distance(box[0], box[3]) / 2, t0: s.time, life: 0.6 });
+      }
+      addShake(s, 2.4, 0.22);
+      cue(s, "CRUSH");
       const kb = def.abilities.find((x) => x.kind === "KNOCKBACK");
       for (const e of enemies) {
         if (!pointInQuad(e.pos, box) && distance(e.pos, t.pos) > aoe) continue;
-        dealDamage(s, null, e, t.atk, def.damageNature);
+        dealDamage(s, null, e, t.atk, def.damageNature, { srcKey: src });
         if (kb && kb.kind === "KNOCKBACK" && e.alive) knockBack(s, e, kb.distance);
       }
       return;
     }
     default: {
-      const color = t.defId === "lightning-trap" ? "253,224,71" : t.defId === "spike-floor" ? "214,211,209" : "251,146,60";
-      pushFx(s, { kind: "RING", pos: { ...t.pos }, r: aoe, color, t0: s.time, life: 0.45, fill: true });
-      if (t.defId === "lightning-trap") pushFx(s, { kind: "BEAM", from: { x: t.pos.x, y: t.pos.y - 70 }, to: { ...t.pos }, color, t0: s.time, life: 0.3, width: 4 });
+      if (t.defId === "lightning-trap") {
+        pushFx(s, { kind: "LIGHTNING", from: { x: t.pos.x + (s.rng() - 0.5) * 30, y: t.pos.y - 120 }, to: { ...t.pos }, color: "253,224,71", t0: s.time, life: 0.4, seed: t.id });
+        pushFx(s, { kind: "RING", pos: { ...t.pos }, r: aoe, color: "253,224,71", t0: s.time, life: 0.45, fill: true });
+        addShake(s, 2, 0.18);
+        cue(s, "LIGHTNING");
+      } else if (t.defId === "spike-floor") {
+        pushFx(s, { kind: "SPIKES", pos: { ...t.pos }, r: aoe, t0: s.time, life: 0.55, seed: t.id });
+        cue(s, "SLASH");
+        cue(s, "HIT");
+      } else {
+        pushFx(s, { kind: "BLAST", pos: { ...t.pos }, r: aoe, color: "251,146,60", t0: s.time, life: 0.55, seed: t.id });
+        addShake(s, 2.2, 0.2);
+        cue(s, "EXPLOSION");
+      }
       for (const e of enemies) {
         if (distance(e.pos, t.pos) > aoe + e.radii.footprint * 0.5) continue;
-        dealDamage(s, null, e, t.atk, def.damageNature);
+        dealDamage(s, null, e, t.atk, def.damageNature, { srcKey: src });
         applyAll(e);
       }
     }
@@ -1458,8 +1670,9 @@ function updateZones(s: BattleState, dt: number) {
     for (const e of s.units) {
       if (e.side !== "ENEMY" || !e.alive || e.air) continue;
       if (distance(e.pos, z.pos) > z.radius + e.radii.footprint * 0.5) continue;
-      const dealt = dealDamage(s, null, e, z.dps * dt, "TRUE");
-      e.dotAcc += dealt;
+      const dealt = dealDamage(s, null, e, z.dps * dt, "TRUE", { srcKey: z.srcKey });
+      const k = z.status === "POISON" ? "POISON" : "BURN";
+      e.dotAcc[k] = (e.dotAcc[k] ?? 0) + dealt;
       // 장판 표식 (독: 치유 감소 50%) — 피해는 장판이 직접 주므로 casterAtk 0
       applyStatus(s, e, z.status, 0, `z${z.id}`, 0.5);
     }

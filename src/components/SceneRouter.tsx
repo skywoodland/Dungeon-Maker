@@ -10,12 +10,14 @@ import { useGameStore } from "@/store/useGameStore";
 import { DungeonStage } from "./DungeonStage";
 import { BarracksScene } from "./scenes/BarracksScene";
 import { LoadingScene } from "./scenes/LoadingScene";
-import { PendingScene } from "./scenes/PendingScene";
 import { StageSelectScene } from "./scenes/StageSelectScene";
 import { TitleScene } from "./scenes/TitleScene";
 
 export function SceneRouter() {
   const scene = useGameStore((s) => s.currentScene);
+  const stage = useGameStore((s) => s.selectedStage);
+  // 스테이지가 바뀌면(다음 스테이지) 새 인스턴스로 배치 프리셋을 다시 불러온다
+  const stageId = stage ? `${stage.difficulty}-${stage.index}` : "none";
   switch (scene) {
     case "LOADING":
       return <LoadingScene />;
@@ -25,11 +27,10 @@ export function SceneRouter() {
       return <StageSelectScene />;
     case "BARRACKS":
       return <BarracksScene />;
-    // DEPLOY ↔ BATTLE 은 같은 위치·같은 컴포넌트 → 같은 인스턴스(Canvas 유지)로 심리스 전환
+    // DEPLOY → BATTLE → RESULT(→ 재도전 DEPLOY) 는 같은 인스턴스(Canvas 유지)로 심리스 전환
     case "DEPLOY":
     case "BATTLE":
-      return <DungeonStage mode={scene} />;
     case "RESULT":
-      return <PendingScene scene={scene} />;
+      return <DungeonStage key={stageId} mode={scene} />;
   }
 }

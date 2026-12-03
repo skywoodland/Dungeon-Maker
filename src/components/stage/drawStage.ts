@@ -18,7 +18,9 @@ import {
   type PlacementPreview,
   type ResolvedMode,
 } from "@/engine/placement";
-import type { MapDef, MonsterId, TrapId, AllyBossId, UnitTier, Vec2 } from "@/types/game";
+import type { MapDef, UnitTier, Vec2 } from "@/types/game";
+
+import { drawSprite } from "./sprites";
 
 /* ------------------------------------------------------------------ */
 /* 카메라                                                               */
@@ -69,41 +71,6 @@ const TRAP_COLOR = "#f97316";
 const BOSS_COLOR = "#facc15";
 const OK = "94,234,212";
 const BAD = "248,72,72";
-
-/** 정식 스프라이트 전까지 쓰는 1글자 토큰 */
-const GLYPH: Record<MonsterId | TrapId | AllyBossId, string> = {
-  "mud-golem": "머",
-  "stone-golem": "석",
-  "iron-golem": "철",
-  goblin: "고",
-  hobgoblin: "홉",
-  troll: "트",
-  skeleton: "스",
-  "skeleton-mage": "법",
-  lich: "리",
-  spider: "거",
-  "venom-spider": "독",
-  "giant-spider": "왕",
-  bat: "박",
-  "vampire-bat": "흡",
-  gargoyle: "가",
-  dullahan: "듀",
-  vampire: "뱀",
-  balrog: "발",
-  "arrow-turret": "궁",
-  "flame-turret": "염",
-  mine: "뢰",
-  "spike-floor": "침",
-  "poison-gas": "가스",
-  "lightning-trap": "벼",
-  "fire-tripwire": "선",
-  "crusher-wall": "압",
-  fenrir: "펜",
-  chimera: "키",
-  "arcane-colossus": "병",
-  "corrupted-worldtree": "수",
-  dragon: "룡",
-};
 
 function bodyColor(spec: PlaceableSpec): string {
   if (spec.group === "boss") return BOSS_COLOR;
@@ -297,16 +264,30 @@ export interface StageView {
 /* ------------------------------------------------------------------ */
 
 /** 정적 지형 + 입구 + 코어를 그리고 월드 변환을 설정한다 (DEPLOY / BATTLE 공용) */
-export function drawBackdrop(ctx: CanvasRenderingContext2D, cam: Camera, map: MapDef, t: number, cache: { terrain: TerrainCache | null }) {
+export function drawBackdrop(
+  ctx: CanvasRenderingContext2D,
+  cam: Camera,
+  map: MapDef,
+  t: number,
+  cache: { terrain: TerrainCache | null },
+  /** 화면 흔들림 오프셋 (월드 px) */
+  shake?: Vec2,
+) {
   const bw = ctx.canvas.width;
   const bh = ctx.canvas.height;
   const key = `${map.id}:${bw}x${bh}:${cam.scale.toFixed(4)}`;
   if (!cache.terrain || cache.terrain.key !== key) cache.terrain = { key, canvas: renderTerrain(map, cam, bw, bh) };
 
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.drawImage(cache.terrain.canvas, 0, 0);
   const k = cam.pxRatio;
-  ctx.setTransform(k * cam.scale, 0, 0, k * cam.scale, k * cam.offX, k * cam.offY);
+  const sx = shake ? shake.x * cam.scale * k : 0;
+  const sy = shake ? shake.y * cam.scale * k : 0;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  if (sx || sy) {
+    ctx.fillStyle = "#050406";
+    ctx.fillRect(0, 0, bw, bh);
+  }
+  ctx.drawImage(cache.terrain.canvas, sx, sy);
+  ctx.setTransform(k * cam.scale, 0, 0, k * cam.scale, k * cam.offX + sx, k * cam.offY + sy);
 
   drawEntrances(ctx, map, t);
   drawCore(ctx, map, t);
@@ -480,6 +461,46 @@ export interface EntityOpts {
   pop?: number;
   noShadow?: boolean;
   t: number;
+  /** 피격 화이트 플래시 강도 (0~1) */
+  flash?: number;
+  /** 좌우 반전 */
+  flip?: boolean;
+  /** 터렛 조준 각도 */
+  aim?: number;
+}
+
+let flashCanvas: HTMLCanvasElement | null = null;
+
+/**
+ * 현재 원점에 그려지는 스프라이트 실루엣을 흰색으로 덮는다 (피격 0.08초 화이트 플래시).
+ * 스크래치 캔버스에 같은 배율로 그린 뒤 source-in 으로 흰색을 칠해 합성한다.
+ */
+export function flashSilhouette(ctx: CanvasRenderingContext2D, draw: (c: CanvasRenderingContext2D) => void, r: number, k: number, rgb = "255,255,255") {
+  if (typeof document === "undefined") return;
+  const m = ctx.getTransform();
+  const sc = Math.hypot(m.a, m.b);
+  const size = Math.ceil(r * 2 * sc) + 4;
+  if (size <= 4 || size > 512) return;
+  if (!flashCanvas) flashCanvas = document.createElement("canvas");
+  if (flashCanvas.width < size || flashCanvas.height < size) {
+    flashCanvas.width = Math.max(size, flashCanvas.width);
+    flashCanvas.height = Math.max(size, flashCanvas.height);
+  }
+  const f = flashCanvas.getContext("2d");
+  if (!f) return;
+  f.setTransform(1, 0, 0, 1, 0, 0);
+  f.globalCompositeOperation = "source-over";
+  f.clearRect(0, 0, size, size);
+  f.setTransform(sc, 0, 0, sc, size / 2, size / 2);
+  draw(f);
+  f.setTransform(1, 0, 0, 1, 0, 0);
+  f.globalCompositeOperation = "source-in";
+  f.fillStyle = `rgba(${rgb},${Math.min(1, k)})`;
+  f.fillRect(0, 0, size, size);
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(flashCanvas, 0, 0, size, size, m.e - size / 2, m.f - size / 2, size, size);
+  ctx.restore();
 }
 
 export type PlacementLike = { position: Vec2; rotation: number; mode: ResolvedMode; spanEnd?: Vec2 };
@@ -497,7 +518,6 @@ export function drawShadow(ctx: CanvasRenderingContext2D, spec: PlaceableSpec, g
 
 export function drawEntity(ctx: CanvasRenderingContext2D, spec: PlaceableSpec, p: PlacementLike, o: EntityOpts) {
   const color = bodyColor(spec);
-  const glyph = GLYPH[spec.ref.id];
   ctx.save();
   ctx.globalAlpha = o.alpha ?? 1;
 
@@ -542,10 +562,11 @@ export function drawEntity(ctx: CanvasRenderingContext2D, spec: PlaceableSpec, p
   const cy = p.position.y - (air ? AIR_ELEVATION : 0);
   const r = spec.footprint * spec.spriteScale * (o.pop ?? 1);
   const wall = p.mode === "WALL";
+  const isTrap = spec.group === "trap";
 
   ctx.translate(cx, cy);
 
-  // 벽 부착: 벽 쪽 고정판 + 법선 방향 표시
+  // 벽 부착: 벽 쪽 고정판
   if (wall) {
     ctx.save();
     ctx.rotate(p.rotation);
@@ -559,76 +580,49 @@ export function drawEntity(ctx: CanvasRenderingContext2D, spec: PlaceableSpec, p
     ctx.restore();
   }
 
-  if (spec.group === "trap") {
-    // 함정: 회전된 판
+  // 발밑 등급 링 (아군 식별) — 공중 유닛은 그림자가 대신한다
+  if (!isTrap && !air) {
     ctx.save();
-    ctx.rotate(wall ? p.rotation : Math.PI / 4);
-    ctx.fillStyle = "#2a1a10";
+    ctx.globalAlpha *= 0.85;
+    ctx.fillStyle = `${color}33`;
     ctx.strokeStyle = o.tint === "bad" ? `rgb(${BAD})` : color;
-    ctx.lineWidth = 1.8;
-    const s = r * 1.55;
-    roundRect(ctx, -s / 2, -s / 2, s, s, 3);
-    ctx.fill();
-    ctx.stroke();
-    if (wall) {
-      // 통로 방향 화살촉
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.moveTo(s / 2 + 4, 0);
-      ctx.lineTo(s / 2, -3);
-      ctx.lineTo(s / 2, 3);
-      ctx.closePath();
-      ctx.fill();
-    }
-    ctx.restore();
-  } else {
-    // 유닛 몸통
-    const g = ctx.createRadialGradient(-r * 0.35, -r * 0.4, r * 0.1, 0, 0, r);
-    g.addColorStop(0, lighten(color));
-    g.addColorStop(1, darken(color));
-    ctx.fillStyle = g;
-    ctx.strokeStyle = o.tint === "bad" ? `rgb(${BAD})` : "#0b0a0d";
-    ctx.lineWidth = 1.6;
+    ctx.lineWidth = spec.group === "boss" ? 1.6 : 1.1;
     ctx.beginPath();
-    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.ellipse(0, r * 0.55, r * 0.95, r * 0.42, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-    if (spec.group === "boss") {
-      // 보스: 금관 테두리 (스프라이트 1.4배)
-      ctx.strokeStyle = "#fff3b0";
-      ctx.lineWidth = 1.4;
-      ctx.beginPath();
-      ctx.arc(0, 0, r + 2.5, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.fillStyle = "#fde047";
-      for (let i = -1; i <= 1; i++) {
-        ctx.beginPath();
-        ctx.moveTo(i * 6 - 3, -r - 1);
-        ctx.lineTo(i * 6, -r - 7 - (i === 0 ? 2 : 0));
-        ctx.lineTo(i * 6 + 3, -r - 1);
-        ctx.fill();
-      }
-    }
-    if (air) {
-      // 날개
-      ctx.strokeStyle = "rgba(255,255,255,0.55)";
-      ctx.lineWidth = 1.2;
-      const flap = Math.sin(o.t * 10) * 0.25;
-      for (const sgn of [-1, 1]) {
-        ctx.beginPath();
-        ctx.moveTo(sgn * r * 0.7, -r * 0.1);
-        ctx.quadraticCurveTo(sgn * (r + 6), -r * (0.9 + flap), sgn * (r + 9), r * 0.1);
-        ctx.stroke();
-      }
-    }
+    ctx.restore();
   }
 
-  // 글자 토큰
-  ctx.fillStyle = spec.group === "trap" ? color : "#120f0c";
-  ctx.font = `900 ${Math.max(7, Math.min(13, r * (glyph.length > 1 ? 0.62 : 0.95)))}px system-ui, sans-serif`;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillText(glyph, 0, 0.5);
+  const spriteRot = isTrap && wall ? p.rotation : 0;
+  const draw = (c: CanvasRenderingContext2D) => {
+    c.save();
+    if (spriteRot) c.rotate(spriteRot);
+    drawSprite(c, spec.ref.id, isTrap ? r * 1.05 : r, { t: o.t, flip: o.flip, aim: o.aim, baseRotation: spriteRot });
+    c.restore();
+  };
+  draw(ctx);
+  if (o.tint === "bad") flashSilhouette(ctx, draw, r * 1.35, 0.45, BAD);
+  if (o.flash && o.flash > 0) flashSilhouette(ctx, draw, r * 1.35, o.flash);
+
+  if (spec.group === "boss") {
+    // 보스: 작은 금관 표식 (스프라이트 1.4배)
+    ctx.fillStyle = "#fde047";
+    ctx.strokeStyle = "#422006";
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    const cy0 = -r - 3;
+    ctx.moveTo(-5, cy0 + 3);
+    ctx.lineTo(-5, cy0 - 2);
+    ctx.lineTo(-2.5, cy0);
+    ctx.lineTo(0, cy0 - 3.5);
+    ctx.lineTo(2.5, cy0);
+    ctx.lineTo(5, cy0 - 2);
+    ctx.lineTo(5, cy0 + 3);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
 
   if (o.selected) {
     const pulse = 0.5 + 0.5 * Math.sin(o.t * 6);
@@ -897,11 +891,3 @@ export function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w
   ctx.arcTo(x, y, x + w, y, r);
   ctx.closePath();
 }
-
-function shade(hex: string, f: number): string {
-  const n = parseInt(hex.slice(1), 16);
-  const ch = (v: number) => Math.max(0, Math.min(255, Math.round(f >= 0 ? v + (255 - v) * f : v * (1 + f))));
-  return `rgb(${ch((n >> 16) & 255)},${ch((n >> 8) & 255)},${ch(n & 255)})`;
-}
-const lighten = (hex: string) => shade(hex, 0.45);
-const darken = (hex: string) => shade(hex, -0.45);

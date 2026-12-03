@@ -9,9 +9,10 @@
  * - 도감 / 설정: 씬을 이탈하지 않는 오버레이 모달
  */
 
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { LETTERBOX_COLOR, SCENE_FADE_SEC, VIRTUAL_HEIGHT, VIRTUAL_WIDTH } from "@/data/balance";
+import { initSound, syncSoundSettings } from "@/engine/sound";
 import { useGameStore } from "@/store/useGameStore";
 
 import { CodexModal } from "./modals/CodexModal";
@@ -23,6 +24,12 @@ export function GameViewport({ children }: { children: ReactNode }) {
 
   const transitioning = useGameStore((s) => s.transitioning);
   const overlay = useGameStore((s) => s.overlay);
+  const muted = useGameStore((s) => s.settings.muted);
+  const sfxVolume = useGameStore((s) => s.settings.sfxVolume);
+
+  // Web Audio 효과음: 첫 입력 시 컨텍스트 해제 + 설정 모달 음소거/볼륨 연동
+  useEffect(() => initSound(), []);
+  useEffect(() => syncSoundSettings({ muted, sfxVolume }), [muted, sfxVolume]);
 
   useLayoutEffect(() => {
     const el = rootRef.current;
