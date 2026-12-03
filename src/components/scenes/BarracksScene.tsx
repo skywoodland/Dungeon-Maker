@@ -118,15 +118,15 @@ export function BarracksScene() {
 
       {/* 하단 액션 */}
       <div className="relative shrink-0 border-t border-amber-900/40 bg-gradient-to-t from-black to-black/60 px-3 pt-2.5 pb-3">
-        <GameButton
-          variant="primary"
-          className="h-[50px] w-full text-[16px]"
-          disabled={!selectedStage}
-          onClick={() => changeScene("DEPLOY")}
-        >
-          던전 배치로 <ArrowRight className="size-5" />
-        </GameButton>
-        {!selectedStage ? <p className="mt-1 text-center text-[10px] text-ash">스테이지 선택에서 출전할 층을 먼저 고르세요</p> : null}
+        {selectedStage ? (
+          <GameButton variant="primary" className="h-[50px] w-full text-[16px]" onClick={() => changeScene("DEPLOY")}>
+            {stageText} 배치로 <ArrowRight className="size-5" />
+          </GameButton>
+        ) : (
+          <GameButton variant="primary" className="h-[50px] w-full text-[16px]" onClick={() => changeScene("STAGE_SELECT")}>
+            스테이지 선택 <ArrowRight className="size-5" />
+          </GameButton>
+        )}
       </div>
 
       {unitSheet ? <UnitSheet id={unitSheet} onClose={() => setUnitSheet(null)} onResult={toast.show} /> : null}
@@ -161,7 +161,7 @@ function UnitNode({ id, onOpen }: { id: MonsterId; onOpen: (id: MonsterId) => vo
   );
 }
 
-/** 하위 유닛 Lv.5 진행도 연결선 */
+/** 하위 유닛 Lv.10 진행도 연결선 */
 function ProgressLink({ from, to }: { from: MonsterId; to: MonsterId }) {
   const lv = useGameStore((s) => s.unitLevels[from]);
   const unlocked = useGameStore((s) => s.unitLevels[to] !== undefined);

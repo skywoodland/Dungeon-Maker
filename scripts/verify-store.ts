@@ -53,24 +53,26 @@ async function main() {
     assert.equal(S().magicStone, 0);
   });
 
-  await test("일반 Lv.5 도달 → 대응 고급 유닛 즉시 해금 + 알림 큐", () => {
+  await test("일반 Lv.10 도달 → 대응 고급 유닛 즉시 해금 + 알림 큐", () => {
     give(1e6, 1e6);
-    for (let lv = 1; lv <= 3; lv++) assert.equal(S().upgradeUnit("mud-golem").ok, true);
-    assert.equal(S().unitLevels["stone-golem"], undefined, "Lv.4 에서는 미해금");
+    for (let lv = 1; lv <= 8; lv++) assert.equal(S().upgradeUnit("mud-golem").ok, true);
+    assert.equal(S().unitLevels["stone-golem"], undefined, "Lv.9 에서는 미해금");
     const r = S().upgradeUnit("mud-golem");
-    assert.ok(r.ok && r.newLevel === 5);
+    assert.ok(r.ok && r.newLevel === 10);
     assert.equal(S().unitLevels["stone-golem"], 1);
-    assert.equal(S().unitLevels["mud-golem"], 5, "하위 유닛은 소모되지 않음 (조합 아님)");
+    assert.equal(S().unitLevels["mud-golem"], 10, "하위 유닛은 소모되지 않음 (조합 아님)");
     assert.deepEqual(S().newlyUnlocked, [{ kind: "MONSTER", id: "stone-golem" }]);
     assert.equal(S().unitLevels["iron-golem"], undefined);
   });
 
-  await test("고급 Lv.5 도달 → 희귀 해금, 정예 Lv.5 → 각성", () => {
+  await test("고급 Lv.10 도달 → 희귀 해금, 정예 Lv.10 → 각성", () => {
     give(1e7, 1e7);
-    for (let i = 0; i < 4; i++) S().upgradeUnit("goblin");
-    for (let i = 0; i < 4; i++) S().upgradeUnit("hobgoblin");
+    for (let i = 0; i < 9; i++) S().upgradeUnit("goblin");
+    for (let i = 0; i < 8; i++) S().upgradeUnit("hobgoblin");
+    assert.equal(S().unitLevels.troll, undefined, "고급 Lv.9 에서는 미해금");
+    S().upgradeUnit("hobgoblin");
     assert.equal(S().unitLevels.troll, 1);
-    store.setState({ unitLevels: { ...S().unitLevels, dullahan: 4 } });
+    store.setState({ unitLevels: { ...S().unitLevels, dullahan: 9 } });
     S().upgradeUnit("dullahan");
     assert.deepEqual(S().awakenedUnits, ["dullahan"]);
     assert.deepEqual(S().newlyUnlocked.at(-1), { kind: "AWAKENING", id: "dullahan" });
@@ -162,15 +164,6 @@ async function main() {
     assert.equal(S().gold, Math.round(b.gold * 0.6 * 0.5));
     assert.equal(S().magicStone, Math.round(b.magicStone * 0.6 * 0.5));
     assert.equal(S().stageRecords["NORMAL-1"], undefined, "패배는 클리어 기록 없음");
-  });
-
-  await test("sweepStage: 클리어한 스테이지만 1배수 즉시 지급", () => {
-    assert.deepEqual(S().sweepStage({ difficulty: "NORMAL", index: 1 }), { ok: false, reason: "NOT_CLEARED" });
-    clearNormal(1, 1);
-    const g0 = S().gold;
-    const r = S().sweepStage({ difficulty: "NORMAL", index: 1 });
-    assert.ok(r.ok);
-    assert.equal(S().gold - g0, baseReward(1).gold);
   });
 
   await test("씬 머신: 0.2초 페이드 + 허용되지 않는 전환 거부", async () => {

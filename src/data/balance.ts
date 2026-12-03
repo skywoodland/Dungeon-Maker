@@ -41,8 +41,8 @@ export const LARGE_BOSS_SPRITE_SCALE = 1.4;
 export const DRAG_GHOST_OFFSET_Y = 45;
 
 export const MAX_LEVEL = 10;
-/** 상위 유닛 해금 / 정예 각성 레벨 */
-export const UNLOCK_LEVEL = 5;
+/** 상위 유닛 해금 / 정예 각성 레벨 — 하위 유닛을 최대 레벨(Lv.10)까지 키워야 다음 단계가 열린다 */
+export const UNLOCK_LEVEL = 10;
 
 /**
  * 던전 코어 HP & 모험가 도달 시 코어 피해.
@@ -213,8 +213,8 @@ export interface Reward {
 /** 일반 1배수 보상 */
 export function baseReward(stage: number): Reward {
   return {
-    gold: Math.round(90 + 35 * stage + 1.4 * stage * stage),
-    magicStone: Math.round(10 + 3.5 * stage + 0.14 * stage * stage),
+    gold: Math.round(60 + 20 * stage + 0.8 * stage * stage),
+    magicStone: Math.round(6 + 2 * stage + 0.08 * stage * stage),
   };
 }
 
@@ -251,10 +251,6 @@ export function stageReward(input: RewardInput): Reward {
   return { gold: Math.round(base.gold * m), magicStone: Math.round(base.magicStone * m) };
 }
 
-/** 빠른 소탕 = 반복 클리어 보상 */
-export function sweepReward(stage: number, difficulty: Difficulty): Reward {
-  return stageReward({ stage, difficulty, victory: true, firstClear: false });
-}
 
 /* ------------------------------------------------------------------ */
 /* 강화 비용 (SPEC §4.5)                                                */
@@ -275,8 +271,8 @@ export interface UpgradeCost {
 /** 현재 레벨 lv → lv+1 강화 비용. 최대 레벨이면 null */
 export function unitUpgradeCost(tier: UnitTier, lv: number): UpgradeCost | null {
   if (lv >= MAX_LEVEL) return null;
-  const g = Math.pow(1.48, clampLevel(lv) - 1) * TIER_COST_MULTIPLIER[tier];
-  return { gold: Math.round(50 * g), magicStone: Math.round(5 * g) };
+  const g = Math.pow(1.5, clampLevel(lv) - 1) * TIER_COST_MULTIPLIER[tier];
+  return { gold: Math.round(60 * g), magicStone: Math.round(6 * g) };
 }
 
 /** 현재 레벨 lv → lv+1 강화 비용. 최대 레벨이면 null */
@@ -383,7 +379,7 @@ export const MONSTERS: Record<MonsterId, MonsterDef> = {
     unlock: { kind: "INITIAL" },
   },
 
-  /* ---------- 고급 — 대응 일반 Lv.5 해금 ---------- */
+  /* ---------- 고급 — 대응 일반 Lv.10 해금 ---------- */
   "stone-golem": {
     id: "stone-golem",
     name: "스톤 골렘",
@@ -483,7 +479,7 @@ export const MONSTERS: Record<MonsterId, MonsterDef> = {
     evolvesFrom: "bat",
   },
 
-  /* ---------- 희귀 — 대응 고급 Lv.5 해금 (주력 티어) ---------- */
+  /* ---------- 희귀 — 대응 고급 Lv.10 해금 (주력 티어) ---------- */
   "iron-golem": {
     id: "iron-golem",
     name: "아이언 골렘",
@@ -593,7 +589,7 @@ export const MONSTERS: Record<MonsterId, MonsterDef> = {
     evolvesFrom: "vampire-bat",
   },
 
-  /* ---------- 정예 — 고급 보스 해금, Lv.5 각성 ---------- */
+  /* ---------- 정예 — 고급 보스 해금, Lv.10 각성 ---------- */
   dullahan: {
     id: "dullahan",
     name: "듀라한",

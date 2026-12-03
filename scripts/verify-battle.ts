@@ -7,7 +7,7 @@
  */
 import { MAPS } from "../src/data/maps";
 import { getStage } from "../src/data/stages";
-import { FIXED_DT, createBattle, currentWave, stepBattle, waveClearRatio, type BattleState } from "../src/engine/battleEngine";
+import { FIXED_DT, createBattle, addPlacements, currentWave, removePlacement, startNextWave, hasLineOfSight, stepBattle, waveClearRatio, type BattleState } from "../src/engine/battleEngine";
 import { previewPlacement, specOf, type PlaceableRef, type Placement } from "../src/engine/placement";
 import type { Difficulty, MonsterId, TrapId, Vec2 } from "../src/types/game";
 
@@ -45,6 +45,8 @@ function run(s: BattleState, maxSec = 400, probe?: (s: BattleState) => void) {
   const steps = Math.ceil(maxSec / FIXED_DT);
   for (let i = 0; i < steps && !s.outcome; i++) {
     stepBattle(s, FIXED_DT);
+    // 정비 단계는 추가 배치 없이 바로 다음 웨이브
+    if (s.phase === "INTERMISSION") startNextWave(s);
     probe?.(s);
   }
 }
@@ -139,7 +141,7 @@ function solo(id: MonsterId | "fenrir", stageIndex: number, frac: number, maxSec
   const ref: PlaceableRef = id === "fenrir" ? { kind: "BOSS", id } : { kind: "MONSTER", id };
   const pl = place(stageIndex, "NORMAL", [{ ref, at: routePoint(stageIndex, frac) }]);
   const stage = getStage("NORMAL", stageIndex);
-  const s = createBattle({ map: MAPS[stage.mapId], stage, placements: pl, ...ALL_LV(5), awakenedUnits: ["dullahan", "vampire", "balrog"], seed: 7 });
+  const s = createBattle({ map: MAPS[stage.mapId], stage, placements: pl, ...ALL_LV(10), awakenedUnits: ["dullahan", "vampire", "balrog"], seed: 7 });
   run(s, maxSec, probe);
   return s;
 }
@@ -169,20 +171,59 @@ function solo(id: MonsterId | "fenrir", stageIndex: number, frac: number, maxSec
 }
 {
   let undying = false;
-  solo("dullahan", 25, 0.3, 300, (st) => {
+  solo("dullahan", 45, 0.3, 300, (st) => {
     if (st.units.some((u) => u.defId === "dullahan" && u.undyingUntil > st.time)) undying = true;
   });
-  check(undying, "듀라한 Lv.5: 4초 불사 발동");
+  check(undying, "듀라한 Lv.10: 4초 불사 발동");
 }
 {
   let zone = false;
   solo("balrog", 8, 0.5, 120, (st) => {
     if (st.zones.length) zone = true;
   });
-  check(zone, "발록 Lv.5: 착탄 화염 장판");
+  check(zone, "발록 Lv.10: 착탄 화염 장판");
 }
 
-/* ---------- 7. 스테이지 전체 진행 ---------- */
+/* ---------- 7. 웨이브 정비 단계 ---------- */
+console.log("웨이브 정비");
+{
+  const stage = getStage("NORMAL", 1);
+  const pl = place(1, "NORMAL", [{ ref: { kind: "MONSTER", id: "iron-golem" }, at: routePoint(1, 0.4) }]);
+  const s = createBattle({ map: MAPS["s-cave"], stage, placements: pl, ...ALL_LV(10), awakenedUnits: [], seed: 9 });
+  let t = 0;
+  while (s.phase === "WAVE" && !s.outcome && t < 200) {
+    stepBattle(s, FIXED_DT);
+    t += FIXED_DT;
+  }
+  check(s.phase === "INTERMISSION" && s.activeWave === 0, `웨이브 1 클리어 후 정비 진입 (t=${t.toFixed(1)}s)`);
+  const waitFrom = s.time;
+  for (let i = 0; i < 600; i++) stepBattle(s, FIXED_DT);
+  check(s.phase === "INTERMISSION" && s.spawnQueue.length === 0 && !s.units.some((u) => u.side === "ENEMY"), `정비 중 ${(s.time - waitFrom).toFixed(0)}초 대기해도 다음 웨이브 미출현`);
+  const extra = place(1, "NORMAL", [{ ref: { kind: "TRAP", id: "arrow-turret" }, at: routePoint(1, 0.6) }]);
+  check(addPlacements(s, extra) && s.units.some((u) => u.kind === "TURRET" && u.placementUid === extra[0].uid), "정비 중 추가 배치 → 즉시 전투 개체 생성");
+  check(removePlacement(s, extra[0].uid) && !s.units.some((u) => u.placementUid === extra[0].uid), "정비 중 추가 배치 되돌리기");
+  check(startNextWave(s) && s.phase === "WAVE" && s.activeWave === 1 && s.spawnQueue.length > 0, "[웨이브 시작] → 웨이브 2 출현 예약");
+  check(!addPlacements(s, extra), "웨이브 진행 중에는 추가 배치 불가");
+}
+
+/* ---------- 7b. 벽 시야 차단 ---------- */
+console.log("벽 시야");
+{
+  const stage = getStage("NORMAL", 1);
+  const s = createBattle({ map: MAPS["s-cave"], stage, placements: [], ...ALL_LV(1), awakenedUnits: [], seed: 1 });
+  // 벽 하나를 골라 그 양쪽(법선 ±) 두 점 사이 시야가 막히는지 확인
+  const w = s.map.wallSegments[0];
+  const mid = { x: (w.a.x + w.b.x) / 2, y: (w.a.y + w.b.y) / 2 };
+  const dx = w.b.x - w.a.x, dy = w.b.y - w.a.y, len = Math.hypot(dx, dy);
+  const n = { x: -dy / len, y: dx / len };
+  const p1 = { x: mid.x + n.x * 30, y: mid.y + n.y * 30 };
+  const p2 = { x: mid.x - n.x * 30, y: mid.y - n.y * 30 };
+  check(!hasLineOfSight(s, p1, p2), "벽을 가로지르는 사선은 차단");
+  const route = Object.values(s.map.waypoints)[0];
+  check(hasLineOfSight(s, route[0], { x: (route[0].x + route[1].x) / 2, y: (route[0].y + route[1].y) / 2 }), "같은 통로 안 사선은 통과");
+}
+
+/* ---------- 8. 스테이지 전체 진행 ---------- */
 console.log("스테이지 진행");
 for (const [idx, diff] of [
   [1, "NORMAL"],

@@ -267,7 +267,7 @@ export interface MonsterDef {
   role: string;
   description: string;
   abilities: Ability[];
-  /** 정예 Lv.5 고유 각성 패시브 */
+  /** 정예 Lv.10 고유 각성 패시브 */
   awakening?: { level: number; description: string; abilities: Ability[] };
   unlock: UnlockCondition;
   /** 해금 트리상 하위 유닛 */
@@ -497,6 +497,8 @@ export interface StageDef {
   bossHpMultiplier: number;
   waves: WaveDef[];
   quota: DeployQuota;
+  /** 웨이브 1개 클리어(정비 단계)마다 늘어나는 추가 배치 쿼터 */
+  waveBonus: DeployQuota;
   allyBossId?: AllyBossId;
   /** 아군 보스 HP/ATK 배율 (고급 1.8) */
   allyBossMultiplier: number;
@@ -540,7 +542,7 @@ export interface SaveData {
   unitLevels: Partial<Record<MonsterId, number>>;
   /** 해금된 함정과 레벨 (1~10). 키가 없으면 미해금 */
   trapLevels: Partial<Record<TrapId, number>>;
-  /** Lv.5 고유 각성 패시브가 활성화된 정예 유닛 */
+  /** Lv.10 고유 각성 패시브가 활성화된 정예 유닛 */
   awakenedUnits: MonsterId[];
   stageRecords: Partial<Record<StageKey, StageRecord>>;
   /** 스테이지별 마지막 배치 (재도전 시 복원) */

@@ -19,6 +19,7 @@ import type {
   StageKey,
   StoryCard,
   TrapId,
+  UnitTier,
   WaveDef,
 } from "../types/game";
 import {
@@ -77,6 +78,23 @@ export function deployQuota(index: number): DeployQuota {
   else if (index <= 40) q = { trap: 6, COMMON: 3, ADVANCED: 3, RARE: 4, ELITE: 2 };
   else q = { trap: 8, COMMON: 2, ADVANCED: 3, RARE: 4, ELITE: 3 };
   return { ...q, boss: isBossFloor(index) ? 1 : 0 };
+}
+
+/**
+ * 웨이브 정비 추가 쿼터 — 웨이브 1개를 막아 낼 때마다 함정 1 + 챕터 주력 등급 몬스터 1 슬롯이 늘어난다.
+ * (§5 표는 전투 시작 시 쿼터, 추가분은 정비 단계에서만 사용)
+ */
+export function waveBonusQuota(index: number): DeployQuota {
+  const chapter = chapterOf(index);
+  const tier: UnitTier = chapter === 1 ? "COMMON" : chapter === 2 ? "ADVANCED" : "RARE";
+  return { trap: 1, COMMON: 0, ADVANCED: 0, RARE: 0, ELITE: 0, boss: 0, [tier]: 1 };
+}
+
+/** 웨이브 cleared 개를 막아 낸 시점의 누적 배치 쿼터 */
+export function quotaAfterWaves(stage: Pick<StageDef, "quota" | "waveBonus">, cleared: number): DeployQuota {
+  const q = { ...stage.quota };
+  for (const k of Object.keys(q) as (keyof DeployQuota)[]) q[k] += stage.waveBonus[k] * Math.max(0, cleared);
+  return q;
 }
 
 /* ------------------------------------------------------------------ */
@@ -312,7 +330,8 @@ const SPAWN_INTERVAL: Record<AdventurerId, number> = {
 };
 
 const FIRST_WAVE_DELAY_SEC = 3;
-const WAVE_GAP_SEC = 18;
+/** 정비 후 [웨이브 시작] → 첫 출현까지 */
+const WAVE_LEAD_SEC = 2;
 
 /**
  * 챕터별 웨이브 편성 튜닝 — scripts/simulateBalance.ts 로 검증
@@ -332,11 +351,11 @@ export interface WaveTuning {
 }
 
 export const WAVE_TUNING: Record<ChapterId, WaveTuning> = {
-  1: { waves: [4, 4, 4], density: [1.2, 0.9], bossDensity: 1.12, bossEscorts: 0 },
-  2: { waves: [4, 4, 4], density: [1, 1], bossDensity: 1.45, bossEscorts: 0 },
+  1: { waves: [4, 4, 4], density: [1.3, 1.3], bossDensity: 1.5, bossEscorts: 0 },
+  2: { waves: [4, 4, 4], density: [1.6, 1.15], bossDensity: 1.6, bossEscorts: 0 },
   3: { waves: [5, 5, 4], density: [0.8, 0.6], bossDensity: 1.05, bossEscorts: 0 },
-  4: { waves: [5, 5, 5], density: [0.54, 0.48], bossDensity: 1.5, bossEscorts: 3 },
-  5: { waves: [6, 6, 2], density: [0.55, 0.38], bossDensity: 0.6, bossEscorts: 0 },
+  4: { waves: [5, 5, 5], density: [0.75, 0.48], bossDensity: 1.5, bossEscorts: 3 },
+  5: { waves: [6, 6, 2], density: [0.42, 0.35], bossDensity: 0.38, bossEscorts: 0 },
 };
 
 export function waveCount(index: number): number {
@@ -452,9 +471,28 @@ export function generateWaves(index: number): WaveDef[] {
       for (let i = 0; i < n && escorts.length > 0; i++) push(escorts[i % escorts.length], 1, false);
     }
 
-    waves.push({ index: w, delaySec: w === 0 ? FIRST_WAVE_DELAY_SEC : WAVE_GAP_SEC, groups });
+    waves.push({ index: w, delaySec: w === 0 ? FIRST_WAVE_DELAY_SEC : WAVE_LEAD_SEC, groups });
   }
   return waves;
+}
+
+export interface WaveSummaryEntry {
+  adventurerId: AdventurerId;
+  count: number;
+  isBoss: boolean;
+}
+
+/** 웨이브 구성 요약 — 입구별로 나뉜 그룹을 직업(+보스 여부) 단위로 합친다 (UI 예고용) */
+export function waveSummary(wave: WaveDef): WaveSummaryEntry[] {
+  const out: WaveSummaryEntry[] = [];
+  for (const g of wave.groups) {
+    const hit = out.find((e) => e.adventurerId === g.adventurerId && e.isBoss === g.isBoss);
+    if (hit) hit.count += g.count;
+    else out.push({ adventurerId: g.adventurerId, count: g.count, isBoss: g.isBoss });
+  }
+  // 보스 → 영웅 → 기본 직업 순
+  const rank = (e: WaveSummaryEntry) => (e.isBoss ? 0 : ADVENTURERS[e.adventurerId].class === "HERO" ? 1 : 2);
+  return out.sort((a, b) => rank(a) - rank(b));
 }
 
 /* ------------------------------------------------------------------ */
@@ -482,6 +520,7 @@ export function buildStage(difficulty: Difficulty, index: number): StageDef {
     bossHpMultiplier: boss ? BOSS_FLOOR_HP_MULTIPLIER : 1,
     waves: generateWaves(index),
     quota: deployQuota(index),
+    waveBonus: waveBonusQuota(index),
     allyBossId,
     allyBossMultiplier: allyBossMultiplier(difficulty),
     storyCard: storyCardFor(difficulty, index),

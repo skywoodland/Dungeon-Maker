@@ -1,10 +1,9 @@
 "use client";
 
-import { Check, Crown, FastForward, Hammer, Lock, Map as MapIcon, Skull, Swords, Trophy } from "lucide-react";
+import { Check, Hammer, Lock, Map as MapIcon, Skull, Swords, Trophy } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import {
-  ADVENTURERS,
   ALLY_BOSSES,
   CHAPTER_COUNT,
   FLOORS_PER_CHAPTER,
@@ -14,10 +13,11 @@ import {
 import { MAPS } from "@/data/maps";
 import { getStage, isStageCleared, isStageUnlocked } from "@/data/stages";
 import { useGameStore } from "@/store/useGameStore";
-import type { AdventurerId, ChapterId, Difficulty, StageDef } from "@/types/game";
+import type { ChapterId, Difficulty, StageDef } from "@/types/game";
 
 import { StoryCardModal } from "../modals/StoryCardModal";
-import { ADVENTURER_ICON, ALLY_BOSS_ICON, Token } from "../ui/EntityIcon";
+import { ALLY_BOSS_ICON } from "../ui/EntityIcon";
+import { WaveLineup, bonusText } from "../ui/WaveLineup";
 import {
   BottomSheet,
   CurrencyHud,
@@ -28,7 +28,6 @@ import {
   Segmented,
   TIER_STYLE,
   cx,
-  fmt,
   useToast,
 } from "../ui/GameUI";
 
@@ -36,13 +35,6 @@ const CHAPTERS = Array.from({ length: CHAPTER_COUNT }, (_, i) => (i + 1) as Chap
 const FLOORS = Array.from({ length: FLOORS_PER_CHAPTER }, (_, i) => i + 1);
 
 const indexOf = (chapter: number, floor: number) => (chapter - 1) * FLOORS_PER_CHAPTER + floor;
-
-/** 스테이지에 등장하는 모험가 (보스 개체 표시) */
-function stageAdventurers(stage: StageDef): { id: AdventurerId; boss: boolean }[] {
-  const seen = new Map<AdventurerId, boolean>();
-  for (const w of stage.waves) for (const g of w.groups) seen.set(g.adventurerId, (seen.get(g.adventurerId) ?? false) || g.isBoss);
-  return [...seen.entries()].map(([id, boss]) => ({ id, boss })).sort((a, b) => Number(a.boss) - Number(b.boss));
-}
 
 type Departure = { stage: StageDef; target: "BARRACKS" | "DEPLOY" };
 
@@ -52,7 +44,6 @@ export function StageSelectScene() {
   const seenStoryCards = useGameStore((s) => s.seenStoryCards);
   const changeScene = useGameStore((s) => s.changeScene);
   const selectStage = useGameStore((s) => s.selectStage);
-  const sweepStage = useGameStore((s) => s.sweepStage);
   const markStoryCardSeen = useGameStore((s) => s.markStoryCardSeen);
   const lastSelected = useGameStore((s) => s.selectedStage);
   const save = { stageRecords };
@@ -101,11 +92,6 @@ export function StageSelectScene() {
     if (!story) return;
     markStoryCardSeen(story.stage.key);
     changeScene(story.target);
-  };
-
-  const onSweep = (stage: StageDef) => {
-    const r = sweepStage({ difficulty: stage.difficulty, index: stage.index });
-    if (r.ok) toast.show(`빠른 소탕 완료 · 골드 +${fmt(r.reward.gold)} · 마력석 +${fmt(r.reward.magicStone)}`);
   };
 
   return (
@@ -280,7 +266,6 @@ export function StageSelectScene() {
           cleared={isStageCleared(save, sheetStage.difficulty, sheetStage.index)}
           onClose={() => setOpenFloor(null)}
           onDepart={(t) => depart(sheetStage, t)}
-          onSweep={() => onSweep(sheetStage)}
         />
       ) : null}
 
@@ -314,15 +299,12 @@ function StagePreviewSheet({
   cleared,
   onClose,
   onDepart,
-  onSweep,
 }: {
   stage: StageDef;
   cleared: boolean;
   onClose: () => void;
   onDepart: (t: "BARRACKS" | "DEPLOY") => void;
-  onSweep: () => void;
 }) {
-  const advs = stageAdventurers(stage);
   const firstMult = rewardMultiplier({ stage: stage.index, difficulty: stage.difficulty, victory: true, firstClear: true });
   const repeatMult = rewardMultiplier({ stage: stage.index, difficulty: stage.difficulty, victory: true, firstClear: false });
   const reward = stageReward({ stage: stage.index, difficulty: stage.difficulty, victory: true, firstClear: !cleared });
@@ -360,17 +342,16 @@ function StagePreviewSheet({
         </div>
       </div>
 
-      {/* 출현 모험가 */}
+      {/* 웨이브 구성 */}
       <div className="mt-2.5">
-        <SheetLabel>출현 모험가</SheetLabel>
-        <div className="flex flex-wrap gap-1.5">
-          {advs.map(({ id, boss }) => (
-            <div key={id} className="flex flex-col items-center gap-0.5">
-              <div className="relative">
-                <Token icon={ADVENTURER_ICON[id]} tone={ADVENTURERS[id].class === "HERO" ? "hero" : "enemy"} size="sm" />
-                {boss ? <Crown className="absolute -top-1.5 -right-1.5 size-3.5 fill-red-500 text-red-200" /> : null}
-              </div>
-              <span className={cx("text-[9px] font-bold", boss ? "text-red-300" : "text-ash")}>{ADVENTURERS[id].name}</span>
+        <SheetLabel>웨이브 구성 · 웨이브마다 정비 + 추가 배치 ({bonusText(stage)})</SheetLabel>
+        <div className="flex flex-col gap-1">
+          {stage.waves.map((w, i) => (
+            <div key={i} className="flex items-start gap-1.5">
+              <span className={cx("mt-0.5 w-6 shrink-0 font-mono text-[9.5px] font-black", w.groups.some((g) => g.isBoss) ? "text-fuchsia-300" : "text-red-300")}>
+                W{i + 1}
+              </span>
+              <WaveLineup wave={w} size="sm" className="min-w-0" />
             </div>
           ))}
         </div>
@@ -400,12 +381,6 @@ function StagePreviewSheet({
 
       {/* 버튼 */}
       <div className="mt-3.5 flex gap-2">
-        {cleared ? (
-          <GameButton variant="mana" className="h-12 w-[92px] shrink-0 flex-col gap-0 text-[12px] leading-tight" onClick={onSweep}>
-            <FastForward className="size-4" />
-            빠른 소탕
-          </GameButton>
-        ) : null}
         <GameButton className="h-12 flex-1 text-[13px]" onClick={() => onDepart("BARRACKS")}>
           <Hammer className="size-4" /> 출전 · 병영
         </GameButton>

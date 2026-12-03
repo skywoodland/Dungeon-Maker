@@ -15,13 +15,14 @@
  *   npx tsx scripts/simulateBalance.ts            # 기본 10회
  *   npx tsx scripts/simulateBalance.ts --runs 30  # 반복 횟수 지정
  *   npx tsx scripts/simulateBalance.ts --verbose  # 판별 코어 · 누수 · 아군 손실 상세
+ *   npx tsx scripts/simulateBalance.ts --only 1-10,A3-10  # 지정 구간만
  */
 import { MONSTERS, TRAPS } from "../src/data/balance";
 import { MAPS } from "../src/data/maps";
 import { createRng, getStage } from "../src/data/stages";
-import { FIXED_DT, createBattle, stepBattle, waveClearRatio } from "../src/engine/battleEngine";
+import { FIXED_DT, addPlacements, createBattle, startNextWave, stepBattle, waveClearRatio } from "../src/engine/battleEngine";
 import { previewPlacement, quotaLimit, specOf, type PlaceableRef, type Placement, type QuotaGroup } from "../src/engine/placement";
-import type { Difficulty, MonsterId, TrapId, UnitTier, Vec2 } from "../src/types/game";
+import type { DeployQuota, Difficulty, MonsterId, TrapId, UnitTier, Vec2 } from "../src/types/game";
 
 /* ------------------------------------------------------------------ */
 /* 적정 레벨 프로필                                                     */
@@ -36,6 +37,8 @@ interface Profile {
   trapOverride?: Partial<Record<TrapId, number>>;
   /** 해금된 정예 (고급 X-10 클리어 보상) */
   elites: MonsterId[];
+  /** 티어별 보유 종류 수 (기본: 일반 5, 그 외 레벨이 있으면 5) — Lv.10 해금이라 상위 티어는 한두 종씩 열린다 */
+  pool?: Partial<Record<"ADVANCED" | "RARE", number>>;
 }
 
 interface Checkpoint {
@@ -61,49 +64,49 @@ export const CHECKPOINTS: Checkpoint[] = [
     label: "일반 1-10 (펜리르 vs 팔라딘)",
     difficulty: "NORMAL",
     index: 10,
-    profile: { tier: { COMMON: 4, ADVANCED: 2, RARE: 0, ELITE: 0 }, trap: 3, elites: [] },
-    note: "일반 Lv.4~5, 고급 1종 막 해금",
+    profile: { tier: { COMMON: 5, ADVANCED: 0, RARE: 0, ELITE: 0 }, trap: 4, elites: [] },
+    note: "일반 Lv.5 고르게 — 고급은 아직 미해금 (Lv.10 필요)",
   },
   {
     label: "일반 2-10 (키메라 vs 레인저)",
     difficulty: "NORMAL",
     index: 20,
-    profile: { tier: { COMMON: 6, ADVANCED: 5, RARE: 2, ELITE: 0 }, trap: 5, elites: [] },
-    note: "고급 Lv.5 → 희귀 해금 직후",
+    profile: { tier: { COMMON: 8, ADVANCED: 3, RARE: 0, ELITE: 0 }, trap: 5, elites: [], pool: { ADVANCED: 2 } },
+    note: "일반 2종 Lv.10 → 고급 2종 해금",
   },
   {
     label: "일반 3-10 (고대 마도 병기 vs 대마법사)",
     difficulty: "NORMAL",
     index: 30,
-    profile: { tier: { COMMON: 7, ADVANCED: 6, RARE: 4, ELITE: 3 }, trap: 6, elites: ["dullahan"] },
-    note: "고급 1-10 클리어로 듀라한 보유",
+    profile: { tier: { COMMON: 9, ADVANCED: 7, RARE: 2, ELITE: 2 }, trap: 6, elites: ["dullahan"], pool: { ADVANCED: 4, RARE: 1 } },
+    note: "고급 1종 Lv.10 → 희귀 1종, 고급 1-10 클리어로 듀라한",
   },
   {
     label: "일반 4-10 (타락한 세계수 vs 성녀)",
     difficulty: "NORMAL",
     index: 40,
-    profile: { tier: { COMMON: 8, ADVANCED: 7, RARE: 6, ELITE: 5 }, trap: 7, elites: ["dullahan", "vampire"] },
-    note: "희귀 주력, 정예 2종 각성",
+    profile: { tier: { COMMON: 10, ADVANCED: 8, RARE: 5, ELITE: 4 }, trap: 7, elites: ["dullahan", "vampire"], pool: { ADVANCED: 5, RARE: 3 } },
+    note: "희귀 3종, 정예 2종",
   },
   {
     label: "일반 5-10 (드래곤 vs 4대 영웅)",
     difficulty: "NORMAL",
     index: 50,
-    profile: { tier: { COMMON: 9, ADVANCED: 8, RARE: 8, ELITE: 7 }, trap: 8, elites: ["dullahan", "vampire", "balrog"] },
+    profile: { tier: { COMMON: 10, ADVANCED: 9, RARE: 7, ELITE: 6 }, trap: 8, elites: ["dullahan", "vampire", "balrog"] },
     note: "정예 3종 보유, 고레벨",
   },
   {
     label: "고급 1-10",
     difficulty: "ADVANCED",
     index: 10,
-    profile: { tier: { COMMON: 8, ADVANCED: 8, RARE: 5, ELITE: 0 }, trap: 6, elites: [] },
+    profile: { tier: { COMMON: 10, ADVANCED: 6, RARE: 0, ELITE: 0 }, trap: 6, elites: [], pool: { ADVANCED: 3 } },
     note: "일반 3장 진행 중 듀라한 해금 도전 (Ch.1 쿼터 제약)",
   },
   {
     label: "고급 3-10",
     difficulty: "ADVANCED",
     index: 30,
-    profile: { tier: { COMMON: 9, ADVANCED: 9, RARE: 8, ELITE: 7 }, trap: 9, elites: ["dullahan", "vampire"] },
+    profile: { tier: { COMMON: 10, ADVANCED: 10, RARE: 8, ELITE: 7 }, trap: 8, elites: ["dullahan", "vampire"] },
     note: "일반 5장 진행 중 발록 해금 도전",
   },
   {
@@ -115,22 +118,22 @@ export const CHECKPOINTS: Checkpoint[] = [
   },
   /* ---------- 보조 점검: 중간층 (아군 보스 슬롯 없음) ---------- */
   ...([
-    [5, { COMMON: 3, ADVANCED: 0, RARE: 0, ELITE: 0 }, 3, [], "1-1 ~ 1-10 중간"],
-    [9, { COMMON: 4, ADVANCED: 2, RARE: 0, ELITE: 0 }, 3, [], "1-10 프로필"],
-    [15, { COMMON: 5, ADVANCED: 3, RARE: 0, ELITE: 0 }, 4, [], "1-10 ~ 2-10 중간"],
-    [19, { COMMON: 6, ADVANCED: 5, RARE: 2, ELITE: 0 }, 5, [], "2-10 프로필"],
-    [25, { COMMON: 6, ADVANCED: 5, RARE: 3, ELITE: 2 }, 5, ["dullahan"], "2-10 ~ 3-10 중간"],
-    [29, { COMMON: 7, ADVANCED: 6, RARE: 4, ELITE: 3 }, 6, ["dullahan"], "3-10 프로필"],
-    [35, { COMMON: 7, ADVANCED: 6, RARE: 5, ELITE: 4 }, 6, ["dullahan", "vampire"], "3-10 ~ 4-10 중간"],
-    [39, { COMMON: 8, ADVANCED: 7, RARE: 6, ELITE: 5 }, 7, ["dullahan", "vampire"], "4-10 프로필"],
-    [45, { COMMON: 8, ADVANCED: 7, RARE: 7, ELITE: 6 }, 7, ["dullahan", "vampire", "balrog"], "4-10 ~ 5-10 중간"],
-    [49, { COMMON: 9, ADVANCED: 8, RARE: 8, ELITE: 7 }, 8, ["dullahan", "vampire", "balrog"], "5-10 프로필"],
-  ] as [number, Profile["tier"], number, MonsterId[], string][]).map(
-    ([index, tier, trap, elites, note]): Checkpoint => ({
+    [5, { COMMON: 4, ADVANCED: 0, RARE: 0, ELITE: 0 }, 3, [], {}, "1-1 ~ 1-10 중간"],
+    [9, { COMMON: 5, ADVANCED: 0, RARE: 0, ELITE: 0 }, 4, [], {}, "1-10 프로필"],
+    [15, { COMMON: 6, ADVANCED: 2, RARE: 0, ELITE: 0 }, 5, [], { ADVANCED: 1 }, "1-10 ~ 2-10 중간"],
+    [19, { COMMON: 8, ADVANCED: 3, RARE: 0, ELITE: 0 }, 5, [], { ADVANCED: 2 }, "2-10 프로필"],
+    [25, { COMMON: 9, ADVANCED: 5, RARE: 0, ELITE: 0 }, 6, [], { ADVANCED: 3 }, "2-10 ~ 3-10 중간"],
+    [29, { COMMON: 9, ADVANCED: 7, RARE: 2, ELITE: 2 }, 6, ["dullahan"], { ADVANCED: 4, RARE: 1 }, "3-10 프로필"],
+    [35, { COMMON: 10, ADVANCED: 8, RARE: 3, ELITE: 3 }, 7, ["dullahan"], { RARE: 2 }, "3-10 ~ 4-10 중간"],
+    [39, { COMMON: 10, ADVANCED: 8, RARE: 5, ELITE: 4 }, 7, ["dullahan", "vampire"], { RARE: 3 }, "4-10 프로필"],
+    [45, { COMMON: 10, ADVANCED: 9, RARE: 6, ELITE: 5 }, 8, ["dullahan", "vampire"], { RARE: 4 }, "4-10 ~ 5-10 중간"],
+    [49, { COMMON: 10, ADVANCED: 9, RARE: 7, ELITE: 6 }, 8, ["dullahan", "vampire", "balrog"], {}, "5-10 프로필"],
+  ] as [number, Profile["tier"], number, MonsterId[], NonNullable<Profile["pool"]>, string][]).map(
+    ([index, tier, trap, elites, pool, note]): Checkpoint => ({
       label: `(보조) 일반 ${Math.ceil(index / 10)}-${((index - 1) % 10) + 1}`,
       difficulty: "NORMAL",
       index,
-      profile: { tier, trap, elites },
+      profile: { tier, trap, elites, pool },
       note,
       supplementary: true,
     }),
@@ -174,42 +177,39 @@ interface Deck {
   awakened: MonsterId[];
 }
 
-function buildDeck(cp: Checkpoint): Deck {
+function tierPool(p: Profile, tier: Exclude<UnitTier, "ELITE">): MonsterId[] {
+  if (p.tier[tier] <= 0) return [];
+  const n = tier === "COMMON" ? 5 : (p.pool?.[tier] ?? 5);
+  return TIER_PREF[tier].slice(0, n);
+}
+
+/** 쿼터 q 를 채울 배치 목록. offset = 정비 보너스처럼 이어서 고를 때 순환 시작점 */
+function fillQuota(cp: Checkpoint, q: DeployQuota, offset = 0): PlaceableRef[] {
   const stage = getStage(cp.difficulty, cp.index);
-  const q = stage.quota;
   const p = cp.profile;
   const refs: PlaceableRef[] = [];
-  const unitLevels: Partial<Record<MonsterId, number>> = {};
-  const trapLevels: Partial<Record<TrapId, number>> = {};
-
-  if (stage.allyBossId) refs.push({ kind: "BOSS", id: stage.allyBossId });
-
+  if (q.boss && stage.allyBossId) refs.push({ kind: "BOSS", id: stage.allyBossId });
   for (const tier of ["COMMON", "ADVANCED", "RARE"] as const) {
-    const lv = p.tier[tier];
+    const pool = tierPool(p, tier);
     const n = quotaLimit(q, tier as QuotaGroup);
-    if (lv <= 0 || n <= 0) continue;
-    // 고급 1-10 처럼 하위 티어 Lv.5 미만이면 상위는 '막 해금된 1종'만 쓴다
-    const pool = TIER_PREF[tier].slice(0, tier === "COMMON" || lv >= 3 ? 5 : 1);
-    for (let i = 0; i < n; i++) {
-      const id = pool[i % pool.length];
-      refs.push({ kind: "MONSTER", id });
-      unitLevels[id] = lv;
-    }
+    for (let i = 0; i < n && pool.length; i++) refs.push({ kind: "MONSTER", id: pool[(i + offset) % pool.length] });
   }
   const eliteN = quotaLimit(q, "ELITE");
-  if (p.elites.length && eliteN > 0) {
-    for (let i = 0; i < eliteN; i++) {
-      const id = p.elites[i % p.elites.length];
-      refs.push({ kind: "MONSTER", id });
-      unitLevels[id] = p.tier.ELITE;
-    }
-  }
+  for (let i = 0; i < eliteN && p.elites.length && p.tier.ELITE > 0; i++) refs.push({ kind: "MONSTER", id: p.elites[(i + offset) % p.elites.length] });
   const traps = TRAP_PREF.filter((t) => trapAvailable(t, cp.index, cp.difficulty));
-  for (let i = 0; i < q.trap; i++) {
-    const id = traps[i % traps.length];
-    refs.push({ kind: "TRAP", id });
-    trapLevels[id] = p.trapOverride?.[id] ?? p.trap;
-  }
+  for (let i = 0; i < q.trap; i++) refs.push({ kind: "TRAP", id: traps[(i + offset) % traps.length] });
+  return refs;
+}
+
+function buildDeck(cp: Checkpoint): Deck {
+  const stage = getStage(cp.difficulty, cp.index);
+  const p = cp.profile;
+  const refs = fillQuota(cp, stage.quota);
+  const unitLevels: Partial<Record<MonsterId, number>> = {};
+  const trapLevels: Partial<Record<TrapId, number>> = {};
+  for (const tier of ["COMMON", "ADVANCED", "RARE"] as const) for (const id of tierPool(p, tier)) unitLevels[id] = p.tier[tier];
+  if (p.tier.ELITE > 0) for (const id of p.elites) unitLevels[id] = p.tier.ELITE;
+  for (const id of TRAP_PREF) trapLevels[id] = p.trapOverride?.[id] ?? p.trap;
   const awakened = p.elites.filter((id) => p.tier.ELITE >= (MONSTERS[id].awakening?.level ?? 99));
   return { refs, unitLevels, trapLevels, awakened };
 }
@@ -270,7 +270,7 @@ function mergeFrac(routes: Vec2[][]): number {
   return 1;
 }
 
-function autoPlace(cp: Checkpoint, refs: PlaceableRef[], seed: number): Placement[] {
+function autoPlace(cp: Checkpoint, refs: PlaceableRef[], seed: number, existing: readonly Placement[] = [], uidPrefix = "sim"): Placement[] {
   const stage = getStage(cp.difficulty, cp.index);
   const map = MAPS[stage.mapId];
   const routes = Object.values(map.waypoints);
@@ -314,9 +314,9 @@ function autoPlace(cp: Checkpoint, refs: PlaceableRef[], seed: number): Placemen
         x: p.x + normal.x * lateral + (rng() - 0.5) * 10,
         y: p.y + normal.y * lateral + (rng() - 0.5) * 10,
       };
-      const pv = previewPlacement(map, spec, at, out);
+      const pv = previewPlacement(map, spec, at, [...existing, ...out]);
       if (!pv.valid) continue;
-      out.push({ uid: `sim${++uid}`, ref, position: pv.position, rotation: pv.rotation, mode: pv.mode, spanEnd: pv.spanEnd });
+      out.push({ uid: `${uidPrefix}${++uid}`, ref, position: pv.position, rotation: pv.rotation, mode: pv.mode, spanEnd: pv.spanEnd });
       placed = true;
     }
   }
@@ -359,7 +359,14 @@ export function simulate(cp: Checkpoint, seed: number): RunResult {
   const lostBy: Record<string, number> = {};
   // 죽은 개체는 스텝 끝에 목록에서 제거되므로 직전 스텝의 참조로 판정한다
   let prev = [...s.units];
+  const all = [...placements];
   for (let i = 0; i < maxSteps && !s.outcome; i++) {
+    if (s.phase === "INTERMISSION") {
+      // 정비 단계: 웨이브 보너스 슬롯만큼 추가 배치 후 [웨이브 시작]
+      const extra = autoPlace(cp, fillQuota(cp, stage.waveBonus, s.activeWave + 1), seed * 31 + s.activeWave, all, `w${s.activeWave}-`);
+      if (extra.length && addPlacements(s, extra)) all.push(...extra);
+      startNextWave(s);
+    }
     stepBattle(s, FIXED_DT);
     const now = new Set(s.units);
     for (const u of prev) {
@@ -402,7 +409,12 @@ function main() {
 
   let outliers = 0;
   const t0 = performance.now();
+  // --only 1-1,A3-10 : 지정 구간만 (튜닝용)
+  const onlyArg = process.argv.indexOf("--only");
+  const only = onlyArg >= 0 ? new Set(process.argv[onlyArg + 1].split(",")) : null;
+  const code = (cp: Checkpoint) => `${cp.difficulty === "ADVANCED" ? "A" : ""}${Math.ceil(cp.index / 10)}-${((cp.index - 1) % 10) + 1}`;
   for (const cp of CHECKPOINTS) {
+    if (only && !only.has(code(cp))) continue;
     if (cp.supplementary && !CHECKPOINTS[CHECKPOINTS.indexOf(cp) - 1]?.supplementary) console.log("· · · 보조 점검 (중간층 진행 막힘 방지)");
     const stage = getStage(cp.difficulty, cp.index);
     const results: RunResult[] = [];
