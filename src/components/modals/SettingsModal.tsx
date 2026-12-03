@@ -1,6 +1,6 @@
 "use client";
 
-import { AudioLines, AudioWaveform, Download, Lightbulb, Settings, Share2, Trash2, Vibrate, Volume2, VolumeX } from "lucide-react";
+import { AudioLines, AudioWaveform, Download, Lightbulb, Settings, Share2, Trash2, Vibrate, Volume2, Zap, VolumeX } from "lucide-react";
 import { useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { playSfx, syncSoundSettings } from "@/engine/sound";
@@ -144,6 +144,9 @@ export function SettingsModal() {
         </Row>
         <Row icon={<Vibrate className="size-4" />} label="진동">
           <Toggle label="진동" on={settings.vibration} onChange={(vibration) => updateSettings({ vibration })} />
+        </Row>
+        <Row icon={<Zap className="size-4" />} label="화면 흔들림 · 번쩍임">
+          <Toggle label="화면 흔들림 · 번쩍임" on={settings.screenFx} onChange={(screenFx) => updateSettings({ screenFx })} />
         </Row>
 
         <TipsRow />

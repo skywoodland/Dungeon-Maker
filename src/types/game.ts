@@ -35,7 +35,7 @@ export type Scene =
   | "RESULT";
 
 /** 씬을 이탈하지 않는 오버레이 모달 */
-export type OverlayModal = "CODEX" | "SETTINGS";
+export type OverlayModal = "CODEX" | "SETTINGS" | "ARMORY";
 
 export type BattleSpeed = 1 | 2 | 3;
 
@@ -480,7 +480,79 @@ export interface WaveDef {
   /** 이전 웨이브 시작 후 이 웨이브 시작까지 (초). 첫 웨이브는 전투 시작 기준 */
   delaySec: number;
   groups: SpawnGroup[];
+  /** 웨이브 특성 (SPEC §9.3) — 고정값, 챕터당 4웨이브 */
+  trait?: WaveTrait;
 }
+
+/* ------------------------------------------------------------------ */
+/* 웨이브 특성 (SPEC §9.3)                                               */
+/* ------------------------------------------------------------------ */
+
+/**
+ * - TRAP_SIGHT: 매복·설치 함정을 감지해 공격 1회로 해체
+ * - TURRET_HUNT: 터렛 우선 추격 + 터렛 대상 피해 1.5배
+ * - TARGET_RANGED: 원거리 몬스터(공격 사거리 60 이상) 우선 추격
+ * - HASTE: 이동속도 +30%
+ */
+export type WaveTraitKind = "TRAP_SIGHT" | "TURRET_HUNT" | "TARGET_RANGED" | "HASTE";
+
+export interface WaveTrait {
+  kind: WaveTraitKind;
+  /** 특성이 붙는 직업 (해당 웨이브의 이 직업 전원) */
+  job: AdventurerId;
+}
+
+/* ------------------------------------------------------------------ */
+/* 스테이지 도전 과제 (SPEC §4.4.1)                                      */
+/* ------------------------------------------------------------------ */
+
+export type Challenge =
+  /** 해당 유닛을 한 기도 배치하지 않고 클리어 */
+  | { kind: "NO_UNIT"; id: MonsterId }
+  /** 해당 함정을 하나도 배치하지 않고 클리어 */
+  | { kind: "NO_TRAP"; id: TrapId }
+  /** 공중 유닛을 배치하지 않고 클리어 */
+  | { kind: "NO_AIR" }
+  /** 터렛형 함정을 배치하지 않고 클리어 */
+  | { kind: "NO_TURRET" }
+  /** 해당 유닛을 전투 중 n기 이상 배치 (정비 추가분 포함) */
+  | { kind: "USE_UNIT"; id: MonsterId; count: number }
+  /** 해당 함정을 전투 중 n개 이상 배치 (정비 추가분 포함) */
+  | { kind: "USE_TRAP"; id: TrapId; count: number }
+  /** 함정(터렛 포함)으로 모험가 n명 이상 처치 */
+  | { kind: "TRAP_KILLS"; count: number }
+  /** 아군 챕터 보스가 살아남은 채 클리어 (X-10) */
+  | { kind: "BOSS_SURVIVES" }
+  /** 스킬을 사용하지 않고 클리어 */
+  | { kind: "NO_SKILL" };
+
+/* ------------------------------------------------------------------ */
+/* 유물 & 스킬 (SPEC §10, §11)                                           */
+/* ------------------------------------------------------------------ */
+
+export type SkillId = "meteor" | "chain-lightning" | "frost-storm" | "tornado";
+
+export type RelicId =
+  | "rusty-gear"
+  | "golem-heartstone"
+  | "sharp-fang"
+  | "goblin-vault"
+  | "viper-fang"
+  | "bat-cloak"
+  | "mana-crystal"
+  | "ember-jar"
+  | "engineer-hammer"
+  | "broken-crown"
+  | "hunter-scope"
+  | "chain-detonator"
+  | "wraith-lantern"
+  | "mana-scale"
+  | "warlord-banner"
+  | "guardian-seal"
+  | "rebuild-gear"
+  | "war-horn"
+  | "legion-pact"
+  | "abyss-eye";
 
 export interface StoryCard {
   title: string;
@@ -514,6 +586,8 @@ export interface StageDef {
   storyCard?: StoryCard;
   /** 1~9층 RESULT 상단 전황 보고 1줄 */
   battleReport?: string;
+  /** 도전 과제 — 일반 1개 / 고급 2개 (SPEC §4.4.1) */
+  challenges: Challenge[];
 }
 
 /* ------------------------------------------------------------------ */
@@ -522,7 +596,7 @@ export interface StageDef {
 
 export type PlacedEntity =
   | { kind: "MONSTER"; defId: MonsterId; position: Vec2; rotation: number }
-  | { kind: "TRAP"; defId: TrapId; position: Vec2; rotation: number; spanEnd?: Vec2 }
+  | { kind: "TRAP"; defId: TrapId; position: Vec2; rotation: number; spanEnd?: Vec2; delay?: number }
   | { kind: "BOSS"; defId: AllyBossId; position: Vec2; rotation: number };
 
 export interface StageRecord {
@@ -540,6 +614,8 @@ export interface GameSettings {
   bgmVolume: number;
   sfxVolume: number;
   vibration: boolean;
+  /** 화면 흔들림 · 번쩍임 연출 (끄면 흔들림/가장자리 섬광/정지 연출 없음) */
+  screenFx: boolean;
 }
 
 export interface SaveData {
@@ -560,4 +636,12 @@ export interface SaveData {
   /** 이미 본 연출 카드 */
   seenStoryCards: StageKey[];
   settings: GameSettings;
+  /** 별 도전 과제로 받은 유물 (SPEC §11) */
+  claimedRelics: RelicId[];
+  /** 사전 착용 유물 (최대 2) */
+  equippedRelics: RelicId[];
+  /** 사전 장착 스킬 (최대 2) */
+  equippedSkills: SkillId[];
+  /** 심연의 눈 힌트를 이미 보여 줬는지 (1회성) */
+  relicHintSeen: boolean;
 }

@@ -26,6 +26,8 @@ async function main() {
   const { useGameStore, SAVE_STORAGE_KEY, SCENE_FADE_MS } = await import("../src/store/useGameStore");
   const { baseReward, unitUpgradeCost } = await import("../src/data/balance");
   const store = useGameStore;
+  /** 1-1 도전 과제(고블린 2기) 충족 */
+  const CH_OK = { placed: { "MONSTER:goblin": 2 }, trapKills: 0, bossAlive: false, skillsUsed: 0 };
   const S = () => store.getState();
 
   let passed = 0;
@@ -128,13 +130,13 @@ async function main() {
 
   await test("completeStage 보상: 최초 2.5배 / 재클리어 1배, 별점 최고 기록", () => {
     const b = baseReward(1);
-    const first = S().completeStage({ difficulty: "NORMAL", index: 1 }, { leaks: 1, leftover: 0 });
-    assert.ok(first.ok && first.firstClear && first.multiplier === 2.5 && first.stars === 1);
+    const first = S().completeStage({ difficulty: "NORMAL", index: 1 }, { leaks: 1, leftover: 0, challenge: CH_OK });
+    assert.ok(first.ok && first.firstClear && first.multiplier === 2.5 && first.stars === 1, "과제만 충족 → ★1");
     assert.equal(S().gold, Math.round(b.gold * 2.5));
-    const again = S().completeStage({ difficulty: "NORMAL", index: 1 }, { leaks: 0, leftover: 2 });
+    const again = S().completeStage({ difficulty: "NORMAL", index: 1 }, { leaks: 0, leftover: 2, challenge: CH_OK });
     assert.ok(again.ok && !again.firstClear && again.multiplier === 1 && again.stars === 3);
     assert.equal(S().gold, Math.round(b.gold * 2.5) + b.gold);
-    S().completeStage({ difficulty: "NORMAL", index: 1 }, { leaks: 0, leftover: 0 });
+    S().completeStage({ difficulty: "NORMAL", index: 1 }, { leaks: 0, leftover: 0, challenge: CH_OK });
     assert.equal(S().stageRecords["NORMAL-1"]?.clearCount, 3);
     assert.equal(S().stageRecords["NORMAL-1"]?.stars, 3, "최고 별점 유지");
   });
@@ -240,6 +242,49 @@ async function main() {
     assert.equal(S().gold, 0);
     assert.deepEqual(S().stageRecords, {});
     assert.equal(S().requestNewGame(), true, "진행 없으면 확인 없이 초기화");
+  });
+
+  await test("v3 별 변환: 일반 n → n-1, 고급 ≥2 → 1", async () => {
+    const raw = {
+      version: 2,
+      state: {
+        stageRecords: {
+          "NORMAL-1": { cleared: true, clearCount: 1, stars: 3 },
+          "NORMAL-2": { cleared: true, clearCount: 1, stars: 1 },
+          "ADVANCED-1": { cleared: true, clearCount: 1, stars: 2 },
+          "ADVANCED-2": { cleared: true, clearCount: 1, stars: 1 },
+        },
+      },
+    };
+    localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(raw));
+    await store.persist.rehydrate();
+    const r = S().stageRecords;
+    assert.equal(r["NORMAL-1"]?.stars, 2);
+    assert.equal(r["NORMAL-2"]?.stars, 0);
+    assert.equal(r["ADVANCED-1"]?.stars, 1);
+    assert.equal(r["ADVANCED-2"]?.stars, 0);
+    assert.equal(r["NORMAL-2"]?.cleared, true, "클리어 기록은 유지");
+  });
+
+  await test("유물: 별 15개마다 받기 · 착용 최대 2 · 첫 수령 시 힌트 1회", () => {
+    const recs: Record<string, { cleared: boolean; clearCount: number; stars: number }> = {};
+    for (let i = 1; i <= 10; i++) recs[`NORMAL-${i}`] = { cleared: true, clearCount: 1, stars: 3 };
+    store.setState({ stageRecords: recs as never });
+    assert.deepEqual(S().claimRelic("golem-heartstone"), { ok: true, showHint: true });
+    assert.deepEqual(S().claimRelic("rusty-gear"), { ok: true, showHint: false });
+    assert.deepEqual(S().claimRelic("sharp-fang"), { ok: false, reason: "LOCKED" }, "45개 필요");
+    assert.deepEqual(S().equippedRelics, ["golem-heartstone", "rusty-gear"]);
+    assert.equal(S().toggleRelic("rusty-gear"), true);
+    assert.deepEqual(S().equippedRelics, ["golem-heartstone"]);
+  });
+
+  await test("스킬: 일반 1-10 최초 클리어 → 메테오 획득 + 자동 장착", () => {
+    clearNormal(1, 9);
+    assert.deepEqual(S().equippedSkills, []);
+    const r = S().completeStage({ difficulty: "NORMAL", index: 10 });
+    assert.ok(r.ok && r.unlocked.some((n) => n.kind === "SKILL" && n.id === "meteor"));
+    assert.deepEqual(S().equippedSkills, ["meteor"]);
+    assert.equal(S().toggleSkill("tornado"), false, "미획득 스킬은 장착 불가");
   });
 
   console.log(`\n${passed} passed`);

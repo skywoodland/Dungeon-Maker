@@ -19,6 +19,7 @@ import type { Scene } from "@/types/game";
 import { useGameStore } from "@/store/useGameStore";
 
 import { InAppBrowserGate } from "./InAppBrowserGate";
+import { ArmoryModal } from "./modals/ArmoryModal";
 import { CodexModal } from "./modals/CodexModal";
 import { SettingsModal } from "./modals/SettingsModal";
 
@@ -152,6 +153,7 @@ export function GameViewport({ children }: { children: ReactNode }) {
         {/* 공통 오버레이 모달 (씬 유지) */}
         {overlay === "SETTINGS" ? <SettingsModal /> : null}
         {overlay === "CODEX" ? <CodexModal /> : null}
+        {overlay === "ARMORY" ? <ArmoryModal /> : null}
 
         {/* 씬 전환 페이드 (0.2초) — 전환 중에는 입력 차단 */}
         <div

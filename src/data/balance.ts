@@ -113,6 +113,15 @@ export const STATUS_EFFECTS: Record<StatusEffectId, StatusEffectDef> = {
   FEAR: { id: "FEAR", name: "공포", durationSec: 0, maxStacks: 1 },
 };
 
+/* ------------------------------------------------------------------ */
+/* 치명타 (SPEC §4.2.1)                                                 */
+/* ------------------------------------------------------------------ */
+
+/** 모든 몬스터·아군 보스·모험가·터렛 함정의 기본 치명타 확률 */
+export const BASE_CRIT_CHANCE = 0.1;
+/** 기본 치명타 피해 배율 */
+export const BASE_CRIT_MULTIPLIER = 2;
+
 /** 출혈 초당 피해 (중첩 반영, 보스 상한 적용) */
 export function bleedDps(targetMaxHp: number, stacks: number, isBoss: boolean): number {
   const def = STATUS_EFFECTS.BLEED;

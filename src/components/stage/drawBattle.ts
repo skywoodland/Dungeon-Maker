@@ -10,7 +10,8 @@
  */
 
 import { specOf, type PlaceableRef, type PlaceableSpec } from "@/engine/placement";
-import { HIT_FLASH_SEC, shakeOffset, type BattleFx, type BattleState, type BattleUnit } from "@/engine/battleEngine";
+import { HIT_FLASH_SEC, shakeOffset, type BattleFx, type BattleState, type BattleTrap, type BattleUnit } from "@/engine/battleEngine";
+import { SKILLS, TORNADO_SEC } from "@/data/skills";
 import type { AdventurerId, StatusEffectId, Vec2 } from "@/types/game";
 
 import { drawBackdrop, drawEntity, drawShadow, flashSilhouette, line, roundRect, type Camera, type TerrainCache } from "./drawStage";
@@ -56,6 +57,7 @@ export function drawBattle(ctx: CanvasRenderingContext2D, cam: Camera, s: Battle
   for (const tr of s.traps) {
     if (!tr.alive) continue;
     drawEntity(ctx, specFor(tr.ref), { position: tr.pos, rotation: tr.rotation, mode: tr.mode, spanEnd: tr.spanEnd }, { t });
+    drawTrapState(ctx, tr, t);
   }
 
   const ground: BattleUnit[] = [];
@@ -72,7 +74,100 @@ export function drawBattle(ctx: CanvasRenderingContext2D, cam: Camera, s: Battle
   for (const u of air) drawUnit(ctx, u, t);
   for (const u of s.units) drawBars(ctx, u);
 
+  drawSkills(ctx, s, t);
   drawBattleFx(ctx, s.fx, t);
+}
+
+/** 매복 함정: 작동 대기 카운트다운 링 / 발동 지연 표시 / 함정 감지(!) */
+function drawTrapState(ctx: CanvasRenderingContext2D, tr: BattleTrap, t: number) {
+  ctx.save();
+  if (tr.armedAt !== null && tr.delay > 0) {
+    const k = Math.min(1, (t - tr.armedAt) / tr.delay);
+    const r = Math.max(10, tr.aoe * 0.45);
+    ctx.beginPath();
+    ctx.arc(tr.pos.x, tr.pos.y, r, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(0,0,0,0.6)";
+    ctx.lineWidth = 3.5;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(tr.pos.x, tr.pos.y, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (1 - k));
+    const blink = Math.sin(t * (10 + k * 20)) > 0;
+    ctx.strokeStyle = blink ? "#fde047" : "#f97316";
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+    ctx.font = "900 8px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.lineWidth = 2.2;
+    ctx.strokeStyle = "rgba(0,0,0,0.9)";
+    const left = Math.max(0, tr.delay - (t - tr.armedAt)).toFixed(1);
+    ctx.strokeText(left, tr.pos.x, tr.pos.y - r - 6);
+    ctx.fillStyle = "#fef08a";
+    ctx.fillText(left, tr.pos.x, tr.pos.y - r - 6);
+  } else if (tr.ambush && tr.delay > 0) {
+    ctx.font = "800 6.5px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = "rgba(0,0,0,0.85)";
+    ctx.strokeText(`${tr.delay}s`, tr.pos.x + 9, tr.pos.y + 9);
+    ctx.fillStyle = "#fcd34d";
+    ctx.fillText(`${tr.delay}s`, tr.pos.x + 9, tr.pos.y + 9);
+  }
+  if (tr.spotted) {
+    const y = tr.pos.y - 16 + Math.sin(t * 8) * 1.5;
+    ctx.beginPath();
+    ctx.arc(tr.pos.x, y, 5.5, 0, Math.PI * 2);
+    ctx.fillStyle = "#dc2626";
+    ctx.fill();
+    ctx.strokeStyle = "#fff";
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.font = "900 8px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "#fff";
+    ctx.fillText("!", tr.pos.x, y + 0.5);
+  }
+  ctx.restore();
+}
+
+/** 진행 중인 스킬 효과 (토네이도 회오리) */
+function drawSkills(ctx: CanvasRenderingContext2D, s: BattleState, t: number) {
+  for (const a of s.activeSkills) {
+    if (a.id !== "tornado") continue;
+    const k = Math.min(1, Math.max(0, (t - a.t0) / TORNADO_SEC));
+    const R = SKILLS.tornado.radius;
+    const alpha = k < 0.1 ? k / 0.1 : k > 0.85 ? (1 - k) / 0.15 : 1;
+    ctx.save();
+    ctx.translate(a.pos.x, a.pos.y);
+    ctx.globalAlpha = Math.max(0, alpha);
+    const g = ctx.createRadialGradient(0, 0, 4, 0, 0, R);
+    g.addColorStop(0, "rgba(226,232,240,0.35)");
+    g.addColorStop(1, "rgba(148,163,184,0)");
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, R, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineCap = "round";
+    for (let arm = 0; arm < 4; arm++) {
+      ctx.beginPath();
+      const base = t * 9 + (arm * Math.PI) / 2;
+      for (let i = 0; i <= 24; i++) {
+        const f = i / 24;
+        const ang = base + f * 4.2;
+        const rr = 6 + f * (R - 6);
+        const x = Math.cos(ang) * rr;
+        const y = Math.sin(ang) * rr * 0.75;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = "rgba(241,245,249,0.55)";
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -439,8 +534,11 @@ const easeOut = (k: number) => 1 - (1 - k) * (1 - k);
 
 function drawBattleFx(ctx: CanvasRenderingContext2D, fx: BattleFx[], t: number) {
   // 텍스트는 항상 맨 위
-  for (const f of fx) if (f.kind !== "TEXT") drawOneFx(ctx, f, t);
+  for (const f of fx) if (f.kind !== "TEXT" && f.kind !== "DMG") drawOneFx(ctx, f, t);
   for (const f of fx) if (f.kind === "TEXT") drawOneFx(ctx, f, t);
+  // 피해 숫자 — 치명타는 맨 위
+  for (const f of fx) if (f.kind === "DMG" && !f.crit) drawOneFx(ctx, f, t);
+  for (const f of fx) if (f.kind === "DMG" && f.crit) drawOneFx(ctx, f, t);
 }
 
 function drawOneFx(ctx: CanvasRenderingContext2D, f: BattleFx, t: number) {
@@ -468,6 +566,26 @@ function drawOneFx(ctx: CanvasRenderingContext2D, f: BattleFx, t: number) {
         ctx.shadowBlur = 6;
       }
       ctx.fillText(f.text, f.pos.x, y);
+      break;
+    }
+    case "DMG":
+      drawDamage(ctx, f, k);
+      break;
+    case "WARN": {
+      // 메테오 낙하 예고: 점점 조여드는 원 + 채움
+      ctx.beginPath();
+      ctx.arc(f.pos.x, f.pos.y, f.r, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(${f.color},${0.12 + 0.22 * k})`;
+      ctx.fill();
+      ctx.setLineDash([5, 4]);
+      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = `rgba(${f.color},0.95)`;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(f.pos.x, f.pos.y, f.r * (1 - k), 0, Math.PI * 2);
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
       break;
     }
     case "RING": {
@@ -862,4 +980,58 @@ function drawSpikes(ctx: CanvasRenderingContext2D, f: Extract<BattleFx, { kind: 
       ctx.fill();
     }
   }
+}
+
+/** 피해 숫자: 자릿수 색 · 크기 배율 · 치명타는 별 폭발 + CRITICAL */
+function drawDamage(ctx: CanvasRenderingContext2D, f: Extract<BattleFx, { kind: "DMG" }>, k: number) {
+  const a = 1 - k;
+  const popDur = f.crit ? 0.18 : 0.12;
+  const over = f.crit ? 0.7 : 0.4;
+  const pop = k < popDur ? 0.4 + (k / popDur) * (0.6 + over) : 1 + over - Math.min(over, (k - popDur) * 3);
+  const size = 8.5 * f.scale * pop;
+  const y = f.pos.y - 6 - easeOut(k) * (f.crit ? 20 : 14);
+  const x = f.pos.x;
+  ctx.globalAlpha = Math.min(1, a * 2.2);
+  if (f.crit) {
+    // 별 모양 섬광
+    const R = size * 1.25 * (k < 0.25 ? 0.6 + k * 1.6 : 1);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(k * 0.8);
+    ctx.beginPath();
+    for (let i = 0; i < 16; i++) {
+      const rr = i % 2 === 0 ? R : R * 0.45;
+      const ang = (i / 16) * Math.PI * 2;
+      if (i === 0) ctx.moveTo(Math.cos(ang) * rr, Math.sin(ang) * rr);
+      else ctx.lineTo(Math.cos(ang) * rr, Math.sin(ang) * rr);
+    }
+    ctx.closePath();
+    ctx.fillStyle = `rgba(220,38,38,${0.75 * a})`;
+    ctx.fill();
+    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = `rgba(254,240,138,${0.9 * a})`;
+    ctx.stroke();
+    ctx.restore();
+    ctx.font = `900 ${Math.max(5, size * 0.42)}px system-ui, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = "rgba(0,0,0,0.9)";
+    ctx.strokeText("CRITICAL", x, y - size * 0.95);
+    ctx.fillStyle = "#fde047";
+    ctx.fillText("CRITICAL", x, y - size * 0.95);
+  }
+  ctx.font = `900 ${size}px system-ui, sans-serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.lineJoin = "round";
+  ctx.lineWidth = f.crit ? 3.2 : 2.4;
+  ctx.strokeStyle = "rgba(0,0,0,0.92)";
+  ctx.strokeText(f.text, x, y);
+  ctx.fillStyle = f.crit ? "#fef08a" : f.color;
+  if (f.crit || f.scale > 1.3) {
+    ctx.shadowColor = f.crit ? "#ef4444" : f.color;
+    ctx.shadowBlur = f.crit ? 8 : 4;
+  }
+  ctx.fillText(f.text, x, y);
 }

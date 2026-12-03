@@ -13,6 +13,9 @@ import { ChevronsRight, Clock, Crown, Hammer, Map as MapIcon, RotateCcw, ScrollT
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { ALLY_BOSSES, MONSTERS, TRAPS, UNLOCK_LEVEL } from "@/data/balance";
+import { nextUnlockNudge } from "@/data/progression";
+import { RELICS } from "@/data/relics";
+import { SKILLS } from "@/data/skills";
 import { chapterOf, floorOf, getStage, isStageUnlocked, parseStageKey } from "@/data/stages";
 import { playSfx } from "@/engine/sound";
 import { useGameStore, type BattleSummary, type StageOutcome, type UnlockNotice } from "@/store/useGameStore";
@@ -61,7 +64,12 @@ function bannerOf(n: UnlockNotice): UnlockBanner | null {
       }
       return { key: `S:${n.key}`, tag: "다음 챕터", title: `Ch.${ch} 개방 — ${stageLabel("NORMAL", index)}`, sub: "새로운 맵과 모험가가 기다립니다" };
     }
+    case "SKILL":
+      return { key: `K:${n.id}`, tag: "신규 스킬", title: SKILLS[n.id].name, sub: `${SKILLS[n.id].role} · 장비에서 장착 (최대 2개)` };
+    case "RELIC_READY":
+      return { key: `R:${n.id}`, tag: "유물 획득 가능", title: RELICS[n.id].name, sub: `별 ${RELICS[n.id].stars}개 달성 — 장비 › 유물 도감에서 받기` };
   }
+  return null;
 }
 
 const ALLY_BOSSES_BY_CH: Record<number, SpriteId> = Object.fromEntries(Object.values(ALLY_BOSSES).map((b) => [b.chapter, b.id]));
@@ -112,6 +120,9 @@ export function ResultOverlay({ onRetry }: { onRetry: () => void }) {
   const newlyUnlocked = useGameStore((s) => s.newlyUnlocked);
   const stageRecords = useGameStore((s) => s.stageRecords);
   const seenStoryCards = useGameStore((s) => s.seenStoryCards);
+  const unitLevels = useGameStore((s) => s.unitLevels);
+  const curGold = useGameStore((s) => s.gold);
+  const curMana = useGameStore((s) => s.magicStone);
   const changeScene = useGameStore((s) => s.changeScene);
   const markStoryCardSeen = useGameStore((s) => s.markStoryCardSeen);
   const clearUnlockNotices = useGameStore((s) => s.clearUnlockNotices);
@@ -180,6 +191,9 @@ export function ResultOverlay({ onRetry }: { onRetry: () => void }) {
   };
 
   const victory = result.victory;
+  // '아깝다' — 못 딴 별의 부족분 + 다음 상위 유닛 해금 안내
+  const misses = victory ? (result.starChecks ?? []).filter((c) => !c.met && c.shortfall) : [];
+  const nudge = nextUnlockNudge({ unitLevels, gold: curGold, magicStone: curMana });
 
   return (
     <div className="absolute inset-0 z-40 flex items-center justify-center overflow-hidden px-3 py-3">
@@ -244,9 +258,32 @@ export function ResultOverlay({ onRetry }: { onRetry: () => void }) {
                 {result.starChecks.map((c) => (
                   <li key={c.label} className={cx("flex items-center gap-1 text-[10px] font-bold", c.met ? "text-amber-100" : "text-stone-500")}>
                     <span className={c.met ? "text-amber-300" : "text-stone-600"}>{c.met ? "★" : "☆"}</span>
-                    {c.label}
+                    {c.challenge ? <span className="rounded bg-violet-500/25 px-0.5 text-[8px] text-violet-200">과제</span> : null}
+                    <span className="min-w-0 flex-1 truncate">{c.label}</span>
+                    {c.progress ? <span className="shrink-0 font-mono text-[9px] opacity-80">{c.progress}</span> : null}
                   </li>
                 ))}
+              </ul>
+              {result.bonusNote ? <p className="mt-1 text-[9px] font-bold text-emerald-300/90">유물 보너스 · {result.bonusNote}</p> : null}
+            </div>
+          ) : null}
+
+          {/* ── 아깝다 ── */}
+          {misses.length || nudge ? (
+            <div className="mt-1.5 rounded-xl border border-rose-500/40 bg-rose-950/25 px-2 py-1.5">
+              <p className="text-[10px] font-black text-rose-300">아깝다!</p>
+              <ul className="mt-0.5 flex flex-col gap-0.5">
+                {misses.map((c) => (
+                  <li key={c.label} className="text-[9.5px] leading-snug font-bold text-rose-100/90">
+                    ☆ {c.label} — <span className="text-rose-300">{c.shortfall}</span>
+                  </li>
+                ))}
+                {nudge ? (
+                  <li className="text-[9.5px] leading-snug font-bold text-amber-100/90">
+                    ▲ {nudge.text}
+                    {nudge.hint ? <span className="text-amber-300"> · {nudge.hint}</span> : null}
+                  </li>
+                ) : null}
               </ul>
             </div>
           ) : null}

@@ -6,10 +6,11 @@
  * - WavePreviewSheet: 스테이지 전체 웨이브 목록 오버레이 (DEPLOY)
  */
 
-import { Crown, ListOrdered, X } from "lucide-react";
+import { Crown, ListOrdered, Sparkles, X } from "lucide-react";
 
 import { ADVENTURERS } from "@/data/balance";
 import { waveSummary, type WaveSummaryEntry } from "@/data/stages";
+import { traitText } from "@/data/waveTraits";
 import type { StageDef, WaveDef } from "@/types/game";
 
 import { ADVENTURER_ICON } from "./EntityIcon";
@@ -43,6 +44,18 @@ export function WaveLineup({ wave, size = "md", className }: { wave: WaveDef; si
           </span>
         );
       })}
+      {wave.trait ? (
+        <span
+          title={traitText(wave.trait)}
+          className={cx(
+            "flex items-center gap-0.5 rounded border border-violet-400/80 bg-violet-950/80 font-black whitespace-nowrap text-violet-100",
+            sm ? "px-0.5 py-px text-[8.5px]" : "px-1 py-0.5 text-[9.5px]",
+          )}
+        >
+          <Sparkles className={sm ? "size-2.5" : "size-3"} />
+          특성 · {traitText(wave.trait)}
+        </span>
+      ) : null}
     </div>
   );
 }
