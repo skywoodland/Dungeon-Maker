@@ -183,7 +183,7 @@ export function WorldScene() {
             <MapThumb mapId={stage.mapId} boss={stage.isBoss} className="h-[92px] w-full" />
           </div>
           <div className="mt-1.5 grid grid-cols-3 gap-1 text-center">
-            <Info label="웨이브" value="10" />
+            <Info label="웨이브" value={`${stage.waves.length}`} />
             <Info label="모험가" value={`${stageHeadcount(stage)}`} />
             <Info label="생명" value={<span className="inline-flex items-center gap-0.5"><Heart className="size-3 fill-red-500 text-red-500" />{stage.lives}</span>} />
           </div>
