@@ -9,7 +9,7 @@
 import { Check, ChevronLeft, Coins, Crown, Lock, Minus, Plus, Swords } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
-import { DECK_MAX, LORDS, LORD_IDS, MONSTERS, MONSTER_IDS, SKILLS, TRAPS, TRAP_IDS } from "@/data/balance";
+import { DECK_MAX, LORDS, LORD_IDS, LORD_TIER_COST, LORD_TIER_STAT, MONSTERS, MONSTER_IDS, SKILLS, TRAPS, TRAP_IDS } from "@/data/balance";
 import { playSfx } from "@/engine/sound";
 import { isCardUnlocked, lordShopOpen, shopOpen, useGameStore } from "@/store/useGameStore";
 import { cardKey, type Branch, type CardRef, type LordId } from "@/types/game";
@@ -331,8 +331,8 @@ function LordDetail({ id, toast }: { id: LordId; toast: (t: ReactNode) => void }
       </div>
       <p className="mt-1 text-[10.5px] leading-snug text-bone/75">{l.description}</p>
       <div className="mt-1 grid grid-cols-2 gap-0.5">
-        <StatRow label="HP" value={l.hp} />
-        <StatRow label="ATK" value={l.atk} />
+        <StatRow label="HP Ⅰ→Ⅳ" value={`${l.hp}→${Math.round(l.hp * LORD_TIER_STAT[4])}`} />
+        <StatRow label="ATK Ⅰ→Ⅳ" value={`${l.atk}→${Math.round(l.atk * LORD_TIER_STAT[4])}`} />
         <StatRow label="이동" value={l.move} />
         <StatRow label={l.block ? "저지" : "사거리"} value={l.block || l.range} />
       </div>
@@ -345,7 +345,7 @@ function LordDetail({ id, toast }: { id: LordId; toast: (t: ReactNode) => void }
             <p className="text-[9.5px] leading-snug text-sky-100/70">{SKILLS[s.id].desc}</p>
           </div>
         ))}
-        <p className="text-[9.5px] leading-snug text-ash">쓰러지면 60초 뒤 부활 · 싸우지 않으면 체력 빠르게 회복 · 챕터마다 HP·ATK +25%</p>
+        <p className="text-[9.5px] leading-snug text-ash">전투 중 마력으로 Ⅰ→Ⅳ 강화 (Ⅱ·Ⅲ·Ⅳ 마력 {(Object.values(LORD_TIER_COST) as number[]).map((c) => Math.round((c * l.tierCostMul) / 5) * 5).join(" · ")}) · 쓰러지면 60초 뒤 부활 (단계 유지) · 싸우지 않으면 체력 회복</p>
       </div>
       <div className="mt-1.5">
         {owned ? (

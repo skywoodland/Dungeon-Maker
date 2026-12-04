@@ -172,6 +172,10 @@ export function LordPanel({
   cds,
   maxCds,
   aimSlot,
+  tier,
+  upgradeCost,
+  canUpgrade,
+  onUpgrade,
   onLord,
   onSkill,
 }: {
@@ -184,6 +188,10 @@ export function LordPanel({
   cds: [number, number];
   maxCds: [number, number];
   aimSlot: 0 | 1 | null;
+  tier: Tier;
+  upgradeCost: number | null;
+  canUpgrade: boolean;
+  onUpgrade: () => void;
   onLord: () => void;
   onSkill: (slot: 0 | 1) => void;
 }) {
@@ -209,6 +217,29 @@ export function LordPanel({
           </span>
         ) : null}
         <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 rounded bg-black/85 px-1 text-[9px] font-extrabold whitespace-nowrap text-amber-100">{def.name}</span>
+        <span className={cx("absolute -top-0.5 -left-0.5 flex size-[18px] items-center justify-center rounded-full border text-[10px] font-black", tier === 4 ? "border-fuchsia-300 bg-fuchsia-900 text-fuchsia-50" : "border-amber-400 bg-stone-900 text-amber-100")}>
+          {TIER_NAME[tier]}
+        </span>
+      </button>
+      <button
+        type="button"
+        onClick={onUpgrade}
+        disabled={upgradeCost === null}
+        aria-label="군주 강화"
+        className={cx(
+          "mb-1 flex h-[46px] w-[40px] flex-col items-center justify-center rounded-lg border-2 bg-gradient-to-b leading-none",
+          upgradeCost === null ? "border-fuchsia-400/60 from-fuchsia-950 to-black" : canUpgrade ? "border-amber-300 from-amber-700 to-stone-950" : "border-stone-600 from-stone-800 to-stone-950 opacity-80",
+        )}
+      >
+        <ChevronsUp className={cx("size-4", canUpgrade ? "text-amber-100" : "text-stone-400")} />
+        {upgradeCost === null ? (
+          <span className="text-[9px] font-black text-fuchsia-100">MAX</span>
+        ) : (
+          <>
+            <span className="text-[9px] font-black text-bone">{TIER_NAME[(tier + 1) as Tier]}</span>
+            <span className={cx("font-mono text-[9px] font-bold", canUpgrade ? "text-violet-200" : "text-stone-400")}>{upgradeCost}</span>
+          </>
+        )}
       </button>
       {def.skills.map((sk, i) => {
         const slot = i as 0 | 1;

@@ -246,6 +246,8 @@ export interface LordDef {
   /** 이 챕터 보스(X-4)를 클리어하면 구매 가능. 0 = 처음부터 */
   afterChapter: number;
   price: number;
+  /** 전투 중 마력 강화 비용 배율 (LORD_TIER_COST × 이 값) */
+  tierCostMul: number;
   flying: boolean;
   hp: number;
   atk: number;
@@ -288,6 +290,7 @@ export type EnemyId =
   | "mage"
   | "priest"
   | "thief"
+  | "hunter"
   | "shieldbearer"
   | "griffin"
   | "sapper"
@@ -342,6 +345,12 @@ export interface EnemyDef {
   evasion?: number;
   thief?: boolean;
   sapper?: boolean;
+  /** 현상금 사냥꾼: HUNTER_DETECT 안의 군주를 쫓아간다 */
+  lordHunter?: boolean;
+  /** 군주에게 주는 피해 배율 */
+  lordDamageMul?: number;
+  /** 적중 시 상태이상 */
+  onHit?: OnHit[];
   /** 주변 아군 회복: amount (S=1 기준), interval, radius */
   heal?: { amount: number; every: number; radius: number; cleanse?: boolean };
   berserk?: boolean;
@@ -420,7 +429,7 @@ export interface ResolvedMap {
 }
 
 /* ------------------------------------------------------------------ */
-/* 스테이지 · 웨이브 (SPEC §2, §5, §10.4)                                */
+/* 스테이지 · 웨이브 (SPEC §2, §5, §10.5)                                */
 /* ------------------------------------------------------------------ */
 
 export type StageKey = `${Difficulty}-${number}`;
@@ -432,6 +441,8 @@ export interface SpawnGroup {
   /** 웨이브 시작 후 첫 개체 출현까지 (초) */
   start: number;
   interval: number;
+  /** 파티: enemy 가 선두(탱커/영웅), 이 목록이 뒤따르는 파티원 — 한 번에 함께 나온다 */
+  party?: EnemyId[];
 }
 
 export interface WaveDef {

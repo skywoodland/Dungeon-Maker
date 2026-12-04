@@ -3,7 +3,7 @@
 import { BookOpen } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
-import { ENEMIES, ENEMY_IDS, LORDS, LORD_IDS, MONSTERS, MONSTER_IDS, SKILLS, TRAPS, TRAP_IDS } from "@/data/balance";
+import { ENEMIES, ENEMY_IDS, LORDS, LORD_IDS, LORD_TIER_STAT, MONSTERS, MONSTER_IDS, SKILLS, TRAPS, TRAP_IDS } from "@/data/balance";
 import { useGameStore } from "@/store/useGameStore";
 
 import { Segmented, cx } from "../ui/GameUI";
@@ -136,7 +136,7 @@ export function CodexModal() {
                       <Chip className="bg-amber-950 text-amber-200">{l.price ? `${l.price.toLocaleString()} G` : "기본"}</Chip>
                     </>
                   }
-                  stats={`HP ${l.hp} · ATK ${l.atk} · 이동 ${l.move}${l.block ? ` · 저지 ${l.block}` : ""}`}
+                  stats={`HP ${l.hp}→${Math.round(l.hp * LORD_TIER_STAT[4])} · ATK ${l.atk}→${Math.round(l.atk * LORD_TIER_STAT[4])} (Ⅰ→Ⅳ) · 이동 ${l.move}${l.block ? ` · 저지 ${l.block}` : ""}`}
                   desc={l.description}
                   extra={
                     <div className="mt-1 space-y-0.5">

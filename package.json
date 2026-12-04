@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "sim:balance": "tsx scripts/simulateBalance.ts",
-    "verify:maps": "tsx scripts/verifyMaps.ts"
+    "verify:maps": "tsx scripts/verifyMaps.ts",
+    "sim:tune": "tsx scripts/tuneStages.ts"
   },
   "dependencies": {
     "lucide-react": "^1.86.0",
