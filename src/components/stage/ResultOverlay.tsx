@@ -3,22 +3,22 @@
 /**
  * RESULT 씬 — 전투 종료 시점의 Canvas 위에 어두운 막을 깔고 중앙 팝업으로 정산한다. (SPEC §1.2, §2.3, §4.4)
  *
- * ┌ 상단: 승리/패배 배너 + (1~9층 승리) 1줄 후퇴·심층 유인 전황 보고
- * ├ 중단: 별점(승리) · 처치 수 · 피해량 MVP · 획득 골드/마력석 + 배수 뱃지(최초 2.5배 / 반복 1배 / 패배 70%)
- * ├ 해금: 이번 전투·강화로 새로 열린 함정 / 고급 난이도 / 정예 유닛 → 황금 배너
- * └ 하단: [강화하러 가기(병영)] [재도전(배치 유지)] [다음 스테이지](승리) [스테이지 선택]
+ * ┌ 상단: 승리/패배 배너 + 전황 보고
+ * ├ 중단: 별점 · 처치 수 · 피해량 MVP · 경험치 · 획득 골드/마력석 + 배수 뱃지
+ * ├ 해금: 새 함정 / 군주 / 영웅 난이도 / 진화 분기 → 황금 배너
+ * └ 하단: [군단] [재도전(배치 유지)] [다음 스테이지](승리) [스테이지 선택]
  */
 
-import { ChevronsRight, Clock, Crown, Hammer, Map as MapIcon, RotateCcw, ScrollText, Skull, Sparkles, Swords, Trophy, Unlock } from "lucide-react";
+import { ChevronsRight, Clock, Crown, Users, Map as MapIcon, RotateCcw, ScrollText, Skull, Sparkles, Swords, Trophy, Unlock } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { ALLY_BOSSES, MONSTERS, TRAPS, UNLOCK_LEVEL } from "@/data/balance";
-import { nextUnlockNudge } from "@/data/progression";
+import { ALLY_BOSSES, FLOORS_PER_CHAPTER, MONSTERS, STAGES_PER_DIFFICULTY, TRAPS, UNLOCK_LEVEL, monsterDisplayName } from "@/data/balance";
+import { nextGrowthNudge } from "@/data/missions";
 import { RELICS } from "@/data/relics";
-import { SKILLS } from "@/data/skills";
 import { chapterOf, floorOf, getStage, isStageUnlocked, parseStageKey } from "@/data/stages";
 import { playSfx } from "@/engine/sound";
 import { useGameStore, type BattleSummary, type StageOutcome, type UnlockNotice } from "@/store/useGameStore";
+import type { BranchChoice, MonsterId } from "@/types/game";
 
 import { StoryCardModal } from "../modals/StoryCardModal";
 import { CurrencyPill, GameButton, Stars, cx, fmt } from "../ui/GameUI";
@@ -41,7 +41,7 @@ interface UnlockBanner {
 function bannerOf(n: UnlockNotice): UnlockBanner | null {
   switch (n.kind) {
     case "TRAP":
-      return { key: `T:${n.id}`, tag: "신규 함정", title: TRAPS[n.id].name, sub: "병영에서 강화 · 배치 도크에 추가됨", sprite: n.id };
+      return { key: `T:${n.id}`, tag: "신규 함정", title: TRAPS[n.id].name, sub: "군단에서 덱에 넣으면 전투에서 설치할 수 있습니다", sprite: n.id };
     case "MONSTER": {
       const d = MONSTERS[n.id];
       return {
@@ -60,14 +60,16 @@ function bannerOf(n: UnlockNotice): UnlockBanner | null {
       if (floorOf(index) !== 1) return null;
       const ch = chapterOf(index);
       if (difficulty === "ADVANCED") {
-        return { key: `S:${n.key}`, tag: "고급 난이도", title: `고급 ${ch}-1 ~ ${ch}-10 개방`, sub: "적 x2.1 · 아군 보스 x1.8 · 코어 1 (1명 통과 시 함락)", sprite: ALLY_BOSSES_BY_CH[ch] };
+        return { key: `S:${n.key}`, tag: "영웅 난이도", title: `영웅 ${ch}-1 ~ ${ch}-${FLOORS_PER_CHAPTER} 개방`, sub: "더 강한 적 · 코어 3 · 보상 x1.5", sprite: ALLY_BOSSES_BY_CH[ch] };
       }
       return { key: `S:${n.key}`, tag: "다음 챕터", title: `Ch.${ch} 개방 — ${stageLabel("NORMAL", index)}`, sub: "새로운 맵과 모험가가 기다립니다" };
     }
-    case "SKILL":
-      return { key: `K:${n.id}`, tag: "신규 스킬", title: SKILLS[n.id].name, sub: `${SKILLS[n.id].role} · 장비에서 장착 (최대 2개)` };
+    case "LORD":
+      return { key: `L:${n.id}`, tag: "새 군주", title: ALLY_BOSSES[n.id].name, sub: "군단 › 군주에서 출전시킬 수 있습니다", sprite: n.id };
+    case "BRANCH_READY":
+      return { key: `B:${n.id}`, tag: "진화 분기", title: `${MONSTERS[n.id].name} Lv.${UNLOCK_LEVEL}`, sub: "군단에서 두 갈래 진화 중 하나를 고르세요", sprite: n.id };
     case "RELIC_READY":
-      return { key: `R:${n.id}`, tag: "유물 획득 가능", title: RELICS[n.id].name, sub: `별 ${RELICS[n.id].stars}개 달성 — 장비 › 유물 도감에서 받기` };
+      return { key: `R:${n.id}`, tag: "유물 획득 가능", title: RELICS[n.id].name, sub: `별 ${RELICS[n.id].stars}개 달성 — 스테이지 선택 › 유물에서 받기` };
   }
   return null;
 }
@@ -84,10 +86,11 @@ function multiplierBadges(r: StageOutcome): { text: string; cls: string }[] {
   const plain = "border-stone-500/60 bg-stone-800/60 text-stone-300";
   if (!r.victory) {
     const pct = Math.round((r.progressRatio ?? 0) * 100);
-    return [{ text: `쌓인 보상 ${pct}% x 70%`, cls: red }];
+    return [{ text: `진행 ${pct}% x 50%`, cls: red }];
   }
-  if (r.firstClear) return [{ text: "최초 클리어 2.5배", cls: gold }];
-  return [{ text: "반복 클리어 x1", cls: plain }];
+  const out = [r.firstClear ? { text: "최초 클리어 2.5배", cls: gold } : { text: "반복 클리어 x1", cls: plain }];
+  if (r.stage.difficulty === "ADVANCED") out.push({ text: "영웅 x1.5", cls: red });
+  return out;
 }
 
 /* ------------------------------------------------------------------ */
@@ -121,8 +124,9 @@ export function ResultOverlay({ onRetry }: { onRetry: () => void }) {
   const stageRecords = useGameStore((s) => s.stageRecords);
   const seenStoryCards = useGameStore((s) => s.seenStoryCards);
   const unitLevels = useGameStore((s) => s.unitLevels);
-  const curGold = useGameStore((s) => s.gold);
-  const curMana = useGameStore((s) => s.magicStone);
+  const unitXp = useGameStore((s) => s.unitXp);
+  const unitBranches = useGameStore((s) => s.unitBranches);
+  const deck = useGameStore((s) => s.deck);
   const changeScene = useGameStore((s) => s.changeScene);
   const markStoryCardSeen = useGameStore((s) => s.markStoryCardSeen);
   const clearUnlockNotices = useGameStore((s) => s.clearUnlockNotices);
@@ -160,7 +164,7 @@ export function ResultOverlay({ onRetry }: { onRetry: () => void }) {
 
   const stage = getStage(result.stage.difficulty, result.stage.index);
   const nextIndex = result.stage.index + 1;
-  const nextStage = result.victory && nextIndex <= 50 && isStageUnlocked({ stageRecords }, result.stage.difficulty, nextIndex) ? getStage(result.stage.difficulty, nextIndex) : null;
+  const nextStage = result.victory && nextIndex <= STAGES_PER_DIFFICULTY && isStageUnlocked({ stageRecords }, result.stage.difficulty, nextIndex) ? getStage(result.stage.difficulty, nextIndex) : null;
 
   const go = (fn: () => void) => {
     if (leaving.current) return;
@@ -193,7 +197,7 @@ export function ResultOverlay({ onRetry }: { onRetry: () => void }) {
   const victory = result.victory;
   // '아깝다' — 못 딴 별의 부족분 + 다음 상위 유닛 해금 안내
   const misses = victory ? (result.starChecks ?? []).filter((c) => !c.met && c.shortfall) : [];
-  const nudge = nextUnlockNudge({ unitLevels, gold: curGold, magicStone: curMana });
+  const nudge = nextGrowthNudge({ unitLevels, unitXp, unitBranches, deck });
 
   return (
     <div className="absolute inset-0 z-40 flex items-center justify-center overflow-hidden px-3 py-3">
@@ -240,7 +244,7 @@ export function ResultOverlay({ onRetry }: { onRetry: () => void }) {
               <Crown className="size-3.5" /> 챕터 보스 격파 — 심층 방어선 사수
             </p>
           ) : null}
-          {!victory ? <p className="mt-1.5 text-[10.5px] font-bold text-red-200/80">배치는 그대로 남아 있습니다. 강화 후 다시 도전하세요.</p> : null}
+          {!victory ? <p className="mt-1.5 text-[10.5px] font-bold text-red-200/80">싸운 몬스터는 경험치를 얻었습니다. 덱을 바꾸거나 훈련한 뒤 다시 도전하세요.</p> : null}
         </div>
 
         <div className="game-scroll grid min-h-0 flex-1 grid-cols-2 content-start gap-x-2.5 px-3 pb-2">
@@ -258,7 +262,6 @@ export function ResultOverlay({ onRetry }: { onRetry: () => void }) {
                 {result.starChecks.map((c) => (
                   <li key={c.label} className={cx("flex items-center gap-1 text-[10px] font-bold", c.met ? "text-amber-100" : "text-stone-500")}>
                     <span className={c.met ? "text-amber-300" : "text-stone-600"}>{c.met ? "★" : "☆"}</span>
-                    {c.challenge ? <span className="rounded bg-violet-500/25 px-0.5 text-[9px] text-violet-200">과제</span> : null}
                     <span className="min-w-0 flex-1 truncate">{c.label}</span>
                     {c.progress ? <span className="shrink-0 font-mono text-[9.5px] opacity-80">{c.progress}</span> : null}
                   </li>
@@ -311,6 +314,9 @@ export function ResultOverlay({ onRetry }: { onRetry: () => void }) {
             </div>
           </div>
 
+          {/* ── 경험치 ── */}
+          <XpBlock xp={result.xp} branches={unitBranches} />
+
           {/* ── 해금 알림 ── */}
           {banners.length ? (
             <div className="mt-2 flex flex-col gap-1.5">
@@ -342,9 +348,9 @@ export function ResultOverlay({ onRetry }: { onRetry: () => void }) {
         <div className="grid shrink-0 grid-cols-4 gap-1.5 border-t border-stone-700/70 bg-black/40 p-2">
           <GameButton className="h-11 flex-col gap-0 text-[12.5px] leading-tight" onClick={() => go(() => changeScene("BARRACKS"))}>
             <span className="flex items-center gap-1">
-              <Hammer className="size-3.5" /> 강화하러 가기
+              <Users className="size-3.5" /> 군단 정비
             </span>
-            <span className="text-[9.5px] font-bold opacity-70">병영</span>
+            <span className="text-[9.5px] font-bold opacity-70">덱 · 훈련 · 진화</span>
           </GameButton>
           <GameButton
             variant={victory ? "secondary" : "primary"}
@@ -375,6 +381,35 @@ export function ResultOverlay({ onRetry }: { onRetry: () => void }) {
       </div>
 
       {story?.storyCard ? <StoryCardModal card={story.storyCard} isBoss={story.isBossStage} label={story.label} onDone={finishStory} /> : null}
+    </div>
+  );
+}
+
+function XpBlock({ xp, branches }: { xp: StageOutcome["xp"]; branches: Partial<Record<MonsterId, BranchChoice>> }) {
+  if (!xp.length) return null;
+  const list = [...xp].sort((a, b) => b.toLevel - b.fromLevel - (a.toLevel - a.fromLevel) || b.xp - a.xp).slice(0, 7);
+  return (
+    <div className="mt-2 rounded-xl border border-sky-700/50 bg-sky-950/20 p-2">
+      <p className="text-[10px] font-black text-sky-300">경험치</p>
+      <ul className="mt-1 flex flex-col gap-0.5">
+        {list.map((g) => {
+          const name = g.ref.kind === "MONSTER" ? monsterDisplayName(g.ref.id, branches[g.ref.id]) : `군주 ${ALLY_BOSSES[g.ref.id].name}`;
+          const up = g.toLevel > g.fromLevel;
+          return (
+            <li key={`${g.ref.kind}:${g.ref.id}`} className="flex items-center gap-1 text-[10px] font-bold text-bone/90">
+              <span className="min-w-0 flex-1 truncate">{name}</span>
+              <span className="shrink-0 font-mono text-sky-200">+{g.xp}</span>
+              {up ? (
+                <span className="shrink-0 animate-pop-in rounded bg-emerald-500/25 px-1 font-mono text-[9.5px] font-black text-emerald-200">
+                  Lv.{g.fromLevel}→{g.toLevel}
+                </span>
+              ) : (
+                <span className="shrink-0 font-mono text-[9.5px] text-stone-400">Lv.{g.toLevel}</span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }

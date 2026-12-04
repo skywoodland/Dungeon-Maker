@@ -2,7 +2,7 @@
 
 /**
  * 웨이브 구성 예고 — 웨이브마다 어떤 모험가가 몇 명 오는지 아이콘 칩으로 보여 준다.
- * - WaveLineup: 한 웨이브의 칩 줄 (DEPLOY 웨이브 정보 / 정비 단계 다음 웨이브 / 전투 중 요약 공용)
+ * - WaveLineup: 한 웨이브의 칩 줄 (DEPLOY 웨이브 정보 / 다음 웨이브 예고 / 전투 중 요약 공용)
  * - WavePreviewSheet: 스테이지 전체 웨이브 목록 오버레이 (DEPLOY)
  */
 
@@ -94,9 +94,9 @@ export function WavePreviewSheet({ stage, onClose }: { stage: StageDef; onClose:
             ))}
           </ol>
           <p className="mt-2 text-center text-[10px] leading-snug font-bold text-stone-500">
-            웨이브를 막아 낼 때마다 정비 시간이 주어지고 추가 배치 슬롯이 늘어납니다
+            웨이브는 자동으로 이어집니다 — 마지막 출현 16초 뒤 다음 웨이브
             <br />
-            (함정 +{stage.waveBonus.trap} · {bonusTierLabel(stage)} +1)
+            [다음 웨이브]로 일찍 부르면 남은 시간만큼 보너스 마력
           </p>
         </div>
       </div>
@@ -104,19 +104,3 @@ export function WavePreviewSheet({ stage, onClose }: { stage: StageDef; onClose:
   );
 }
 
-const TIER_NAME = { COMMON: "일반", ADVANCED: "고급", RARE: "희귀", ELITE: "정예" } as const;
-
-export function bonusTierLabel(stage: StageDef): string {
-  const t = (Object.keys(TIER_NAME) as (keyof typeof TIER_NAME)[]).find((k) => stage.waveBonus[k] > 0);
-  return t ? `${TIER_NAME[t]} 몬스터` : "몬스터";
-}
-
-/** 정비 보너스 요약 문구 — "함정 +1 · 일반 +1" */
-export function bonusText(stage: StageDef): string {
-  const parts: string[] = [];
-  if (stage.waveBonus.trap) parts.push(`함정 +${stage.waveBonus.trap}`);
-  for (const k of Object.keys(TIER_NAME) as (keyof typeof TIER_NAME)[]) {
-    if (stage.waveBonus[k]) parts.push(`${TIER_NAME[k]} +${stage.waveBonus[k]}`);
-  }
-  return parts.join(" · ");
-}

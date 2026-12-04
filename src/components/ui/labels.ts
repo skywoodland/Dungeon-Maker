@@ -25,7 +25,7 @@ export const TRAP_CATEGORY_DESC: Record<TrapCategory, string> = {
 export function stageLabel(difficulty: "NORMAL" | "ADVANCED", index: number): string {
   const ch = Math.ceil(index / FLOORS_PER_CHAPTER);
   const fl = ((index - 1) % FLOORS_PER_CHAPTER) + 1;
-  return `${difficulty === "ADVANCED" ? "고급 " : ""}${ch}-${fl}`;
+  return `${difficulty === "ADVANCED" ? "영웅 " : ""}${ch}-${fl}`;
 }
 
 export function unlockText(u: UnlockCondition): string {
@@ -37,7 +37,7 @@ export function unlockText(u: UnlockCondition): string {
     case "STAGE_CLEAR":
       return `${stageLabel(u.difficulty, u.stage)} 클리어`;
     case "STAGE_REACHED":
-      return `${stageLabel("NORMAL", u.stage)} (${u.stage}층) 도달`;
+      return `${stageLabel("NORMAL", u.stage)} 도달`;
   }
 }
 

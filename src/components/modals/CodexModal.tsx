@@ -15,6 +15,7 @@ import {
   monsterStatsAt,
   trapStatsAt,
 } from "@/data/balance";
+import { SKILLS } from "@/data/skills";
 import { useGameStore } from "@/store/useGameStore";
 import type { TrapCategory, UnitTier } from "@/types/game";
 
@@ -149,7 +150,7 @@ export function CodexModal() {
             ))}
             <div className="grid grid-cols-2 gap-1.5 [&>:first-child]:col-span-2">
               <SectionTitle>
-                <span className="text-fuchsia-300">아군 챕터 보스 · X-10 자동 지급</span>
+                <span className="text-fuchsia-300">던전 군주 · 탭으로 이동 지휘 · 스킬 2개</span>
               </SectionTitle>
               {ALLY_BOSS_IDS.map((id) => {
                 const b = ALLY_BOSSES[id];
@@ -160,14 +161,14 @@ export function CodexModal() {
                     name={b.name}
                     chips={
                       <>
-                        <Chip className="bg-fuchsia-950 text-fuchsia-200">Ch.{b.chapter}</Chip>
-                        <Chip>{ZONE_LABEL[b.zone]}</Chip>
-                        <Chip>{b.isImmobile ? "고정" : "이동"}</Chip>
+                        <Chip className="bg-fuchsia-950 text-fuchsia-200">군주</Chip>
+                        <Chip>{b.flying ? "공중" : "지상"}</Chip>
+                        <Chip>{b.skills.map((k) => SKILLS[k.id].name).join(" · ")}</Chip>
                       </>
                     }
                     stats={`HP ${b.base.hp} · ATK ${b.base.atk} · ASPD ${b.base.aspd} · 이동 ${b.base.moveSpeed}`}
                     radii={radiiText(b.radii)}
-                    desc={`${b.description} (고급 x1.8)`}
+                    desc={`${b.description} · 스킬: ${b.skills.map((k) => `${SKILLS[k.id].name}(${k.cooldownSec}초)`).join(", ")}`}
                   />
                 );
               })}
@@ -254,7 +255,7 @@ export function CodexModal() {
                 })}
               </div>
             ))}
-            <p className="pt-2 text-center text-[10px] text-ash">일반 S층 적 배율 1.068^(S-1) · 10층 보스 HP x1.6 · 고급 x2.1</p>
+            <p className="pt-2 text-center text-[10px] text-ash">일반 S층 적 배율 1.09^(S-1) (5장 완만) · 8층 보스 HP x1.6 · 영웅 난이도 x2.1</p>
           </>
         ) : null}
       </div>

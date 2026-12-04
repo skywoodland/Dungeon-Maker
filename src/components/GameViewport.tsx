@@ -20,6 +20,7 @@ import { useGameStore } from "@/store/useGameStore";
 
 import { InAppBrowserGate } from "./InAppBrowserGate";
 import { ArmoryModal } from "./modals/ArmoryModal";
+import { MissionsModal } from "./modals/MissionsModal";
 import { CodexModal } from "./modals/CodexModal";
 import { SettingsModal } from "./modals/SettingsModal";
 
@@ -212,6 +213,7 @@ export function GameViewport({ children }: { children: ReactNode }) {
         {overlay === "SETTINGS" ? <SettingsModal /> : null}
         {overlay === "CODEX" ? <CodexModal /> : null}
         {overlay === "ARMORY" ? <ArmoryModal /> : null}
+        {overlay === "MISSIONS" ? <MissionsModal /> : null}
 
         {/* 씬 전환 페이드 (0.2초) — 전환 중에는 입력 차단 */}
         <div
