@@ -180,6 +180,8 @@ export interface BattleUnit {
   /** 상태이상/장판 피해 누적 (플로팅 텍스트 묶음 표시용, 색상별) */
   dotAcc: Partial<Record<"BLEED" | "POISON" | "BURN", number>>;
   dotTextCd: number;
+  /** 함정 지속 피해 (화염 방사 잔불 · 인계철선 화상 · 독가스 중독) — 함정 종류별 1개, 중첩 없음 */
+  lingerDots: LingerDot[];
   /** 치명타 확률 / 배율 (SPEC §4.2.1) */
   critChance: number;
   critMult: number;
@@ -187,6 +189,17 @@ export interface BattleUnit {
   trait: WaveTrait | null;
   /** 지속 스킬(토네이도) 피해 누적 — 묶음 표시용 */
   skillAcc: number;
+}
+
+export interface LingerDot {
+  /** 함정 종류 (같은 종류끼리는 갱신, 다른 종류끼리는 별도) */
+  key: string;
+  status: "BURN" | "POISON";
+  dps: number;
+  remaining: number;
+  /** 남은 보류 시간 — 공격이 계속 닿는 동안 갱신, 0 이 되면 피해 시작 */
+  hold: number;
+  srcKey: string;
 }
 
 export interface BattleTrap {
@@ -465,6 +478,7 @@ function baseUnit(id: number, side: Side, kind: UnitKind): Omit<BattleUnit, "def
     attackAnim: 0,
     dotAcc: {},
     dotTextCd: 0,
+    lingerDots: [],
     critChance: BASE_CRIT_CHANCE,
     critMult: BASE_CRIT_MULTIPLIER,
     trait: null,
@@ -1073,6 +1087,29 @@ export function applyStatus(s: BattleState, target: BattleUnit, id: StatusEffect
   }
 }
 
+/**
+ * 함정 지속 피해 부여. 같은 함정 종류는 갱신(중첩 없음).
+ * hold > 0 이면 그 시간만큼 보류 후 시작 — 다시 맞으면 보류가 갱신된다.
+ */
+function applyLingerDot(s: BattleState, target: BattleUnit, key: string, a: Extract<Ability, { kind: "LINGER_DOT" }>, atk: number, srcKey: string, hold = 0) {
+  if (!target.alive || target.kind === "TURRET") return;
+  let dur = a.durationSec;
+  // 유물: 불씨 단지 (화상 +1초)
+  if (a.status === "BURN" && target.side === "ENEMY" && s.relics.has("ember-jar")) dur += RELIC_FX.burnExtraSec;
+  const dps = atk * a.dpsAtkRatio;
+  const cur = target.lingerDots.find((ld) => ld.key === key);
+  if (cur) {
+    cur.dps = Math.max(cur.dps, dps);
+    cur.remaining = Math.max(cur.remaining, dur);
+    cur.hold = Math.max(cur.hold, hold);
+    cur.srcKey = srcKey;
+  } else {
+    target.lingerDots.push({ key, status: a.status, dps, remaining: dur, hold, srcKey });
+  }
+  // 상태 표식 (아이콘 · 독 치유 감소) — 피해는 lingerDots 가 직접 주므로 casterAtk 0
+  applyStatus(s, target, a.status, 0, srcKey, hold + a.durationSec);
+}
+
 const STATUS_TEXT_COLOR: Record<StatusEffectId, string> = {
   BLEED: "#f87171",
   POISON: "#86efac",
@@ -1101,6 +1138,21 @@ function tickStatuses(s: BattleState, u: BattleUnit, dt: number) {
       const dealt = dealDamage(s, null, u, tk.dps * dt, "TRUE", { srcKey: tk.src });
       u.dotAcc[tk.id] = (u.dotAcc[tk.id] ?? 0) + dealt;
     }
+  }
+  if (u.lingerDots.length) {
+    for (const ld of u.lingerDots) {
+      if (!u.alive) break;
+      if (ld.hold > 0) {
+        ld.hold -= dt;
+        continue;
+      }
+      ld.remaining -= dt;
+      // 유물: 독사의 이빨 (독 피해 +20%)
+      const boost = ld.status === "POISON" && s.relics.has("viper-fang") ? 1 + RELIC_FX.poisonDmg : 1;
+      const dealt = dealDamage(s, null, u, ld.dps * boost * dt, "TRUE", { srcKey: ld.srcKey });
+      u.dotAcc[ld.status] = (u.dotAcc[ld.status] ?? 0) + dealt;
+    }
+    u.lingerDots = u.lingerDots.filter((ld) => ld.remaining > 0);
   }
   flushDotText(s, u, dt);
 }
@@ -1318,6 +1370,10 @@ function onHit(s: BattleState, u: BattleUnit, target: BattleUnit, dealt: number,
     if (a.kind === "APPLY_STATUS") {
       if (a.chance !== undefined && s.rng() > a.chance) continue;
       applyStatus(s, target, a.status, atk, keyOf(u), a.durationSec);
+    } else if (a.kind === "LINGER_DOT") {
+      // 화염 방사 포탑: 다음 공격 주기 안에 다시 맞으면 보류 유지 → 화염에서 벗어난 순간부터 잔불
+      const hold = a.afterContact ? 1 / Math.max(0.05, u.aspd) + 0.15 : 0;
+      applyLingerDot(s, target, u.defId, a, atk, keyOf(u), hold);
     }
   }
   const ls = ability(u, "LIFESTEAL");
@@ -2012,18 +2068,23 @@ function fireTrap(s: BattleState, t: BattleTrap, enemies: BattleUnit[]) {
   const def = TRAPS[t.defId];
   const aoe = t.aoe;
   const src = `t${t.id}`;
-  const applyAll = (e: BattleUnit) => {
-    for (const a of def.abilities) if (a.kind === "APPLY_STATUS") applyStatus(s, e, a.status, t.atk, src, a.durationSec);
+  const applyAll = (e: BattleUnit, withStatus = true) => {
+    for (const a of def.abilities) {
+      if (a.kind === "APPLY_STATUS") {
+        if (withStatus) applyStatus(s, e, a.status, t.atk, src, a.durationSec);
+      } else if (a.kind === "LINGER_DOT") applyLingerDot(s, e, t.defId, a, t.atk, src);
+    }
   };
   switch (t.defId) {
     case "poison-gas": {
-      // 5초 독 장판 (초당 ATK)
-      const z = def.abilities.find((a) => a.kind === "GROUND_ZONE");
-      const dur = z && z.kind === "GROUND_ZONE" ? z.durationSec : 5;
-      const ratio = z && z.kind === "GROUND_ZONE" ? z.dpsAtkRatio : 1;
-      addZone(s, t.pos, aoe, "POISON", t.atk * ratio, dur, src);
+      // 폭발 범위 안의 적 중독 — 5초간 초당 ATK (적을 따라다니는 지속 피해)
       pushFx(s, { kind: "BLAST", pos: { ...t.pos }, r: aoe, color: "132,204,22", t0: s.time, life: 0.5, seed: t.id });
+      pushFx(s, { kind: "RING", pos: { ...t.pos }, r: aoe, color: "132,204,22", t0: s.time, life: 0.7, fill: true });
       cue(s, "POISON");
+      for (const e of enemies) {
+        if (distance(e.pos, t.pos) > aoe + e.radii.footprint * 0.5) continue;
+        applyAll(e);
+      }
       return;
     }
     case "fire-tripwire": {
@@ -2077,10 +2138,36 @@ function fireTrap(s: BattleState, t: BattleTrap, enemies: BattleUnit[]) {
         addShake(s, 2.2, 0.2);
         cue(s, "EXPLOSION");
       }
+      const hitSet = new Set<number>();
+      const queue: BattleUnit[] = [];
+      /** 연쇄 순번 (직접 맞은 적은 0) */
+      const jumpNo = new Map<number, number>();
       for (const e of enemies) {
         if (distance(e.pos, t.pos) > aoe + e.radii.footprint * 0.5) continue;
+        hitSet.add(e.id);
+        queue.push(e);
+      }
+      // 연쇄 (벼락): 맞은 적에서 jumpRange 안의 다른 적에게 번진다 — 같은 적은 이 함정에 1회만
+      const chain = def.abilities.find((a) => a.kind === "CHAIN");
+      if (chain && chain.kind === "CHAIN") {
+        for (let i = 0; i < queue.length; i++) {
+          const from = queue[i];
+          for (const e of enemies) {
+            if (hitSet.has(e.id) || distance(e.pos, from.pos) > chain.jumpRange + e.radii.footprint * 0.5) continue;
+            hitSet.add(e.id);
+            queue.push(e);
+            jumpNo.set(e.id, jumpNo.size + 1);
+            const delay = Math.min(0.4, i * 0.04);
+            pushFx(s, { kind: "BEAM", from: visualPos(from), to: visualPos(e), color: "253,224,71", t0: s.time + delay, life: 0.3, width: 3 });
+            pushFx(s, { kind: "RING", pos: { ...e.pos }, r: 14, color: "253,224,71", t0: s.time + delay, life: 0.3, fill: true });
+          }
+        }
+      }
+      const maxJumps = chain && chain.kind === "CHAIN" ? (chain.statusMaxJumps ?? Infinity) : Infinity;
+      for (const e of queue) {
         dealDamage(s, null, e, t.atk, def.damageNature, { srcKey: src });
-        applyAll(e);
+        // 벼락: 연쇄 statusMaxJumps 번째까지만 기절
+        applyAll(e, (jumpNo.get(e.id) ?? 0) <= maxJumps);
       }
     }
   }

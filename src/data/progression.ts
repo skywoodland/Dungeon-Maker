@@ -5,11 +5,11 @@
  *   최대 레벨에 도달하지 않은 유닛 중 '가장 낮은 레벨'인 유닛만 다음 레벨로 올릴 수 있다.
  *   (= 같은 등급 유닛들의 레벨 차이는 최대 1)
  * - 함정 강화: 위 균형 규칙 + 해금된 함정 수만큼 강화 한도(Lv.N)가 열린다.
- *   8종을 모두 해금하면 한도가 Lv.10 으로 풀린다. 새 함정은 '해금 직전 한도' 레벨로 지급된다.
+ *   8종을 모두 해금하면 한도가 Lv.12 로 풀린다. 새 함정은 '해금 직전 한도' 레벨로 지급된다.
  * - 별점: 일반 = 도전 과제 / 무통과 / 남은 배치 2개 이상, 고급 = 도전 과제 2개 / 남은 배치 2개 이상 (한 판 기준)
  */
 
-import { MAX_LEVEL, MONSTERS, MONSTER_IDS, TRAP_IDS, UNLOCK_LEVEL, maxUnitLevel, unitUpgradeCost } from "./balance";
+import { MONSTERS, MONSTER_IDS, TRAP_IDS, TRAP_MAX_LEVEL, UNLOCK_LEVEL, maxUnitLevel, unitUpgradeCost } from "./balance";
 import { challengeText, evaluateChallenge, type ChallengeStats } from "./challenges";
 import type { MonsterId, SaveData, StageDef, TrapId } from "../types/game";
 
@@ -40,20 +40,20 @@ export function unitUpgradeBlock(unitLevels: SaveData["unitLevels"], id: Monster
   return balanceBlock(unitLevels, peers, id, (k) => maxUnitLevel(MONSTERS[k].tier));
 }
 
-/** 해금된 함정 수 기준 강화 한도 (전부 해금 시 Lv.10) */
+/** 해금된 함정 수 기준 강화 한도 (전부 해금 시 Lv.12) */
 export function trapLevelCap(trapLevels: SaveData["trapLevels"]): number {
   const unlocked = TRAP_IDS.filter((k) => trapLevels[k] !== undefined).length;
-  if (unlocked >= TRAP_IDS.length) return MAX_LEVEL;
-  return Math.min(MAX_LEVEL, Math.max(1, unlocked));
+  if (unlocked >= TRAP_IDS.length) return TRAP_MAX_LEVEL;
+  return Math.min(TRAP_MAX_LEVEL, Math.max(1, unlocked));
 }
 
 export function trapUpgradeBlock(trapLevels: SaveData["trapLevels"], id: TrapId): UpgradeBlock | null {
   const lv = trapLevels[id];
   if (lv === undefined) return { reason: "LOCKED" };
-  if (lv >= MAX_LEVEL) return { reason: "MAX_LEVEL" };
+  if (lv >= TRAP_MAX_LEVEL) return { reason: "MAX_LEVEL" };
   const cap = trapLevelCap(trapLevels);
   if (lv >= cap) return { reason: "TRAP_CAP", cap };
-  return balanceBlock(trapLevels, TRAP_IDS, id, () => MAX_LEVEL);
+  return balanceBlock(trapLevels, TRAP_IDS, id, () => TRAP_MAX_LEVEL);
 }
 
 /** 새로 해금되는 함정의 시작 레벨 = 해금 직전 강화 한도 */

@@ -4,7 +4,7 @@ import { ArrowRight, ChevronsUp, Coins, Crown, Gem, Hourglass, Lock, Sparkles } 
 import { Fragment, useState } from "react";
 
 import {
-  MAX_LEVEL,
+  TRAP_MAX_LEVEL,
   maxUnitLevel,
   MONSTERS,
   MONSTER_IDS,
@@ -175,7 +175,7 @@ export function BarracksScene() {
           <p className="px-0.5 text-[10px] leading-snug text-ash">
             {tab === "UNIT"
               ? "하위 유닛을 Lv.10까지 키우면 상위 개체가 새로 해금됩니다. 같은 등급은 가장 낮은 레벨부터 강화합니다."
-              : "함정은 해금한 종류 수만큼 강화 한도가 오릅니다. 8종 모두 해금하면 Lv.10까지."}
+              : "함정은 해금한 종류 수만큼 강화 한도가 오릅니다. 8종 모두 해금하면 Lv.12까지."}
           </p>
           {selectedStage ? (
             <GameButton variant="primary" className="mt-auto h-[54px] w-full flex-col gap-0 text-[14px] leading-tight" onClick={() => changeScene("DEPLOY")}>
@@ -497,7 +497,7 @@ function TrapCard({ id, onResult }: { id: TrapId; onResult: (t: string) => void 
   const owned = lv !== undefined;
   const level = lv ?? 1;
   const st = trapStatsAt(id, level);
-  const nx = owned && level < MAX_LEVEL ? trapStatsAt(id, level + 1) : null;
+  const nx = owned && level < TRAP_MAX_LEVEL ? trapStatsAt(id, level + 1) : null;
   const trapLevels = useGameStore((s) => s.trapLevels);
   const block = owned ? trapUpgradeBlock(trapLevels, id) : null;
   const can = useGameStore((s) => {
@@ -562,7 +562,7 @@ function TrapList({ onResult }: { onResult: (t: string) => void }) {
     <div className="flex flex-col gap-2.5">
       <div className="rounded-lg border border-orange-900/50 bg-orange-950/20 px-2.5 py-1.5 text-[10px] leading-snug text-orange-100/90">
         <span className="font-black text-orange-200">강화 한도 Lv.{cap}</span>
-        {unlocked < TRAP_IDS.length ? ` · 해금 함정 ${unlocked}/${TRAP_IDS.length} — 새 함정이 해금될 때마다 한도 +1 (새 함정은 Lv.${cap}로 지급)` : " · 모든 함정 해금 — Lv.10 까지 강화 가능"}
+        {unlocked < TRAP_IDS.length ? ` · 해금 함정 ${unlocked}/${TRAP_IDS.length} — 새 함정이 해금될 때마다 한도 +1 (새 함정은 Lv.${cap}로 지급)` : " · 모든 함정 해금 — Lv.12 까지 강화 가능"}
         <br />
         <span className="text-stone-400">함정끼리도 골고루 — 가장 낮은 레벨의 함정부터 강화할 수 있습니다</span>
       </div>
