@@ -1047,7 +1047,8 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
       );
   }
 
-  const hasNext = ref.difficulty === "NORMAL" ? ref.index < STAGE_COUNT : ref.index < STAGE_COUNT && !!useGameStore.getState().stageRecords[stageKey("NORMAL", ref.index + 1)]?.cleared;
+  // 이긴 판의 다음 스테이지 — 일반 · 영웅 모두 같은 난이도 안에서 차례로 열린다
+  const hasNext = ref.index < STAGE_COUNT;
 
   return (
     <div className="absolute inset-0 overflow-hidden bg-black">
