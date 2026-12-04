@@ -63,7 +63,7 @@ import {
 } from "@/engine/battle";
 import { playSfx, type SfxName } from "@/engine/sound";
 import { useGameStore, type StageRef, type StageResult } from "@/store/useGameStore";
-import type { Branch, CardRef, Tier, Vec2 } from "@/types/game";
+import { BATTLE_SPEEDS, type Branch, type CardRef, type Tier, type Vec2 } from "@/types/game";
 
 import { StoryCardModal } from "../modals/StoryCardModal";
 import { GuideCard, skipAllGuides } from "../ui/GuideCard";
@@ -396,12 +396,12 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
       if (!haltedRef.current) {
         acc += dt * speedRef.current * (aimRef.current !== null ? SKILL_AIM_SLOWMO : 1);
         let n = 0;
-        while (acc >= FIXED_DT && n < 10) {
+        while (acc >= FIXED_DT && n < 40) {
           stepBattle(s, FIXED_DT);
           acc -= FIXED_DT;
           n++;
         }
-        if (n >= 10) acc = 0;
+        if (n >= 40) acc = 0;
         const ev = drainEvents(s);
         if (ev.length) handleEventsRef.current(ev);
       } else acc = 0;
@@ -1073,7 +1073,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
         <div className="pointer-events-auto flex items-center gap-1">
           <button
             type="button"
-            onClick={() => updateSettings({ battleSpeed: speed === 1 ? 1.5 : speed === 1.5 ? 2 : 1 })}
+            onClick={() => updateSettings({ battleSpeed: BATTLE_SPEEDS[(BATTLE_SPEEDS.indexOf(speed) + 1) % BATTLE_SPEEDS.length] })}
             className="h-7 min-w-[40px] rounded-md border border-stone-500/60 bg-black/70 px-1.5 font-mono text-[12px] font-black text-amber-100"
           >
             {speed}x

@@ -29,7 +29,8 @@ export type Scene = "LOADING" | "TITLE" | "WORLD" | "LEGION" | "TALENT" | "BATTL
 /** 씬을 이탈하지 않는 오버레이 모달 */
 export type OverlayModal = "CODEX" | "SETTINGS" | "MISSIONS";
 
-export type BattleSpeed = 1 | 1.5 | 2;
+export type BattleSpeed = 1 | 1.5 | 2 | 3 | 4;
+export const BATTLE_SPEEDS: readonly BattleSpeed[] = [1, 1.5, 2, 3, 4];
 
 export type Difficulty = "NORMAL" | "HEROIC";
 
