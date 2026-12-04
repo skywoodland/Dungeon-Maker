@@ -61,6 +61,23 @@ export function talentAvailable(ranks: TalentRanks, id: TalentId): boolean {
   return (ranks[list[i - 1].id] ?? 0) > 0;
 }
 
+/** 랭크 r일 때 누적 효과 문구 — "몬스터 HP +8%" × 3 → "몬스터 HP +24%" */
+export function talentTotalText(t: TalentDef, rank: number): string {
+  return t.desc.replace(/(\d+(?:\.\d+)?)/, (m) => {
+    const v = Math.round(parseFloat(m) * rank * 100) / 100;
+    return String(v);
+  });
+}
+
+/** 잠긴 이유 — 바로 위 노드 이름 */
+export function talentLockReason(ranks: TalentRanks, id: TalentId): string | null {
+  if (talentAvailable(ranks, id)) return null;
+  const t = TALENT_MAP[id];
+  const list = talentsOf(t.branch);
+  const i = list.findIndex((x) => x.id === id);
+  return `「${list[i - 1].name}」에 1점 이상 찍으면 열려요`;
+}
+
 export function talentSpent(ranks: TalentRanks): number {
   let sum = 0;
   for (const t of TALENTS) {

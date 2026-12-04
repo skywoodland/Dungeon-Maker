@@ -37,7 +37,7 @@ export function stageLabel(S: number): string {
 
 /** 스테이지별 등장 적 (첫 등장 S 이상) — 튜토리얼 구간은 직접 제한 */
 function roster(S: number): EnemyId[] {
-  const ids = (Object.keys(ENEMIES) as EnemyId[]).filter((id) => ENEMIES[id].cls === "BASIC" && ENEMIES[id].firstStage <= S);
+  const ids = (Object.keys(ENEMIES) as EnemyId[]).filter((id) => ENEMIES[id].cls === "BASIC" && !ENEMIES[id].cart && ENEMIES[id].firstStage <= S);
   return ids;
 }
 
@@ -92,11 +92,11 @@ export const STAGE_TUNE: Record<number, number> = {
   12: 0.75,
   13: 0.45,
   14: 0.4,
-  15: 0.6,
+  15: 0.43,
   16: 0.6,
   17: 1.2,
   18: 0.6,
-  19: 0.45,
+  19: 0.3,
   20: 0.6,
 };
 
@@ -252,6 +252,14 @@ function buildWaves(S: number): WaveDef[] {
       if (ENEMIES[g.enemy].cls !== "BOSS") g.interval = Math.round(Math.min(3.2, Math.max(0.6, g.interval * k)) * 100) / 100;
     }
     const duration = Math.max(...groups.map((g) => g.start + (g.count - 1) * g.interval));
+    // 보물 수레 (v5): 1-2부터 3 · 6웨이브 중간에 한 대 — 웨이브 길이에는 영향 없음
+    if (S >= 2 && (i === 3 || i === 6) && tag !== "BOSS") {
+      // 별도 난수 — 기존 웨이브 구성(rnd 순서)을 건드리지 않는다
+      const cr = mulberry32(4421 + S * 131 + i);
+      const sp = waveSpawns[Math.floor(cr() * waveSpawns.length)];
+      const routes = routesBySpawn.get(sp)!;
+      groups.push({ enemy: "treasure-cart", count: 1, route: routes[Math.floor(cr() * routes.length)], start: Math.round(duration * 0.5 * 10) / 10, interval: 1 });
+    }
     waves.push({ index: i, groups, duration, tag });
   }
   return waves;

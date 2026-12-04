@@ -16,10 +16,10 @@ import { CircleHelp, Gauge, Heart, Lock, Maximize2, Minus, Pause, Plus, Shield, 
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type WheelEvent as ReactWheelEvent } from "react";
 
 import { ENEMIES, FEATURE_TEXT, LORDS, SKILLS, SKILL_AIM_SLOWMO, LORD_TIER_STAT, STAGE_COUNT, STAR_LIVES, TRAPS } from "@/data/balance";
-import { cardBrief, enemyTags, enemyWeakness } from "@/data/describe";
-import { BOSS_LINES, ENDINGS, HERO_LINES, LORD_JOIN, guildReport } from "@/data/story";
+import { cardBrief, enemyTags, enemyWeakness, leakTip, topDamage } from "@/data/describe";
+import { BOSS_LINES, ENDINGS, HERO_LINES, LORD_BARKS, LORD_JOIN, guildReport, skinFilter } from "@/data/story";
 import { battleFeatures, guideById, introGuidesFor } from "@/data/guides";
-import { getStage, stageHeadcount, stageKey, waveSummary } from "@/data/stages";
+import { stageHeadcount, stageKey, waveSummary } from "@/data/stages";
 import {
   FIXED_DT,
   callNextWave,
@@ -67,7 +67,7 @@ import {
   type SoundCue,
 } from "@/engine/battle";
 import { playSfx, type SfxName } from "@/engine/sound";
-import { useGameStore, type StageRef, type StageResult } from "@/store/useGameStore";
+import { stageForRef, useGameStore, type StageRef, type StageResult } from "@/store/useGameStore";
 import { BATTLE_SPEEDS, type Branch, type CardRef, type EnemyId, type StoryCard, type Tier, type Vec2 } from "@/types/game";
 
 import { StoryCardModal } from "../modals/StoryCardModal";
@@ -140,7 +140,8 @@ function initialCamera(s: BattleState): Camera {
 /* ------------------------------------------------------------------ */
 
 export function BattleScene({ stage: ref }: { stage: StageRef }) {
-  const stage = useMemo(() => getStage(ref.difficulty, ref.index), [ref.difficulty, ref.index]);
+  const stage = useMemo(() => stageForRef(ref), [ref]);
+  const story0 = !ref.mode || ref.mode === "STORY";
   const key = stageKey(ref.difficulty, ref.index);
 
   const changeScene = useGameStore((st) => st.changeScene);
@@ -179,6 +180,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
     selectedSkull: null,
     flashSubCore: null,
     screenFx,
+    lordFilter: skinFilter(useGameStore.getState().lordSkin[battle.lordId]),
   });
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -211,6 +213,19 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
   });
   const toast = useToast("bottom-[86px]");
   const showToast = toast.show;
+  /** 군주 스킬 대사 — 25초에 한 번만 */
+  const lastBark = useRef(-99);
+  const bark = () => {
+    const s = sRef.current;
+    if (s.time - lastBark.current < 25) return;
+    lastBark.current = s.time;
+    const lines = LORD_BARKS[s.lordId].skill;
+    showToast(
+      <span className="text-amber-100">
+        {LORDS[s.lordId].name} 「{lines[Math.floor(s.time) % lines.length]}」
+      </span>,
+    );
+  };
 
   const halted = paused || story || guides.length > 0 || result !== null || overlay !== null;
   const haltedRef = useRef(halted);
@@ -263,9 +278,9 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
       const st = useGameStore.getState();
       const wasCleared = !!st.stageRecords[stageKey(stage.difficulty, stage.index)]?.cleared;
       const cards: StoryCard[] = [];
-      if (victory && stage.index === STAGE_COUNT && !wasCleared) cards.push(ENDINGS[stage.difficulty]);
+      if (story0 && victory && stage.index === STAGE_COUNT && !wasCleared) cards.push(ENDINGS[stage.difficulty]);
       const join = LORD_JOIN[stage.index];
-      if (victory && stage.difficulty === "NORMAL" && !wasCleared && join && !st.ownedLords.includes(join.lord)) cards.push(join.card);
+      if (story0 && victory && stage.difficulty === "NORMAL" && !wasCleared && join && !st.ownedLords.includes(join.lord)) cards.push(join.card);
       const r = finishBattle({
         victory,
         lives: s.lives,
@@ -278,6 +293,10 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
         lordDeaths: s.stats.lordDeaths,
         subcoresLost: s.stats.subcoresLost,
         timeSec: s.time,
+        lordKills: s.stats.lordKills,
+        carts: s.stats.carts,
+        trapsPlaced: s.stats.trapsPlaced,
+        monstersPlaced: s.stats.monstersPlaced,
       });
       setRing(null);
       setAimSlot(null);
@@ -307,7 +326,17 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
             if (e.wave === 2 && s.cfg.features.earlyCall) queueGuide("b-greed");
             break;
           }
+          case "GIMMICK":
+            showToast(<span className="text-sky-200">{e.text}</span>);
+            break;
+          case "CART":
+            showToast(<span className="text-yellow-200">보물 수레 처치! 마력 +{e.mana}</span>);
+            break;
           case "LEAK":
+            if (e.cart) {
+              showToast(<span className="text-ash">보물 수레가 달아났어요 (손해 없음)</span>);
+              break;
+            }
             leakT.current = s.time;
             showToast(
               <span className="text-red-200">
@@ -337,12 +366,12 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
             showToast("보조 코어 재건 완료!");
             break;
           case "LORD_DOWN":
-            pushBanner({ title: `${LORDS[s.lordId].name} 쓰러짐`, sub: `${Math.ceil(s.lordRespawnAt - s.time)}초 뒤 메인 코어에서 부활`, tone: "danger" });
+            pushBanner({ title: `${LORDS[s.lordId].name} 쓰러짐`, sub: `「${LORD_BARKS[s.lordId].down}」 ${Math.ceil(s.lordRespawnAt - s.time)}초 뒤 메인 코어에서 부활`, tone: "danger" });
             setLordSelected(false);
             setAimSlot(null);
             break;
           case "LORD_BACK":
-            showToast(`${LORDS[s.lordId].name} 부활!`);
+            showToast(`${LORDS[s.lordId].name} 부활! 「${LORD_BARKS[s.lordId].back}」`);
             break;
           case "HERO": {
             const hid = (Object.keys(ENEMIES) as EnemyId[]).find((k) => ENEMIES[k].name === e.name);
@@ -632,6 +661,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
     if (aimSlot !== null) {
       const fail = castSkill(s, aimSlot, w);
       if (fail === "NOT_READY") toast.show("아직 준비되지 않았어요");
+      else if (!fail) bark();
       setAimSlot(null);
       uiRef.current.aim = null;
       return;
@@ -872,7 +902,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
     closeRing();
     setLordSelected(false);
     if (!skill.aimed) {
-      castSkill(s, slot, lordUnit(s)!.pos);
+      if (!castSkill(s, slot, lordUnit(s)!.pos)) bark();
       return;
     }
     if (aimSlot === slot) {
@@ -1159,7 +1189,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
   const starRule = `별: 생명 ${starHi} 이상 ★3 · ${starLo} 이상 ★2`;
 
   // 이긴 판의 다음 스테이지 — 일반 · 영웅 모두 같은 난이도 안에서 차례로 열린다
-  const hasNext = ref.index < STAGE_COUNT;
+  const hasNext = story0 && ref.index < STAGE_COUNT;
 
   return (
     <div className="absolute inset-0 overflow-hidden bg-black">
@@ -1375,6 +1405,9 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
             earlyCalls: result.outcome.earlyCalls,
             S: stage.index,
           })}
+          damage={topDamage(s.stats.damageBy, LORDS[s.lordId]?.name ?? "")}
+          tip={leakTip(s.stats.leaksBy)}
+          starRule={story0 ? STAR_LIVES[stage.difficulty] : undefined}
           hasNext={hasNext}
           onNext={() => startStage({ difficulty: ref.difficulty, index: ref.index + 1 })}
           onRetry={() => restartBattle()}

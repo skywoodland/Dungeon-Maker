@@ -10,7 +10,7 @@ import { ChevronLeft, Coins, Lock, RotateCcw, Users } from "lucide-react";
 import { useState } from "react";
 
 import { LORDS, SKILLS } from "@/data/balance";
-import { TALENT_BRANCHES, TALENT_MAP, talentAvailable, talentCost, talentSpent, talentsOf } from "@/data/talents";
+import { TALENTS, TALENT_BRANCHES, TALENT_MAP, talentAvailable, talentCost, talentLockReason, talentSpent, talentTotalText, talentsOf } from "@/data/talents";
 import { playSfx } from "@/engine/sound";
 import { useGameStore } from "@/store/useGameStore";
 import type { TalentId } from "@/types/game";
@@ -99,10 +99,15 @@ export function TalentScene() {
                       >
                         {open ? null : <Lock className="size-3 shrink-0 text-stone-500" />}
                         <span className="min-w-0 flex-1 truncate text-[10.5px] font-extrabold text-bone">{t.name}</span>
-                        <span className="flex gap-px">
-                          {Array.from({ length: t.maxRank }, (_, k) => (
-                            <span key={k} className="size-1.5 rounded-full" style={{ background: k < r ? b.color : "#3f3f46" }} />
-                          ))}
+                        <span className="flex flex-col items-end gap-px">
+                          <span className="font-mono text-[9px] leading-none text-amber-100/80">
+                            {r}/{t.maxRank}
+                          </span>
+                          <span className="flex gap-px">
+                            {Array.from({ length: t.maxRank }, (_, k) => (
+                              <span key={k} className="size-1.5 rounded-full" style={{ background: k < r ? b.color : "#3f3f46" }} />
+                            ))}
+                          </span>
                         </span>
                       </button>
                     </div>
@@ -125,7 +130,22 @@ export function TalentScene() {
           <p className="mt-2 font-mono text-[12px] text-amber-100">
             랭크 {fr} / {f.maxRank}
           </p>
-          <p className="mt-2 text-[10px] leading-snug text-ash">노드를 한 번 더 누르거나 아래 버튼으로 올려요. 윗 노드에 1점 이상 있어야 열려요.</p>
+          <p className="mt-0.5 text-[10.5px] text-emerald-200/90">현재 효과 · {fr > 0 ? talentTotalText(f, fr) : "없음"}</p>
+          {fr < f.maxRank ? <p className="text-[10.5px] text-sky-200/80">다음 랭크 · {talentTotalText(f, fr + 1)}</p> : null}
+          {talentLockReason(talents, focus) ? (
+            <p className="mt-1 flex items-center gap-1 text-[10px] font-bold text-red-300">
+              <Lock className="size-3" /> {talentLockReason(talents, focus)}
+            </p>
+          ) : null}
+          <details className="mt-1.5 text-[9.5px] text-ash">
+            <summary className="cursor-pointer font-bold text-amber-200/80">찍은 특성 전체 효과</summary>
+            <div className="game-scroll mt-0.5 max-h-[90px] space-y-px">
+              {TALENTS.filter((t) => (talents[t.id] ?? 0) > 0).map((t) => (
+                <p key={t.id}>· {talentTotalText(t, talents[t.id] ?? 0)}</p>
+              ))}
+              {spent === 0 ? <p>아직 없어요</p> : null}
+            </div>
+          </details>
           <GameButton
             variant="primary"
             className="mt-auto h-10 w-full text-[13px]"

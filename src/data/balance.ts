@@ -923,6 +923,11 @@ export const ENEMIES: Record<EnemyId, EnemyDef> = {
     bounty: 12, lives: 1, size: 14, firstStage: 9, lordHunter: true, lordDamageMul: 1.5, onHit: [{ status: "BLEED" }, { status: "SLOW" }], sprite: "hunter",
     description: "군주의 목에 걸린 현상금을 노린다. 200 안의 군주를 쫓아가 출혈·둔화를 걸고, 군주에게 피해 1.5배.",
   }),
+  "treasure-cart": enemy({
+    id: "treasure-cart", name: "보물 수레", cls: "BASIC", hp: 200, atk: 0, aspd: 0, move: 92, range: 0, armor: 0.2, magicResist: 0.2,
+    bounty: 0, lives: 0, size: 14, firstStage: 2, cart: 60, sprite: "treasure-cart",
+    description: "길드의 보급 수레. 저지되지 않고 빠르게 지나간다. 놓쳐도 손해는 없지만 잡으면 마력 +60.",
+  }),
   paladin: enemy({
     lordDamageMul: 1.5, id: "paladin", name: "팔라딘", cls: "HERO", hp: 1400, atk: 30, aspd: 0.85, move: 34, range: 0, armor: 0.4, magicResist: 0.3,
     bounty: 40, lives: 3, size: 18, firstStage: 3, auraDR: { ratio: 0.2, radius: 90 }, shield: { every: 8, ratio: 0.2 }, sprite: "paladin",

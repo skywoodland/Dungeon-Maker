@@ -299,6 +299,7 @@ export type EnemyId =
   | "ranger"
   | "archmage"
   | "saint"
+  | "treasure-cart"
   | "boss-grom"
   | "boss-sylva"
   | "boss-orvin"
@@ -360,6 +361,8 @@ export interface EnemyDef {
   crit?: { chance: number; mul: number };
   blink?: { every: number; dist: number };
   bossSkills?: BossSkill[];
+  /** 보물 수레: 처치 시 마력 (통과해도 생명 손실 없음) */
+  cart?: number;
   sprite: string;
   spriteScale: number;
   description: string;
@@ -452,7 +455,21 @@ export interface WaveDef {
   duration: number;
   /** 고비 · 최종 표시 */
   tag?: "CRISIS" | "FINAL" | "BOSS";
+  /** 무한 모드: 이 웨이브 적 HP · 공격력 배율 */
+  hpMul?: number;
 }
+
+/** 주간 변형 · 무한 모드 규칙 (v5) */
+export interface StageRules {
+  manaRegenMul?: number;
+  enemyMoveMul?: number;
+  bountyMul?: number;
+  allyHpMul?: number;
+  /** 모든 적 물리 · 마법 방어 +p */
+  enemyResistAdd?: number;
+}
+
+export type BattleMode = "STORY" | "WEEKLY" | "ENDLESS";
 
 export interface StoryCard {
   title: string;
@@ -489,6 +506,10 @@ export interface StageDef {
   report?: string;
   /** 이 스테이지에서 처음 나오는 적 */
   newEnemies: EnemyId[];
+  mode?: BattleMode;
+  rules?: StageRules;
+  /** 챕터 맵 기믹 끄기 (튜토리얼 · 무한 모드는 켬) */
+  noGimmick?: boolean;
 }
 
 /* ------------------------------------------------------------------ */
@@ -588,4 +609,14 @@ export interface SaveData {
   seenGuides: string[];
   settings: GameSettings;
   daily: DailyState;
+  /** 달성한 도전 과제 (스테이지 키) — v5 */
+  challengesDone: StageKey[];
+  /** 주간 변형 보상을 받은 주 키 */
+  weeklyDone: string;
+  /** 끝없는 심연 최고 웨이브 */
+  endlessBest: number;
+  /** 산 군주 외형 (lordId:skinId) */
+  ownedSkins: string[];
+  /** 고른 외형 */
+  lordSkin: Partial<Record<LordId, string>>;
 }

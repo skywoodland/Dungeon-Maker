@@ -7,17 +7,26 @@
 import { BookOpen } from "lucide-react";
 
 import { ALL_GUIDE_IDS, guideById, type GuideDef } from "@/data/guides";
+import { BUTLER } from "@/data/story";
 import { useGameStore } from "@/store/useGameStore";
 
 import { GameButton } from "./GameUI";
+import { SpriteToken } from "./SpriteToken";
 
 export function GuideCard({ guide, onClose, onSkipAll, battle = false }: { guide: GuideDef; onClose: () => void; onSkipAll?: () => void; battle?: boolean }) {
   return (
     <div className="absolute inset-0 z-[45] flex items-center justify-center bg-black/70 px-6">
       <div className="panel-stone w-full max-w-[400px] animate-pop-in rounded-xl border border-sky-400/60 p-3.5 shadow-[0_0_28px_rgb(56_189_248/0.3)]">
         <div className="flex items-center gap-1.5">
-          <BookOpen className="size-4 text-sky-300" />
-          <p className="text-[15px] font-extrabold text-bone">{guide.title}</p>
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-full border border-emerald-700/70 bg-emerald-950/60">
+            <SpriteToken id={BUTLER.sprite} size={32} animate={false} />
+          </span>
+          <div className="min-w-0">
+            <p className="flex items-center gap-1 text-[9.5px] font-bold text-emerald-300/90">
+              <BookOpen className="size-3" /> {BUTLER.name}의 안내
+            </p>
+            <p className="text-[15px] leading-tight font-extrabold text-bone">{guide.title}</p>
+          </div>
           {battle ? <span className="ml-auto rounded border border-amber-400/60 bg-amber-950/70 px-1.5 py-px text-[9.5px] font-black text-amber-200">일시정지 중</span> : null}
         </div>
         <ul className="mt-2 space-y-1">

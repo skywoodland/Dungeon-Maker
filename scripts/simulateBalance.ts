@@ -208,7 +208,7 @@ function tierOf(s: BattleState, uid: number): number {
   return t ? t.tier : 9;
 }
 
-export function simulate(S: number, policy: Policy, difficulty: Difficulty = "NORMAL", dt = 1 / 20, onEvents?: (s: BattleState, ev: ReturnType<typeof drainEvents>) => void) {
+export function simulate(S: number, policy: Policy, difficulty: Difficulty = "NORMAL", dt = 1 / 20, onEvents?: (s: BattleState, ev: ReturnType<typeof drainEvents>) => void, seed = 777 + S) {
   const stage = getStage(difficulty, S);
   const s = createBattle({
     stage,
@@ -216,7 +216,7 @@ export function simulate(S: number, policy: Policy, difficulty: Difficulty = "NO
     talents: typicalTalents(S),
     branches: typicalBranches(S),
     features: { lordMove: true, lordSkill: true, earlyCall: true, rally: true, trapDelay: true, rebuild: true },
-    seed: 777 + S,
+    seed,
   });
   const plan = makePlan(s);
   const t = { lastLord: -9, k: 0 };

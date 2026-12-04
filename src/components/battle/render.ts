@@ -370,6 +370,8 @@ export interface RenderUi {
   selectedSkull: string | null;
   flashSubCore: string | null;
   screenFx: boolean;
+  /** 군주 외형 필터 (v5, 색만) */
+  lordFilter?: string;
 }
 
 function onScreen(cam: Camera, p: Vec2, r: number): boolean {
@@ -630,7 +632,10 @@ function drawUnit(c: C, s: BattleState, u: Unit, t: number, zoom: number, ui: Re
       const tg = u.target >= 0 ? unitById(s, u.target) : undefined;
       aim = tg ? Math.atan2(tg.pos.y - u.pos.y, tg.pos.x - u.pos.x) : -Math.PI / 2;
     }
+    const skin = u.kind === "LORD" ? ui.lordFilter : undefined;
+    if (skin) c.filter = skin;
     drawSprite(c, u.sprite, r, { t: t + u.uid * 0.37, flip: u.kind !== "TURRET" && u.facing < 0, aim, baseRotation: 0 });
+    if (skin) c.filter = "none";
   }
   if (s.time - u.hurtT < 0.12) {
     c.globalCompositeOperation = "lighter";

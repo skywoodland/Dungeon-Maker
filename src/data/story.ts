@@ -315,3 +315,58 @@ export const LORE_ENEMY: Partial<Record<EnemyId, string>> = {
   "boss-elia": "[수배서·보스] 대성녀 엘리아. 죽은 자도 일으키는 빛.",
   "boss-leon": "[수배서·보스] 용사 레온. 왕국의 마지막 희망.",
 };
+
+/* ------------------------------------------------------------------ */
+/* 군주 대사 · 외형 (v5) — 외형은 색만 바뀐다 (능력치 없음)                 */
+/* ------------------------------------------------------------------ */
+
+export const LORD_BARKS: Record<LordId, { pick: string; skill: string[]; down: string; back: string }> = {
+  fenrir: {
+    pick: "냄새가 나는군. 겁먹은 모험가 냄새가.",
+    skill: ["무리째 물어뜯어 주마!", "도망쳐 봐라, 사냥은 그게 재밌거든."],
+    down: "크윽… 이빨이 아직 남았다…",
+    back: "다시 사냥이다.",
+  },
+  chimera: {
+    pick: "머리 셋이 모두 배고프다고 하는군.",
+    skill: ["불과 독과 발톱, 골라 봐!", "세 머리가 동시에 노린다!"],
+    down: "머리 하나쯤이야… 곧 돌아온다.",
+    back: "세 머리 모두 깨어났다.",
+  },
+  "arcane-colossus": {
+    pick: "심장의 마력으로 기동. 침입자 제거를 개시한다.",
+    skill: ["마력 방출.", "연산 완료. 목표 소거."],
+    down: "핵… 손상… 재구성 대기…",
+    back: "재기동 완료.",
+  },
+  "corrupted-worldtree": {
+    pick: "뿌리가 던전 깊이 닿아 있다. 모두 붙잡아 주지.",
+    skill: ["뿌리여, 휘감아라.", "오염된 수액이 너희를 삼킨다."],
+    down: "가지가 꺾여도… 뿌리는 남는다…",
+    back: "새싹이 다시 돋았다.",
+  },
+  dragon: {
+    pick: "나를 부른 것이 너인가, 작은 집사여. 좋다, 태워 주지.",
+    skill: ["재가 되어라!", "하늘이 누구 것인지 보여 주마!"],
+    down: "이 정도로… 용은 죽지 않는다…",
+    back: "불꽃은 꺼지지 않는다.",
+  },
+};
+
+export interface LordSkin {
+  id: string;
+  name: string;
+  /** CSS · Canvas filter */
+  filter: string;
+  price: number;
+}
+
+export const LORD_SKINS: LordSkin[] = [
+  { id: "frost", name: "서리", filter: "hue-rotate(180deg) saturate(1.1)", price: 1200 },
+  { id: "abyss", name: "심연", filter: "hue-rotate(250deg) saturate(1.3) brightness(0.85)", price: 1800 },
+  { id: "gold", name: "황금", filter: "sepia(0.8) saturate(2.2) brightness(1.1)", price: 2500 },
+];
+
+export function skinFilter(skinId: string | undefined): string | undefined {
+  return LORD_SKINS.find((k) => k.id === skinId)?.filter;
+}

@@ -8,7 +8,7 @@ import { ArrowDownToLine, ChevronsUp, Coins, Flag, Flame, Footprints, Heart, Hea
 import { useRef, type ReactNode } from "react";
 
 import { ENEMIES, FEATURE_TEXT, LORDS, MONSTERS, SKILLS, TRAPS } from "@/data/balance";
-import { enemyTags } from "@/data/describe";
+import { enemyTags, type DamageRow } from "@/data/describe";
 import { waveSummary } from "@/data/stages";
 import type { StageResult } from "@/store/useGameStore";
 import type { Branch, CardRef, StageDef, Tier, WaveDef } from "@/types/game";
@@ -445,6 +445,9 @@ export function ResultPanel({
   result,
   stage,
   report,
+  damage,
+  tip,
+  starRule,
   hasNext,
   onNext,
   onRetry,
@@ -454,6 +457,9 @@ export function ResultPanel({
   result: StageResult;
   stage: StageDef;
   report?: string;
+  damage?: DamageRow[];
+  tip?: string | null;
+  starRule?: [number, number];
   hasNext: boolean;
   onNext: () => void;
   onRetry: () => void;
@@ -467,7 +473,7 @@ export function ResultPanel({
   return (
     <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/75" onPointerDown={(e) => e.stopPropagation()}>
       <div
-        className={cx("panel-stone relative flex w-[470px] animate-pop-in flex-col rounded-xl border-2 p-3", win ? "border-amber-400/80" : "border-red-700/80")}
+        className={cx("panel-stone relative flex max-h-[98%] w-[470px] animate-pop-in flex-col overflow-y-auto rounded-xl border-2 p-3", win ? "border-amber-400/80" : "border-red-700/80")}
         style={{ boxShadow: win ? "0 0 40px rgb(251 191 36 / 0.3)" : "0 0 40px rgb(185 28 28 / 0.35)" }}
       >
         <div className="text-center">
@@ -488,13 +494,14 @@ export function ResultPanel({
         </div>
 
         <div className="mt-2 rounded-lg border border-amber-800/50 bg-black/45 p-2">
-          <Row label={win ? (reward.firstClear ? "최초 클리어" : "반복 클리어") : "패배 보상"} value={reward.base} />
+          <Row label={result.label ?? (win ? (reward.firstClear ? "최초 클리어" : "반복 클리어") : "패배 보상")} value={reward.base} />
           {reward.starBonus ? <Row label={`새 별 ${reward.newStars}개`} value={reward.starBonus} icon={<Star className="size-3 fill-amber-300 text-amber-300" />} /> : null}
           {reward.greedBonus ? <Row label={`욕심의 대가 (조기 호출 ${outcome.earlyCalls}회)`} value={reward.greedBonus} /> : null}
+          {result.challenge?.met && !result.challenge.already ? <Row label={`도전 과제 달성 · ${result.challenge.text}`} value={result.challenge.gold} /> : null}
           <div className="mt-1 flex items-center justify-between border-t border-amber-900/50 pt-1">
             <span className="text-[12px] font-extrabold text-amber-100">합계</span>
             <span className="flex items-center gap-1 font-mono text-[16px] font-black text-amber-200">
-              <Coins className="size-4" /> +{fmt(reward.total)}
+              <Coins className="size-4" /> +{fmt(reward.total + (result.challenge?.met && !result.challenge.already ? result.challenge.gold : 0))}
             </span>
           </div>
         </div>
@@ -508,7 +515,36 @@ export function ResultPanel({
             ))}
           </div>
         ) : null}
-        {!win ? <p className="mt-1.5 text-[10.5px] leading-snug text-ash">TIP · {DEFEAT_TIPS[stage.index % DEFEAT_TIPS.length]}</p> : null}
+        {result.challenge && !(result.challenge.met && !result.challenge.already) ? (
+          <p className={cx("mt-1 text-[10.5px] font-bold", result.challenge.met || result.challenge.already ? "text-emerald-300" : "text-ash")}>
+            {result.challenge.met || result.challenge.already ? "✔" : "○"} 도전 과제 · {result.challenge.text}
+            {result.challenge.already ? " (달성함)" : result.challenge.met ? "" : ` — 달성 시 ${fmt(result.challenge.gold)} G`}
+          </p>
+        ) : null}
+        {result.endless ? (
+          <p className="mt-1.5 text-[11px] font-bold text-violet-200">
+            끝없는 심연 {result.endless.waves}웨이브 버팀 · 최고 {result.endless.best}
+            {result.endless.newBest ? " — 새 기록!" : ""}
+          </p>
+        ) : null}
+        {damage && damage.length ? (
+          <div className="mt-1 flex items-center gap-1.5 overflow-hidden text-[10px] whitespace-nowrap">
+            <span className="shrink-0 font-bold text-ash">피해 기여</span>
+            {damage.map((d, i) => (
+              <span key={d.name} className="flex min-w-0 items-center gap-1 rounded bg-black/40 px-1.5 py-px">
+                <span className="font-black text-amber-300">{i + 1}</span>
+                <span className="truncate font-bold text-parchment">{d.name}</span>
+                <span className="font-mono text-amber-200">{d.pct}%</span>
+              </span>
+            ))}
+          </div>
+        ) : null}
+        {starRule ? (
+          <p className="mt-0.5 text-[9.5px] text-ash">
+            별 조건 · 클리어 ★1 · 생명 {starRule[0]} 이상 ★2 · 생명 {starRule[1]} 이상 ★3
+          </p>
+        ) : null}
+        {tip ? <p className="mt-1 text-[10.5px] leading-snug text-sky-200">TIP · {tip}</p> : !win ? <p className="mt-1.5 text-[10.5px] leading-snug text-ash">TIP · {DEFEAT_TIPS[stage.index % DEFEAT_TIPS.length]}</p> : null}
 
         <div className="mt-2.5 flex gap-1.5">
           <GameButton className="h-10 flex-1 text-[12px]" onClick={onWorld}>

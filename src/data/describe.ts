@@ -4,7 +4,7 @@
  */
 
 import { ENEMIES, MONSTERS, TRAPS } from "./balance";
-import type { CardRef, EnemyId, MonsterRole, TrapKind } from "../types/game";
+import type { CardRef, EnemyId, Mods, MonsterRole, TrapKind } from "../types/game";
 
 /* ------------------------------------------------------------------ */
 /* 카드                                                                 */
@@ -88,6 +88,7 @@ export interface EnemyTag {
 export function enemyTags(id: EnemyId): EnemyTag[] {
   const e = ENEMIES[id];
   const out: EnemyTag[] = [];
+  if (e.cart) out.push({ icon: "$", text: `보물 · 처치 시 마력 +${e.cart}, 놓쳐도 손해 없음` });
   if (e.cls === "BOSS") out.push({ icon: "☠", text: "보스 · 통과 시 즉시 패배" });
   else if (e.cls === "HERO") out.push({ icon: "★", text: `영웅 · 통과 시 생명 -${e.lives}` });
   if (e.flying) out.push({ icon: "✈", text: "비행 · 저지 불가" });
@@ -106,6 +107,7 @@ export function enemyTags(id: EnemyId): EnemyTag[] {
 /** 약점 한 줄 */
 export function enemyWeakness(id: EnemyId): string {
   const e = ENEMIES[id];
+  if (e.cart) return "저지되지 않으니 포탑 · 함정 · 군주로 잡기";
   if (e.flying) return "대공 카드(해골 술사 · 박쥐 · 화살탑 등)로 상대";
   if (e.heal) return "먼저 처치하거나 독가스로 회복 반감";
   if (e.armor >= 0.3 && e.magicResist < 0.3) return "마법 피해에 약함";
@@ -135,3 +137,62 @@ export const GLOSSARY: { term: string; text: string }[] = [
   { term: "파티", text: "선두 · 딜러 · 지원으로 묶여 함께 오는 모험가. 서로 가까우면 받는 피해가 줄고, 선두를 막은 몬스터를 함께 공격해요." },
   { term: "도전 과제", text: "판마다 하나씩 있는 추가 목표. 처음 달성하면 골드를 받아요. 월드맵 정보 칸에서 확인." },
 ];
+
+/* ------------------------------------------------------------------ */
+/* 결과 화면 — 피해 기여 · 개선 팁                                       */
+/* ------------------------------------------------------------------ */
+
+export interface DamageRow {
+  name: string;
+  value: number;
+  pct: number;
+}
+
+/** damageBy 키("LORD" / "MONSTER:id" / "TRAP:id" / "STATUS") → 이름 */
+export function damageKeyName(key: string, lordName: string): string {
+  if (key === "LORD") return `군주 ${lordName}`;
+  if (key === "STATUS") return "상태이상 (화상·독)";
+  if (key === "GIMMICK") return "맵 기믹 (용암)";
+  const [kind, id] = key.split(":");
+  if (kind === "MONSTER") return MONSTERS[id as keyof typeof MONSTERS]?.name ?? id;
+  if (kind === "TRAP") return TRAPS[id as keyof typeof TRAPS]?.name ?? id;
+  return key;
+}
+
+export function topDamage(damageBy: Record<string, number>, lordName: string, n = 3): DamageRow[] {
+  const total = Object.values(damageBy).reduce((a, b) => a + b, 0) || 1;
+  return Object.entries(damageBy)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, n)
+    .map(([k, v]) => ({ name: damageKeyName(k, lordName), value: Math.round(v), pct: Math.round((v / total) * 100) }));
+}
+
+/** 가장 많이 통과한 적을 보고 고르는 한 줄 팁 */
+export function leakTip(leaksBy: Record<string, number>): string | null {
+  const top = Object.entries(leaksBy).sort((a, b) => b[1] - a[1])[0];
+  if (!top) return null;
+  const id = top[0] as EnemyId;
+  const e = ENEMIES[id];
+  if (!e) return null;
+  return `${e.name}이(가) ${top[1]}번 뚫었어요 — ${enemyWeakness(id)}.`;
+}
+
+/* ------------------------------------------------------------------ */
+/* Ⅳ 갈래 비교 — 언제 고르면 좋은가                                       */
+/* ------------------------------------------------------------------ */
+
+
+export function branchHint(mods: Mods): string {
+  const k = new Set(Object.keys(mods));
+  const out: string[] = [];
+  if (k.has("aoe") || k.has("aoeMul") || k.has("nthAoe") || k.has("chain") || k.has("burstCount") || k.has("multiShot")) out.push("무리 상대");
+  if (k.has("atkMul") || k.has("crit") || k.has("execute") || k.has("firstHitMul")) out.push("강한 적 · 보스");
+  if (k.has("hpMul") || k.has("armor") || k.has("magicResist") || k.has("blockAdd") || k.has("undyingSec") || k.has("regen") || k.has("lifesteal") || k.has("killHeal")) out.push("오래 버티기");
+  if (k.has("slow") || k.has("stun") || k.has("nthStun") || k.has("knockback")) out.push("발 묶기");
+  if (k.has("knockback")) out.push("가시 바닥 연계");
+  if (k.has("onHit") || k.has("fireZone") || k.has("bleedStacks") || k.has("diveBleed") || k.has("vulnerable")) out.push("지속 피해");
+  if (k.has("antiAirMul")) out.push("비행 적");
+  if (k.has("summonAdd") || k.has("summonPower")) out.push("머릿수");
+  if (k.has("aspdMul") || k.has("rangeMul")) out.push("화력 · 사거리");
+  return out.slice(0, 3).join(" · ") || "범용";
+}

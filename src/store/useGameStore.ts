@@ -15,11 +15,15 @@ import { DECK_MAX, LORDS, MONSTERS, SCENE_FADE_SEC, STAGE_COUNT, TRAPS } from ".
 import { highestClearedNormal } from "../data/guides";
 import { DAILY_MISSIONS, applyBattleToDaily, currentDaily, dailyGoldReward, dailyMissionsFor } from "../data/missions";
 import { computeReward, type RewardBreakdown } from "../data/rewards";
+import { CHALLENGES, challengeGold, challengeMet } from "../data/challenges";
+import { LORD_SKINS } from "../data/story";
+import { ENDLESS_UNLOCK_S, endlessGold, endlessStage, weekKey, weeklyGold, weeklyStage, type MutatorId } from "../data/modes";
 import { chapterOf, getStage, stageKey } from "../data/stages";
 import { TALENT_MAP, talentAvailable, talentCost, talentSpent } from "../data/talents";
 import {
   BATTLE_SPEEDS,
   cardKey,
+  type BattleMode,
   type Branch,
   type CardRef,
   type DailyMissionId,
@@ -31,6 +35,7 @@ import {
   type OverlayModal,
   type SaveData,
   type Scene,
+  type StageDef,
   type StageKey,
   type TalentId,
   type TrapId,
@@ -85,6 +90,16 @@ const START_LORDS = (Object.keys(LORDS) as LordId[]).filter((id) => LORDS[id].pr
 export interface StageRef {
   difficulty: Difficulty;
   index: number;
+  /** 스토리(기본) · 주간 변형 · 끝없는 심연 (v5) */
+  mode?: BattleMode;
+  mutator?: MutatorId;
+}
+
+/** 전투에 쓰는 StageDef — 모드별로 만든다 */
+export function stageForRef(ref: StageRef): StageDef {
+  if (ref.mode === "WEEKLY" && ref.mutator) return weeklyStage(ref.index, ref.mutator);
+  if (ref.mode === "ENDLESS") return endlessStage(ref.index);
+  return getStage(ref.difficulty, ref.index);
 }
 
 export interface BattleOutcome {
@@ -99,6 +114,10 @@ export interface BattleOutcome {
   lordDeaths: number;
   subcoresLost: number;
   timeSec: number;
+  lordKills?: number;
+  carts?: number;
+  trapsPlaced?: number;
+  monstersPlaced?: number;
 }
 
 export interface StageResult {
@@ -107,6 +126,12 @@ export interface StageResult {
   reward: RewardBreakdown;
   /** 이번 클리어로 새로 열린 것 (상점 · 군주 · 기능 · 영웅 난이도) */
   unlocks: string[];
+  /** 보상 줄 이름 덮어쓰기 (주간 · 무한) */
+  label?: string;
+  /** 도전 과제 (스토리) */
+  challenge?: { text: string; gold: number; met: boolean; already: boolean };
+  /** 끝없는 심연 기록 */
+  endless?: { waves: number; best: number; newBest: boolean };
 }
 
 type SaveFields = Omit<SaveData, never>;
@@ -148,6 +173,9 @@ interface GameState extends SaveFields {
   unlockTrap: (id: TrapId) => BuyResult;
   buyBranch: (card: CardRef, branch: Branch) => BuyResult;
   buyLord: (id: LordId) => BuyResult;
+  /** 군주 외형 (색만, 능력치 없음) — skin undefined = 기본 */
+  buySkin: (id: LordId, skin: string) => BuyResult;
+  setSkin: (id: LordId, skin: string | undefined) => void;
   toggleDeckCard: (card: CardRef) => "ADDED" | "REMOVED" | "FULL" | "LAST";
   setLord: (id: LordId) => boolean;
 
@@ -181,6 +209,11 @@ export function createInitialSave(): SaveFields {
     seenGuides: [],
     settings: { ...DEFAULT_SETTINGS },
     daily: currentDaily(undefined),
+    challengesDone: [],
+    weeklyDone: "",
+    endlessBest: 0,
+    ownedSkins: [],
+    lordSkin: {},
   };
 }
 
@@ -373,7 +406,7 @@ export const useGameStore = create<GameState>()(
 
         startStage: (stage) => {
           const s = get();
-          if (!isStageUnlocked(s, stage.difficulty, stage.index)) return false;
+          if (stage.mode === "ENDLESS" ? highestClearedNormal(s) < ENDLESS_UNLOCK_S : stage.mode === "WEEKLY" ? !stage.mutator : !isStageUnlocked(s, stage.difficulty, stage.index)) return false;
           if (s.currentScene === "BATTLE") {
             // 결과 화면에서 다음 스테이지 — 같은 씬, 새 인스턴스
             set({ selectedStage: { ...stage }, lastResult: null, battleNonce: s.battleNonce + 1 });
@@ -389,6 +422,32 @@ export const useGameStore = create<GameState>()(
           const s = get();
           const ref = s.selectedStage;
           if (!ref) return null;
+          if (ref.mode === "WEEKLY" || ref.mode === "ENDLESS") {
+            const daily = applyBattleToDaily(s.daily, { victory: outcome.victory, kills: outcome.kills, skills: outcome.skills, earlyCalls: outcome.earlyCalls, upgrades: outcome.upgrades, stars: 0 });
+            let gold = 0;
+            let label = "";
+            let endless: StageResult["endless"];
+            let weeklyDone = s.weeklyDone;
+            let endlessBest = s.endlessBest;
+            if (ref.mode === "WEEKLY") {
+              const wk = weekKey();
+              if (outcome.victory && s.weeklyDone !== wk) {
+                gold = weeklyGold(ref.index);
+                weeklyDone = wk;
+                label = "주간 변형 첫 승리";
+              } else label = outcome.victory ? "주간 변형 (이번 주 보상 받음)" : "주간 변형 패배";
+            } else {
+              const waves = outcome.wavesCleared;
+              gold = endlessGold(waves, s.endlessBest);
+              endless = { waves, best: Math.max(s.endlessBest, waves), newBest: waves > s.endlessBest };
+              endlessBest = Math.max(s.endlessBest, waves);
+              label = `끝없는 심연 ${waves}웨이브`;
+            }
+            const reward: RewardBreakdown = { stars: 0, base: gold, starBonus: 0, greedBonus: 0, total: gold, firstClear: false, newStars: 0 };
+            const result: StageResult = { stage: { ...ref }, outcome, reward, unlocks: [], label, endless };
+            set({ gold: s.gold + gold, daily, weeklyDone, endlessBest, lastResult: result, ...touch() });
+            return result;
+          }
           const key = stageKey(ref.difficulty, ref.index);
           const record = s.stageRecords[key];
           const reward = computeReward({
@@ -424,8 +483,35 @@ export const useGameStore = create<GameState>()(
             upgrades: outcome.upgrades,
             stars: reward.stars,
           });
-          const result: StageResult = { stage: { ...ref }, outcome, reward, unlocks };
-          set({ gold: s.gold + reward.total, stageRecords, daily, lastResult: result, ...touch() });
+          // 도전 과제 (v5): 처음 달성하면 골드 1회
+          const cdef = CHALLENGES[ref.index];
+          let challenge: StageResult["challenge"];
+          let challengesDone = s.challengesDone;
+          let cGold = 0;
+          if (cdef) {
+            const already = s.challengesDone.includes(key);
+            const met = challengeMet(ref.index, {
+              victory: outcome.victory,
+              leaks: outcome.leaks,
+              earlyCalls: outcome.earlyCalls,
+              skills: outcome.skills,
+              upgrades: outcome.upgrades,
+              subcoresLost: outcome.subcoresLost,
+              lordDeaths: outcome.lordDeaths,
+              lordKills: outcome.lordKills ?? 0,
+              carts: outcome.carts ?? 0,
+              trapsPlaced: outcome.trapsPlaced ?? 0,
+              monstersPlaced: outcome.monstersPlaced ?? 0,
+            });
+            const gold = challengeGold(ref.index, ref.difficulty);
+            challenge = { text: cdef.text, gold, met, already };
+            if (met && !already) {
+              cGold = gold;
+              challengesDone = [...s.challengesDone, key];
+            }
+          }
+          const result: StageResult = { stage: { ...ref }, outcome, reward, unlocks, challenge };
+          set({ gold: s.gold + reward.total + cGold, stageRecords, daily, challengesDone, lastResult: result, ...touch() });
           return result;
         },
 
@@ -472,6 +558,24 @@ export const useGameStore = create<GameState>()(
           if (!spend(LORDS[id].price)) return { ok: false, reason: "GOLD" };
           set((st) => ({ ownedLords: [...st.ownedLords, id] }));
           return { ok: true };
+        },
+
+        buySkin: (id, skin) => {
+          const s = get();
+          const key = `${id}:${skin}`;
+          const def = LORD_SKINS.find((k) => k.id === skin);
+          if (!def) return { ok: false, reason: "LOCKED" };
+          if (s.ownedSkins.includes(key)) return { ok: false, reason: "OWNED" };
+          if (!s.ownedLords.includes(id)) return { ok: false, reason: "LOCKED" };
+          if (!spend(def.price)) return { ok: false, reason: "GOLD" };
+          set((st) => ({ ownedSkins: [...st.ownedSkins, key], lordSkin: { ...st.lordSkin, [id]: skin }, ...touch() }));
+          return { ok: true };
+        },
+
+        setSkin: (id, skin) => {
+          const s = get();
+          if (skin && !s.ownedSkins.includes(`${id}:${skin}`)) return;
+          set({ lordSkin: { ...s.lordSkin, [id]: skin }, ...touch() });
         },
 
         toggleDeckCard: (card) => {
@@ -560,6 +664,11 @@ export const useGameStore = create<GameState>()(
           seenStoryCards: arr<StageKey>(p.seenStoryCards, (x) => typeof x === "string"),
           seenGuides: arr<string>(p.seenGuides, (x) => typeof x === "string"),
           daily: currentDaily(p.daily && typeof p.daily === "object" ? p.daily : undefined),
+          challengesDone: arr<StageKey>(p.challengesDone, (x) => typeof x === "string"),
+          weeklyDone: typeof p.weeklyDone === "string" ? p.weeklyDone : "",
+          endlessBest: typeof p.endlessBest === "number" && Number.isFinite(p.endlessBest) ? Math.max(0, Math.floor(p.endlessBest)) : 0,
+          ownedSkins: arr<string>(p.ownedSkins, (x) => typeof x === "string"),
+          lordSkin: obj(p.lordSkin, {}),
         };
       },
     },

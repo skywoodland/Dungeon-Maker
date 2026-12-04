@@ -12,6 +12,8 @@ import { useState, type ReactNode } from "react";
 import { DECK_MAX, LORDS, LORD_IDS, LORD_TIER_COST, LORD_TIER_STAT, MONSTERS, MONSTER_IDS, SKILLS, TRAPS, TRAP_IDS } from "@/data/balance";
 import { playSfx } from "@/engine/sound";
 import { isCardUnlocked, lordShopOpen, shopOpen, useGameStore } from "@/store/useGameStore";
+import { branchHint, cardBrief } from "@/data/describe";
+import { LORD_BARKS, LORD_SKINS, skinFilter } from "@/data/story";
 import { cardKey, type Branch, type CardRef, type LordId } from "@/types/game";
 
 import { CurrencyHud, GameButton, IconButton, OverlayButtons, Segmented, StatRow, cx, fmt, useToast } from "../ui/GameUI";
@@ -202,6 +204,7 @@ function BranchBox({ card, branch, toast }: { card: CardRef; branch: Branch; toa
         <p className="truncate text-[11px] font-extrabold text-bone">{b.name}</p>
       </div>
       <p className="mt-0.5 text-[9.5px] leading-snug text-bone/70">{b.desc}</p>
+      <p className="text-[9px] font-bold text-emerald-300/80">이럴 때 · {branchHint(b.mods)}</p>
       {owned ? (
         <p className="mt-1 text-[9.5px] font-bold text-violet-200">해금됨 — 전투에서 Ⅲ → Ⅳ 진화 가능</p>
       ) : (
@@ -262,6 +265,9 @@ function CardDetail({ card, toast }: { card: CardRef; toast: (t: ReactNode) => v
         </div>
       </div>
       <p className="mt-1 text-[10.5px] leading-snug text-bone/75">{def.description}</p>
+      <p className="mt-0.5 text-[9.5px] leading-snug text-sky-200/80">
+        {[cardBrief(card).nature, ...cardBrief(card).tags].join(" · ")} — {cardBrief(card).strongVs}
+      </p>
       <div className="mt-1 grid grid-cols-2 gap-0.5">
         {m ? (
           <>
@@ -279,7 +285,7 @@ function CardDetail({ card, toast }: { card: CardRef; toast: (t: ReactNode) => v
           </>
         )}
       </div>
-      <p className="mt-1 text-[9.5px] font-bold text-ash">전투 중 마력 강화 Ⅰ→Ⅱ→Ⅲ (HP·ATK x1.5 · x2.2), Ⅳ 갈래:</p>
+      <p className="mt-1 text-[9.5px] font-bold text-ash">전투 중 마력 강화 Ⅰ→Ⅱ→Ⅲ (HP·ATK x1.5 · x2.2), Ⅲ에서 Ⅳ로 갈 때 해금한 갈래 중 하나를 골라요:</p>
       <div className="game-scroll mt-0.5 flex min-h-0 flex-1 flex-col gap-1">
         <BranchBox card={card} branch="A" toast={toast} />
         <BranchBox card={card} branch="B" toast={toast} />
@@ -320,7 +326,7 @@ function LordDetail({ id, toast }: { id: LordId; toast: (t: ReactNode) => void }
   return (
     <>
       <div className="flex items-center gap-2">
-        <div className="flex size-16 shrink-0 items-center justify-center rounded-lg border border-amber-700 bg-stone-950">
+        <div className="flex size-16 shrink-0 items-center justify-center rounded-lg border border-amber-700 bg-stone-950" style={{ filter: skinFilter(st.lordSkin[id]) }}>
           <SpriteToken id={id} size={60} />
         </div>
         <div className="min-w-0">
@@ -345,11 +351,50 @@ function LordDetail({ id, toast }: { id: LordId; toast: (t: ReactNode) => void }
             <p className="text-[9.5px] leading-snug text-sky-100/70">{SKILLS[s.id].desc}</p>
           </div>
         ))}
+        {owned ? (
+          <div className="rounded-md border border-stone-700 bg-black/35 p-1.5">
+            <p className="text-[9.5px] font-bold text-ash">외형 (색만 바뀌어요 · 능력치 없음)</p>
+            <div className="mt-1 flex flex-wrap gap-1">
+              <button
+                type="button"
+                onClick={() => st.setSkin(id, undefined)}
+                className={cx("rounded border px-1.5 py-0.5 text-[10px] font-bold", !st.lordSkin[id] ? "border-amber-300 bg-amber-900/60 text-amber-100" : "border-stone-600 text-bone/80")}
+              >
+                기본
+              </button>
+              {LORD_SKINS.map((k) => {
+                const has = st.ownedSkins.includes(`${id}:${k.id}`);
+                const on = st.lordSkin[id] === k.id;
+                return (
+                  <button
+                    key={k.id}
+                    type="button"
+                    onClick={() => {
+                      if (has) return st.setSkin(id, k.id);
+                      const r = st.buySkin(id, k.id);
+                      if (r.ok) {
+                        playSfx("UNLOCK");
+                        toast(`${l.name} · ${k.name} 외형!`);
+                      } else if (r.reason === "GOLD") toast("골드가 부족해요");
+                    }}
+                    className={cx("flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-bold", on ? "border-amber-300 bg-amber-900/60 text-amber-100" : "border-stone-600 text-bone/80")}
+                  >
+                    <span className="size-2.5 rounded-full bg-amber-500" style={{ filter: k.filter }} />
+                    {k.name}
+                    {has ? null : <span className="font-mono text-amber-300/80">{fmt(k.price)}G</span>}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
         <p className="text-[9.5px] leading-snug text-ash">전투 중 마력으로 Ⅰ→Ⅳ 강화 (Ⅱ·Ⅲ·Ⅳ 마력 {(Object.values(LORD_TIER_COST) as number[]).map((c) => Math.round((c * l.tierCostMul) / 5) * 5).join(" · ")}) · 쓰러지면 60초 뒤 부활 (단계 유지) · 싸우지 않으면 체력 회복</p>
       </div>
       <div className="mt-1.5">
         {owned ? (
-          <GameButton variant={active ? "secondary" : "primary"} className="h-9 w-full text-[12.5px]" disabled={active} onClick={() => st.setLord(id)}>
+          <GameButton variant={active ? "secondary" : "primary"} className="h-9 w-full text-[12.5px]" disabled={active} onClick={() => {
+              if (st.setLord(id)) toast(`${l.name} 「${LORD_BARKS[id].pick}」`);
+            }}>
             {active ? "출전 중" : "출전시키기"}
           </GameButton>
         ) : open ? (
