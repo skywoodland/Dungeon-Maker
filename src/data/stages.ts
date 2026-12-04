@@ -1,5 +1,5 @@
 /**
- * v4 스테이지 20 x 2 난이도 · 웨이브 10개 (SPEC §2, §10.4 파티, §10.5)
+ * v4 스테이지 20 x 2 난이도 · 웨이브 10개 (튜토리얼 1-1은 5개, 1-2는 7개) (SPEC §2, §10.4 파티, §10.5)
  *
  * 웨이브는 스테이지 번호로 시드를 고정한 생성기로 만든다 (같은 스테이지 = 항상 같은 웨이브).
  * - 위협도(현상금 합) W(i) = 기준(S) x (1 + 0.32 x (i-1)), 4 · 7웨이브 고비 x1.25, 10웨이브 최종 x1.4
@@ -7,7 +7,7 @@
  */
 
 import type { ChapterId, Difficulty, EnemyId, SpawnGroup, StageDef, StageKey, StoryCard, WaveDef } from "../types/game";
-import { CHAPTER_BOSS, CHAPTER_ECONOMY, ENEMIES, LIVES, STAGES_PER_CHAPTER, STAGE_COUNT, WAVES_PER_STAGE, enemyMultiplier } from "./balance";
+import { CHAPTER_BOSS, CHAPTER_ECONOMY, ENEMIES, LIVES, STAGES_PER_CHAPTER, STAGE_COUNT, CHAPTER_CROWD, enemyMultiplier, waveCountFor } from "./balance";
 import { MAPS, mulberry32 } from "./maps";
 
 export const stageKey = (difficulty: Difficulty, index: number): StageKey => `${difficulty}-${index}`;
@@ -98,14 +98,14 @@ export const STAGE_TUNE: Record<number, number> = {
   1: 1,
   2: 1.4,
   3: 1.1,
-  4: 1.5,
-  5: 1.5,
-  6: 1.35,
+  4: 1.2,
+  5: 0.9,
+  6: 1.05,
   7: 1.5,
-  8: 1.7,
-  9: 0.9,
-  10: 1.05,
-  11: 0.6,
+  8: 1.05,
+  9: 0.75,
+  10: 0.6,
+  11: 0.9,
   12: 0.75,
   13: 0.45,
   14: 0.45,
@@ -118,13 +118,13 @@ export const STAGE_TUNE: Record<number, number> = {
 };
 
 function budgetBase(S: number): number {
-  return 36 * Math.pow(1.07, S - 1) * (STAGE_TUNE[S] ?? 1);
+  return 36 * Math.pow(1.07, S - 1) * (STAGE_TUNE[S] ?? 1) * (CHAPTER_CROWD[chapterOf(S)] ?? 1);
 }
 
 function waveBudget(S: number, i: number): number {
   let b = budgetBase(S) * (1 + 0.32 * (i - 1));
   if (i === 4 || i === 7) b *= 1.25;
-  if (i === 10) b *= 1.4;
+  if (i === waveCountFor(S)) b *= 1.4;
   if (S === 1) b *= 0.85;
   return b;
 }
@@ -166,8 +166,9 @@ function buildWaves(S: number): WaveDef[] {
   const isBossStage = floorOf(S) === STAGES_PER_CHAPTER;
   const waves: WaveDef[] = [];
 
-  for (let i = 1; i <= WAVES_PER_STAGE; i++) {
-    const tag: WaveDef["tag"] = isBossStage && i === WAVES_PER_STAGE ? "BOSS" : i === WAVES_PER_STAGE ? "FINAL" : i === 4 || i === 7 ? "CRISIS" : undefined;
+  const nWaves = waveCountFor(S);
+  for (let i = 1; i <= nWaves; i++) {
+    const tag: WaveDef["tag"] = isBossStage && i === nWaves ? "BOSS" : i === nWaves ? "FINAL" : i === 4 || i === 7 ? "CRISIS" : undefined;
     // 입구 선택: 초반엔 하나, 웨이브가 진행될수록 여러 입구
     const nSpawns = Math.min(spawns.length, i <= 2 ? 1 : i <= 5 ? Math.min(2, spawns.length) : spawns.length);
     const offset = (i - 1) % spawns.length;
@@ -236,8 +237,8 @@ function buildWaves(S: number): WaveDef[] {
     const shareSum = shares.reduce((a, b) => a + b, 0);
     let start = 0;
     chosen.forEach((id, k) => {
-      // 비행 적은 웨이브 위협도의 30%까지만
-      const share = ENEMIES[id].flying ? Math.min(shares[k] / shareSum, 0.3) : shares[k] / shareSum;
+      // 비행 적은 웨이브 위협도의 30%까지만 (머릿수 배율 챕터에서도 비행 적 수는 늘리지 않는다)
+      const share = ENEMIES[id].flying ? Math.min(shares[k] / shareSum, 0.3 / (CHAPTER_CROWD[chapterOf(S)] ?? 1)) : shares[k] / shareSum;
       const count = Math.max(2, Math.round((budget * share) / ENEMIES[id].bounty));
       // 같은 종류를 입구별로 나눠 보낸다
       const split = Math.min(waveSpawns.length, count >= 6 ? waveSpawns.length : 1);
@@ -313,6 +314,7 @@ function makeStage(difficulty: Difficulty, S: number): StageDef {
     isBoss: floor === STAGES_PER_CHAPTER,
     enemyHpMul: mul.hp,
     enemyAtkMul: mul.atk,
+    crowd: CHAPTER_CROWD[chapter] ?? 1,
     waves,
     startMana: Math.round(eco.startMana * (difficulty === "HEROIC" ? 0.85 : 1)),
     commandCap: eco.command,

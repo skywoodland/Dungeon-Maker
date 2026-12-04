@@ -7,7 +7,7 @@
  * 결과: 승패 · 남은 생명 · 판 길이(1x 분) · 골드 · 처치 · 보조 코어 손실
  */
 
-import { LORDS, MONSTERS, MONSTER_IDS, TRAPS, TRAP_IDS, WAVES_PER_STAGE } from "../src/data/balance";
+import { LORDS, MONSTERS, MONSTER_IDS, TRAPS, TRAP_IDS, waveCountFor } from "../src/data/balance";
 import { nearestPathPoint } from "../src/data/maps";
 import { computeReward } from "../src/data/rewards";
 import { getStage } from "../src/data/stages";
@@ -275,7 +275,7 @@ if (isMain) {
           r.victory ? "WIN " : "LOSE",
           String(r.lives).padStart(2),
           r.minutes.toFixed(1),
-          `${r.waves}/${WAVES_PER_STAGE}`,
+          `${r.waves}/${waveCountFor(S)}`,
           String(r.calls).padStart(2),
           String(r.gold).padStart(5),
           r.stars,

@@ -37,6 +37,10 @@ export const CHAPTER_COUNT = 5;
 export const STAGES_PER_CHAPTER = 4;
 export const STAGE_COUNT = CHAPTER_COUNT * STAGES_PER_CHAPTER;
 export const WAVES_PER_STAGE = 10;
+/** 스테이지별 웨이브 수 — 튜토리얼 1-1은 5개, 1-2는 7개, 나머지 10개 (SPEC_V4 §2.4) */
+export function waveCountFor(S: number): number {
+  return S === 1 ? 5 : S === 2 ? 7 : WAVES_PER_STAGE;
+}
 export const DECK_MAX = 8;
 
 export const CHAPTER_NAMES: Record<ChapterId, string> = {
@@ -79,7 +83,8 @@ export const EARLY_CALL_MANA_PER_SEC = 1.5;
 export const EARLY_CALL_GOLD_STEP = 0.03;
 export const EARLY_CALL_GOLD_CAP = 0.3;
 
-export const LIVES = { NORMAL: 20, HEROIC: 10 } as const;
+/** 메인 코어 생명 (v4.2: 20 → 10). 보스는 생명과 상관없이 통과하면 즉시 패배 */
+export const LIVES = { NORMAL: 10, HEROIC: 5 } as const;
 
 /** 단계별 스탯 배율 · 강화 비용 배율 (기본 비용 대비) — SPEC §5.3 */
 export const TIER_STAT: Record<Tier, number> = { 1: 1, 2: 1.5, 3: 2.2, 4: 3.1 };
@@ -110,6 +115,9 @@ export const SKILL_AIM_SLOWMO = 0.3;
 
 export const ENEMY_GROWTH = 1.06;
 
+/** 챕터별 머릿수 배율 (v4.2) — 3·4장은 더 많이, 대신 한 명은 약하게 (일반 모험가 HP·ATK·현상금 / 배율) */
+export const CHAPTER_CROWD: Partial<Record<ChapterId, number>> = { 3: 1.7, 4: 1.8 };
+
 /** 파티 (SPEC_V4 §10.4) — 파티원이 붙어 있으면 받는 피해 감소 */
 export const PARTY_DR = 0.1;
 /** 현상금 사냥꾼: 군주 감지 · 추격 포기 거리 */
@@ -132,7 +140,7 @@ export const STAR_GOLD_PER_S = 60;
 export const DEFEAT_GOLD_RATIO = 0.25;
 
 /** ★ 기준 남은 생명 — SPEC §5.7 */
-export const STAR_LIVES: Record<Difficulty, [number, number]> = { NORMAL: [10, 18], HEROIC: [5, 9] };
+export const STAR_LIVES: Record<Difficulty, [number, number]> = { NORMAL: [5, 9], HEROIC: [2, 4] };
 
 /* ------------------------------------------------------------------ */
 /* 상태이상 (SPEC §5.8)                                                  */
@@ -1000,23 +1008,23 @@ export const CHAPTER_BOSS: Record<ChapterId, EnemyId> = {
 
 /** 이 일반 스테이지 번호를 클리어하면 열리는 기능 */
 export const FEATURE_UNLOCK = {
-  LORD_MOVE: 1,
+  LORD_MOVE: 0,
   LORD_SKILL: 1,
   SUBCORE_REBUILD: 1,
-  EARLY_CALL: 2,
-  RALLY: 2,
-  TRAP_DELAY: 2,
+  EARLY_CALL: 0,
+  RALLY: 1,
+  TRAP_DELAY: 1,
 } as const;
 
 export type Feature = keyof typeof FEATURE_UNLOCK;
 
 export const FEATURE_TEXT: Record<Feature, string> = {
-  LORD_MOVE: "1-2 개방",
+  LORD_MOVE: "1-1 개방",
   LORD_SKILL: "1-2 개방",
   SUBCORE_REBUILD: "1-2 개방",
-  EARLY_CALL: "1-3 개방",
-  RALLY: "1-3 개방",
-  TRAP_DELAY: "1-3 개방",
+  EARLY_CALL: "1-1 개방",
+  RALLY: "1-2 개방",
+  TRAP_DELAY: "1-2 개방",
 };
 
 /* ------------------------------------------------------------------ */

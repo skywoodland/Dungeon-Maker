@@ -6,7 +6,7 @@
  * - 화면 공간: 입구 해골(화면 밖이면 가장자리 화살표), 조준 원, 배치 미리보기.
  */
 
-import { MONSTERS, TRAPS, WAVES_PER_STAGE } from "@/data/balance";
+import { MONSTERS, TRAPS } from "@/data/balance";
 import { mulberry32 } from "@/data/maps";
 import {
   canCallWave,
@@ -277,7 +277,7 @@ const HUD_TOP = 38;
 const HUD_BOTTOM = 86;
 
 export function skullMarkers(s: BattleState, cam: Camera): SkullMarker[] {
-  if (s.waveIdx >= WAVES_PER_STAGE || s.outcome) return [];
+  if (s.waveIdx >= s.stage.waves.length || s.outcome) return [];
   const next = new Set(nextWaveSpawns(s));
   return s.map.spawns
     .filter((sp) => next.has(sp.id))

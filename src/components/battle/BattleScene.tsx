@@ -280,15 +280,16 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
               .slice(0, 4)
               .map(([id, n]) => `${ENEMIES[id as keyof typeof ENEMIES].name} ${n}`)
               .join(" · ");
-            pushBanner({ title: `웨이브 ${e.wave} / 10${e.early ? " · 조기 호출" : ""}`, sub: e.bonus ? `${sub}  ◆+${e.bonus}` : sub, tone: w?.tag === "BOSS" ? "boss" : "wave" });
+            pushBanner({ title: `웨이브 ${e.wave} / ${s.stage.waves.length}${e.early ? " · 조기 호출" : ""}`, sub: e.bonus ? `${sub}  ◆+${e.bonus}` : sub, tone: w?.tag === "BOSS" ? "boss" : "wave" });
             setSkullSel(null);
+            if (e.wave === 1 && s.cfg.features.lordMove) queueGuide("b-lord-move");
             if (e.wave === 2 && s.cfg.features.earlyCall) queueGuide("b-greed");
             break;
           }
           case "LEAK":
             showToast(
               <span className="text-red-200">
-                {e.name} 통과 — 생명 -{e.lives}
+                {e.boss ? `${e.name} 통과 — 즉시 패배` : `${e.name} 통과 — 생명 -${e.lives}`}
               </span>,
             );
             break;
@@ -1081,7 +1082,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
         </div>
         <div className="mx-auto flex flex-col items-center leading-tight">
           <span className="text-[12.5px] font-extrabold text-bone [text-shadow:0_1px_3px_black]">
-            {prep ? "준비 시간" : `웨이브 ${s.waveIdx} / 10`}
+            {prep ? "준비 시간" : `웨이브 ${s.waveIdx} / ${s.stage.waves.length}`}
             {next !== null ? <span className="ml-1.5 font-mono text-amber-200">· 다음 {Math.ceil(next)}s</span> : null}
           </span>
           <span className="text-[9.5px] text-ash [text-shadow:0_1px_2px_black]">

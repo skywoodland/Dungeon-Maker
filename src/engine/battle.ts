@@ -49,7 +49,6 @@ import {
   TIER_STAT,
   TRAPS,
   TURRET_REBUILD_SEC,
-  WAVES_PER_STAGE,
   WAVE_CLEARED_GAP_SEC,
   WAVE_GAP_SEC,
   PARTY_DR,
@@ -276,7 +275,7 @@ export interface Fx {
 
 export type BattleEvent =
   | { kind: "WAVE_START"; wave: number; early: boolean; bonus: number }
-  | { kind: "LEAK"; name: string; lives: number }
+  | { kind: "LEAK"; name: string; lives: number; boss?: boolean }
   | { kind: "SUBCORE_HIT"; id: string }
   | { kind: "SUBCORE_LOST"; id: string }
   | { kind: "SUBCORE_REBUILT"; id: string }
@@ -1143,13 +1142,13 @@ function startWave(s: BattleState, early: boolean, bonus: number) {
     }
   }
   s.queue.sort((a, b) => a.at - b.at);
-  s.nextWaveAt = s.waveIdx < WAVES_PER_STAGE ? s.time + w.duration + WAVE_GAP_SEC : Infinity;
+  s.nextWaveAt = s.waveIdx < s.stage.waves.length ? s.time + w.duration + WAVE_GAP_SEC : Infinity;
   s.events.push({ kind: "WAVE_START", wave: idx + 1, early, bonus });
   sound(s, "WAVE");
 }
 
 export function canCallWave(s: BattleState): boolean {
-  if (s.outcome || s.waveIdx >= WAVES_PER_STAGE) return false;
+  if (s.outcome || s.waveIdx >= s.stage.waves.length) return false;
   if (s.waveIdx === 0) return true;
   if (!s.cfg.features.earlyCall) return false;
   // 현재 웨이브가 80% 출현한 뒤부터 (SPEC §5.4) — 남은 20%와 다음 웨이브가 겹친다
@@ -1186,7 +1185,7 @@ export function nextWaveSpawns(s: BattleState): string[] {
 }
 
 export function nextWaveIn(s: BattleState): number | null {
-  if (s.waveIdx >= WAVES_PER_STAGE) return null;
+  if (s.waveIdx >= s.stage.waves.length) return null;
   return Math.max(0, s.nextWaveAt - s.time);
 }
 
@@ -1198,9 +1197,11 @@ function spawnEnemy(s: BattleState, id: EnemyId, routeIdx: number, dist = 0, hpR
   const isBoss = def.cls === "BOSS";
   const hpMul = isBoss ? s.stage.factor * (s.stage.difficulty === "HEROIC" ? 1.5 : 1) : s.stage.enemyHpMul;
   const atkMul = isBoss ? s.stage.factor : s.stage.enemyAtkMul;
-  u.maxHp = Math.round(def.hp * hpMul);
+  // 3·4장 머릿수 배율: 일반 모험가 한 명은 약하게 (SPEC_V4 §10.5)
+  const crowd = def.cls === "BASIC" ? s.stage.crowd : 1;
+  u.maxHp = Math.round((def.hp * hpMul) / crowd);
   u.hp = Math.round(u.maxHp * hpRatio);
-  u.atk = def.atk * atkMul;
+  u.atk = (def.atk * atkMul) / crowd;
   u.aspd = def.aspd;
   u.range = def.range;
   u.detect = Math.max(def.range, 40);
@@ -1219,7 +1220,7 @@ function spawnEnemy(s: BattleState, id: EnemyId, routeIdx: number, dist = 0, hpR
   u.nextSub = r.subCores.findIndex((c) => c.at > dist);
   if (u.nextSub < 0) u.nextSub = r.subCores.length;
   u.state = "MARCH";
-  u.bounty = def.bounty;
+  u.bounty = def.bounty / crowd;
   u.lives = def.lives;
   u.evasion = def.evasion ?? 0;
   u.isBoss = isBoss;
@@ -2109,7 +2110,7 @@ function updateEnemy(s: BattleState, u: Unit, dt: number) {
       u.healCd -= dt;
       if (u.healCd <= 0) {
         u.healCd = def.heal.every;
-        const amount = def.heal.amount * s.stage.enemyAtkMul;
+        const amount = (def.heal.amount * s.stage.enemyAtkMul) / (def.cls === "BASIC" ? s.stage.crowd : 1);
         let healedAny = false;
         if (def.heal.radius >= 140) {
           for (const e of s.units)
@@ -2324,10 +2325,11 @@ function updateEnemy(s: BattleState, u: Unit, dt: number) {
 
   if (u.dist >= r.length) {
     // 메인 코어 도달
+    // 보스는 생명과 상관없이 즉시 패배
     const lost = u.isBoss ? s.lives : u.lives;
     s.lives = Math.max(0, s.lives - lost);
     s.stats.leaks++;
-    s.events.push({ kind: "LEAK", name: u.name, lives: lost });
+    s.events.push({ kind: "LEAK", name: u.name, lives: lost, boss: u.isBoss });
     sound(s, "LEAK");
     s.shake = Math.max(s.shake, 0.25);
     u.dead = true;
@@ -2687,7 +2689,7 @@ export function stepBattle(s: BattleState, dt: number) {
   }
 
   // 웨이브
-  if (s.time >= s.nextWaveAt && s.waveIdx < WAVES_PER_STAGE) startWave(s, false, 0);
+  if (s.time >= s.nextWaveAt && s.waveIdx < s.stage.waves.length) startWave(s, false, 0);
   while (s.queue.length && s.queue[0].at <= s.time) {
     const t = s.queue.shift()!;
     if (t.party === undefined) {
@@ -2703,7 +2705,7 @@ export function stepBattle(s: BattleState, dt: number) {
     s.parties.set(t.party, list);
   }
   // 현재 웨이브를 다 처리하면 대기 단축
-  if (s.waveIdx > 0 && s.waveIdx < WAVES_PER_STAGE && s.queue.length === 0 && enemiesAlive(s) === 0 && s.nextWaveAt - s.time > WAVE_CLEARED_GAP_SEC) {
+  if (s.waveIdx > 0 && s.waveIdx < s.stage.waves.length && s.queue.length === 0 && enemiesAlive(s) === 0 && s.nextWaveAt - s.time > WAVE_CLEARED_GAP_SEC) {
     s.nextWaveAt = s.time + WAVE_CLEARED_GAP_SEC;
   }
 
@@ -2728,7 +2730,7 @@ export function stepBattle(s: BattleState, dt: number) {
     s.outcome = "DEFEAT";
     s.events.push({ kind: "END", outcome: "DEFEAT" });
     sound(s, "DEFEAT");
-  } else if (s.waveIdx >= WAVES_PER_STAGE && s.queue.length === 0 && enemiesAlive(s) === 0) {
+  } else if (s.waveIdx >= s.stage.waves.length && s.queue.length === 0 && enemiesAlive(s) === 0) {
     s.outcome = "VICTORY";
     s.events.push({ kind: "END", outcome: "VICTORY" });
     sound(s, "VICTORY");
@@ -2742,7 +2744,7 @@ export function drainEvents(s: BattleState): BattleEvent[] {
 }
 
 export function wavesCleared(s: BattleState): number {
-  if (s.outcome === "VICTORY") return WAVES_PER_STAGE;
+  if (s.outcome === "VICTORY") return s.stage.waves.length;
   // 시작한 웨이브 중 적이 남지 않은 웨이브 수 (근사: 시작 수 - 1)
   return Math.max(0, s.waveIdx - 1);
 }
