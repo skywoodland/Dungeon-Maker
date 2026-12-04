@@ -318,7 +318,7 @@ export type TrapId =
  * - TURRET: HP 보유, 파괴 가능, 반복 공격
  * - AMBUSH: 1회 발동 후 소멸
  * - INSTALL: 1회성 특수 기믹
- * 모든 함정은 전투 후 영구 보존·자동 복구된다.
+ * 1회성 함정(AMBUSH/INSTALL)은 자동 복구되지 않는다 — 유물 '재조립 톱니'로만 매복 함정을 재설치.
  */
 export type TrapCategory = "TURRET" | "AMBUSH" | "INSTALL";
 

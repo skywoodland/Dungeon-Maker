@@ -18,8 +18,8 @@ export const TRAP_CATEGORY_LABEL: Record<TrapCategory, string> = {
 
 export const TRAP_CATEGORY_DESC: Record<TrapCategory, string> = {
   TURRET: "HP 보유 · 파괴 가능 · 반복 공격",
-  AMBUSH: "1회 발동 후 소멸 · 다음 전투 자동 복구",
-  INSTALL: "1회성 특수 기믹 · 다음 전투 자동 복구",
+  AMBUSH: "1회 발동 후 소멸 · 유물(재조립 톱니)로만 복구",
+  INSTALL: "1회성 특수 기믹 · 발동 후 소멸",
 };
 
 export function stageLabel(difficulty: "NORMAL" | "ADVANCED", index: number): string {

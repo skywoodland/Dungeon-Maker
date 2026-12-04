@@ -1894,7 +1894,7 @@ function PlacementTipPanel({ item, dragging, onClose }: { item: DockItem; draggi
   return (
     <div
       className={cx(
-        "absolute bottom-1.5 left-1.5 z-10 w-[372px] animate-pop-in rounded-lg border border-sky-400/60 bg-black/90 p-2 shadow-[0_0_16px_rgb(56_189_248/0.25)] transition-opacity",
+        "absolute bottom-1.5 left-1.5 z-10 w-[372px] animate-pop-in rounded-lg border border-sky-400/60 bg-black/90 px-2 py-1.5 shadow-[0_0_16px_rgb(56_189_248/0.25)] transition-opacity",
         // 끌어 놓는 동안에는 맵을 가리지 않도록 흐리게 + 터치 통과
         // (pop-in 애니메이션의 fill 이 opacity 를 덮어쓰므로 끌어 놓는 동안엔 애니메이션 해제)
         dragging && "pointer-events-none animate-none opacity-25",
@@ -1905,11 +1905,12 @@ function PlacementTipPanel({ item, dragging, onClose }: { item: DockItem; draggi
         <span className="text-[12.5px] font-black text-bone">{item.spec.name}</span>
         <span className="rounded border border-stone-600 bg-stone-900 px-1 text-[9.5px] font-bold text-stone-300">{GROUP_LABEL[item.spec.group]}</span>
         <span className="rounded border border-stone-600 bg-stone-900 px-1 text-[9.5px] font-bold text-stone-300">{ZONE_LABEL[item.spec.zone]} 배치</span>
-        <span className="ml-auto flex items-center gap-0.5 text-[9.5px] font-bold text-sky-300">
-          <Lightbulb className="size-3" /> 배치 도움말
-        </span>
+        <Lightbulb className="size-3 shrink-0 text-sky-300" aria-label="배치 도움말" />
+        <GameButton variant="primary" className="ml-auto h-6 w-14 shrink-0 text-[11px]" onClick={onClose}>
+          확인
+        </GameButton>
       </div>
-      <p className="mt-1 text-[10.5px] leading-snug text-bone">{tip.role}</p>
+      <p className="mt-0.5 text-[10.5px] leading-snug text-bone">{tip.role}</p>
       <p className="mt-0.5 flex gap-1 text-[10.5px] leading-snug text-amber-100">
         <MapPin className="mt-px size-3 shrink-0 text-amber-300" />
         <span>
@@ -1917,12 +1918,6 @@ function PlacementTipPanel({ item, dragging, onClose }: { item: DockItem; draggi
         </span>
       </p>
       {tip.note ? <p className="mt-0.5 text-[10px] leading-snug text-stone-400">※ {tip.note}</p> : null}
-      <div className="mt-1.5 flex items-center gap-1.5">
-        <span className="min-w-0 flex-1 text-[10px] leading-tight text-stone-400">카드를 탭한 뒤 위쪽 [도움말]로 다시 볼 수 있어요</span>
-        <GameButton variant="primary" className="h-8 w-24 text-[11px]" onClick={onClose}>
-          확인
-        </GameButton>
-      </div>
     </div>
   );
 }
@@ -2333,7 +2328,7 @@ function EntityPopup({
       [ref.id === "poison-gas" ? "ATK/s" : "ATK", fmt(s.atk)],
       ...(s.aspd !== undefined ? ([["AS", s.aspd.toFixed(1)]] as [string, string][]) : []),
     ];
-    tag = d.singleUse ? "1회성 · 자동 복구" : "터렛 · 파괴 가능";
+    tag = d.category === "AMBUSH" ? "1회성 · 유물로만 복구" : d.singleUse ? "1회성 · 발동 후 소멸" : "터렛 · 파괴 가능";
     desc = d.description;
   } else {
     const d = ALLY_BOSSES[ref.id];
