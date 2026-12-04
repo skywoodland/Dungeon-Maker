@@ -1335,7 +1335,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
   return (
     <div className="absolute inset-0 flex flex-col overflow-hidden bg-abyss">
       {/* ── 상단 38px (한 줄) ── */}
-      <header className="relative z-20 h-[38px] shrink-0 overflow-hidden border-b border-amber-900/40 bg-gradient-to-b from-black/90 to-black/50">
+      <header className="relative z-20 h-[38px] shrink-0 border-b border-amber-900/40 bg-gradient-to-b from-black/90 to-black/50">
         <div
           className={cx(
             "absolute inset-0 flex items-center gap-1.5 px-2 transition-[transform,opacity] duration-300 ease-out",
@@ -1343,13 +1343,13 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
           )}
         >
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
-          <GameButton className="h-8 w-9 shrink-0 px-0" aria-label="스테이지 선택" onClick={() => changeScene("STAGE_SELECT")} disabled={!deploying}>
+          <GameButton className="touch-hit-down h-8 w-9 shrink-0 px-0" aria-label="스테이지 선택" onClick={() => changeScene("STAGE_SELECT")} disabled={!deploying}>
             <ChevronLeft className="size-4" />
           </GameButton>
-          <GameButton className="h-8 shrink-0 px-2 text-[11px]" onClick={() => changeScene("BARRACKS")} disabled={!deploying}>
+          <GameButton className="touch-hit-down h-8 shrink-0 px-2 text-[11px]" onClick={() => changeScene("BARRACKS")} disabled={!deploying}>
             <Hammer className="size-3.5" /> 강화
           </GameButton>
-          <GameButton className="h-8 shrink-0 px-2 text-[11px]" onClick={() => useGameStore.getState().openOverlay("ARMORY")} disabled={!deploying}>
+          <GameButton className="touch-hit-down h-8 shrink-0 px-2 text-[11px]" onClick={() => useGameStore.getState().openOverlay("ARMORY")} disabled={!deploying}>
             <Sparkles className="size-3.5" /> 장비
             {equippedRelics.length + equippedSkills.length > 0 ? (
               <span className="font-mono text-[9.5px] text-violet-200">{equippedRelics.length + equippedSkills.length}</span>
@@ -1366,7 +1366,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
             </span>
           ) : null}
         </div>
-        <div className="flex shrink-0 items-center gap-1 overflow-hidden">
+        <div className="flex shrink-0 items-center gap-1">
           <span className="shrink-0 text-[9.5px] font-bold text-ash">남은 쿼터</span>
           {quotaGroups.map((g) => (
             <button
@@ -1374,7 +1374,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
               key={g}
               onClick={() => scrollDockTo(g)}
               className={cx(
-                "touch-hit-y shrink-0 rounded border px-1.5 py-1 font-mono text-[10px] font-bold tabular-nums active:scale-95",
+                "touch-hit-y touch-hit-down shrink-0 rounded border px-1.5 py-1 font-mono text-[10px] font-bold tabular-nums active:scale-95",
                 GROUP_CHIP[g],
                 remaining(g) === 0 && "opacity-45",
               )}
@@ -1383,7 +1383,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
             </button>
           ))}
         </div>
-        <GameButton className="h-8 shrink-0 px-2 text-[11px]" onClick={() => setShowWaves(true)} disabled={!deploying}>
+        <GameButton className="touch-hit-down h-8 shrink-0 px-2 text-[11px]" onClick={() => setShowWaves(true)} disabled={!deploying}>
           <ListOrdered className="size-3.5" /> 웨이브 {stage.waves.length}
         </GameButton>
         </div>
@@ -1683,7 +1683,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
             // 배치 화면에 들어올 때마다(재도전 포함) 3번 깜빡여 눈에 띄게
             style={{ animationIterationCount: 3 }}
             className={cx(
-              "absolute top-2 left-2 z-10 flex h-8 animate-pulse-glow items-center gap-1 rounded-lg border border-red-400/70 bg-red-950/85 px-2.5 text-[11.5px] font-black text-red-100 shadow-[0_2px_10px_rgb(0_0_0/0.6)] transition-opacity active:scale-95",
+              "absolute top-3.5 left-2 z-10 flex h-8 animate-pulse-glow items-center gap-1 rounded-lg border border-red-400/70 bg-red-950/85 px-2.5 text-[11.5px] font-black text-red-100 shadow-[0_2px_10px_rgb(0_0_0/0.6)] transition-opacity active:scale-95",
               dragUi && "pointer-events-none opacity-0",
             )}
           >
@@ -1969,7 +1969,7 @@ function BattleHudBar({
         </div>
         <span className={cx("min-w-0 shrink-0 truncate text-[11px] font-extrabold", advanced ? "text-red-300" : "text-amber-200")}>{stageLabel}</span>
         <CoreBar ratio={ratio} hud={hud} />
-        <div className="flex shrink-0 overflow-hidden rounded-md border border-stone-600/70">
+        <div className="flex shrink-0 rounded-md border border-stone-600/70">
           {SPEEDS.map((v) => (
             <button
               key={v}
@@ -1981,7 +1981,7 @@ function BattleHudBar({
               onPointerDown={() => onSpeed(v)}
               onClick={() => onSpeed(v)}
               className={cx(
-                "touch-hit-y h-8 w-10 font-mono text-[12.5px] font-black",
+                "touch-hit-y touch-hit-down h-8 w-10 font-mono first:rounded-l-[5px] last:rounded-r-[5px] text-[12.5px] font-black",
                 v === speed ? "bg-amber-500 text-amber-950" : "bg-stone-900 text-stone-300 active:bg-stone-800",
               )}
             >
@@ -1995,7 +1995,7 @@ function BattleHudBar({
           disabled={disabled}
           onClick={onPause}
           className={cx(
-            "touch-hit-y flex h-8 w-10 shrink-0 items-center justify-center rounded-md border",
+            "touch-hit-y touch-hit-down flex h-8 w-10 shrink-0 items-center justify-center rounded-md border",
             paused ? "border-amber-300 bg-amber-500 text-amber-950" : "border-stone-600/70 bg-stone-900 text-bone active:bg-stone-800",
           )}
         >
@@ -2007,7 +2007,7 @@ function BattleHudBar({
           disabled={disabled}
           onClick={onQuit}
           // 일시정지와 떨어뜨려 잘못 누르지 않게 (구분선 + 간격)
-          className="touch-hit-y ml-2.5 flex size-8 shrink-0 items-center justify-center rounded-md border border-red-500/60 bg-red-950/80 text-red-200 before:absolute before:top-1 before:bottom-1 before:-left-[7px] before:w-px before:bg-stone-600/70 active:bg-red-900"
+          className="touch-hit-y touch-hit-down ml-2.5 flex size-8 shrink-0 items-center justify-center rounded-md border border-red-500/60 bg-red-950/80 text-red-200 before:absolute before:top-1 before:bottom-1 before:-left-[7px] before:w-px before:bg-stone-600/70 active:bg-red-900"
         >
           <Flag className="size-3.5" />
         </button>
@@ -2211,6 +2211,7 @@ function DockCard({
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerCancel}
       onContextMenu={(e) => e.preventDefault()}
+      data-raw-pointer
       style={{ touchAction: "pan-x" }}
       className={cx(
         // 누르는 즉시 눌림 반응 (축소 + 밝게) — 드래그·탭 판정 전에도 손끝 반응

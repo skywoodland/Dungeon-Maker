@@ -6,7 +6,14 @@
  */
 
 import { BookOpen, ChevronLeft, Coins, Gem, Maximize, Minimize, Settings } from "lucide-react";
-import { useCallback, useRef, useState, useSyncExternalStore, type ButtonHTMLAttributes, type ReactNode } from "react";
+import {
+  useCallback,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ButtonHTMLAttributes,
+  type ReactNode,
+} from "react";
 
 import { canFullscreen, isFullscreen, isStandalone, subscribeFullscreen, toggleFullscreen } from "@/engine/pwa";
 import { playSfx } from "@/engine/sound";
@@ -99,6 +106,7 @@ export function GameButton({
     <button
       type="button"
       disabled={disabled}
+      {...rest}
       onPointerDown={(e) => {
         if (!silent && !disabled) tapFeedback();
         onPointerDown?.(e);
@@ -109,7 +117,6 @@ export function GameButton({
         disabled && "pointer-events-none opacity-40 grayscale",
         className,
       )}
-      {...rest}
     >
       {children}
     </button>
@@ -127,6 +134,7 @@ export function IconButton({
     <button
       type="button"
       aria-label={label}
+      {...rest}
       onPointerDown={(e) => {
         tapFeedback();
         onPointerDown?.(e);
@@ -135,7 +143,6 @@ export function IconButton({
         "touch-hit flex size-9 items-center justify-center rounded-lg border border-stone-600/50 bg-gradient-to-b from-stone-800 to-stone-950 text-bone/90 shadow-[inset_0_1px_0_rgb(255_255_255/0.08),0_2px_6px_rgb(0_0_0/0.6)] active:scale-95",
         className,
       )}
-      {...rest}
     >
       {children}
     </button>
@@ -189,7 +196,7 @@ export function FullscreenButton() {
   const on = useSyncExternalStore(subscribeFullscreen, isFullscreen, () => false);
   if (!supported) return null;
   return (
-    <IconButton label={on ? "전체 화면 끄기" : "전체 화면"} onClick={() => void toggleFullscreen()}>
+    <IconButton className="touch-hit-down" label={on ? "전체 화면 끄기" : "전체 화면"} onClick={() => void toggleFullscreen()}>
       {on ? <Minimize className="size-4" /> : <Maximize className="size-4" />}
     </IconButton>
   );
@@ -200,10 +207,10 @@ export function OverlayButtons() {
   return (
     <div className="flex items-center gap-1.5">
       <FullscreenButton />
-      <IconButton label="도감" onClick={() => openOverlay("CODEX")}>
+      <IconButton className="touch-hit-down" label="도감" onClick={() => openOverlay("CODEX")}>
         <BookOpen className="size-4" />
       </IconButton>
-      <IconButton label="설정" onClick={() => openOverlay("SETTINGS")}>
+      <IconButton className="touch-hit-down" label="설정" onClick={() => openOverlay("SETTINGS")}>
         <Settings className="size-4" />
       </IconButton>
     </div>
@@ -215,7 +222,7 @@ export function SceneTopBar({ title, onBack, right }: { title: ReactNode; onBack
   return (
     <div className="relative z-10 flex h-12 shrink-0 items-center gap-2 border-b border-amber-900/30 bg-gradient-to-b from-black/80 to-black/30 px-2.5">
       {onBack ? (
-        <IconButton label="뒤로" onClick={onBack}>
+        <IconButton label="뒤로" onClick={onBack} className="touch-hit-down">
           <ChevronLeft className="size-5" />
         </IconButton>
       ) : null}
@@ -242,30 +249,34 @@ export function Segmented<T extends string>({
 }) {
   return (
     <div className={cx("flex rounded-lg border border-stone-700/70 bg-black/60 p-0.5 shadow-[inset_0_2px_4px_rgb(0_0_0/0.8)]", className)}>
-      {options.map((o) => {
-        const active = o.value === value;
-        return (
-          <button
-            key={o.value}
-            type="button"
-            disabled={o.disabled}
-            onPointerDown={() => {
-              if (!o.disabled && !active) tapFeedback();
-            }}
-            onClick={() => onChange(o.value)}
-            className={cx(
-              "touch-hit-y flex min-h-8 flex-1 items-center justify-center gap-1 rounded-md px-2 py-1.5 text-xs font-bold transition-colors",
-              active
-                ? "bg-gradient-to-b from-amber-600 to-orange-900 text-amber-50 shadow-[inset_0_1px_0_rgb(255_220_160/0.5)]"
-                : "text-ash active:text-bone",
-              o.disabled && "opacity-40",
-            )}
-          >
-            {o.label}
-          </button>
-        );
-      })}
+      {options.map((o) => (
+        <SegmentButton key={o.value} active={o.value === value} disabled={o.disabled} onSelect={() => onChange(o.value)}>
+          {o.label}
+        </SegmentButton>
+      ))}
     </div>
+  );
+}
+
+function SegmentButton({ active, disabled, onSelect, children }: { active: boolean; disabled?: boolean; onSelect: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onPointerDown={() => {
+        if (!disabled && !active) tapFeedback();
+      }}
+      onClick={onSelect}
+      className={cx(
+        "touch-hit-y flex min-h-8 flex-1 items-center justify-center gap-1 rounded-md px-2 py-1.5 text-xs font-bold transition-colors",
+        active
+          ? "bg-gradient-to-b from-amber-600 to-orange-900 text-amber-50 shadow-[inset_0_1px_0_rgb(255_220_160/0.5)]"
+          : "text-ash active:text-bone",
+        disabled && "opacity-40",
+      )}
+    >
+      {children}
+    </button>
   );
 }
 

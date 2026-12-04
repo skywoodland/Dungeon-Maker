@@ -60,6 +60,63 @@ function guardTouchGestures(): () => void {
   };
 }
 
+/** 탭으로 인정하는 손가락 이동 허용치 (화면 px) — 브라우저 click 판정(약 10px)보다 너그럽게 */
+const TAP_SLOP_PX = 18;
+
+/**
+ * 모바일 탭 보정 — 모든 버튼에 적용.
+ * 브라우저의 click 은 손가락이 조금만 미끄러지거나 버튼 밖에서 떼면 조용히 취소돼
+ * 작은 버튼(특히 화면 맨 위)이 "잘 안 눌린다". 터치를 직접 추적해
+ * 누른 버튼 근처(18px 이내)에서 떼면 그 버튼을 확실히 click 하고, 브라우저 click 은 막아 두 번 눌리지 않게 한다.
+ * - 스크롤로 넘어가면(pointercancel) · 많이 움직이면 취소 → 목록 스크롤은 그대로
+ * - 직접 포인터를 처리하는 요소는 data-raw-pointer 로 제외
+ */
+function rescueTaps(): () => void {
+  let press: { id: number; x: number; y: number; el: HTMLElement } | null = null;
+  let fired: { el: HTMLElement; t: number } | null = null;
+  const onDown = (e: PointerEvent) => {
+    press = null;
+    if (e.pointerType === "mouse" || !e.isPrimary) return;
+    const el = e.target instanceof Element ? (e.target.closest("button, [role=button]") as HTMLElement | null) : null;
+    if (!el || el.closest("[data-raw-pointer]") || (el as HTMLButtonElement).disabled) return;
+    press = { id: e.pointerId, x: e.clientX, y: e.clientY, el };
+  };
+  const onMove = (e: PointerEvent) => {
+    if (press && press.id === e.pointerId && Math.hypot(e.clientX - press.x, e.clientY - press.y) > TAP_SLOP_PX) press = null;
+  };
+  const onCancel = (e: PointerEvent) => {
+    if (press?.id === e.pointerId) press = null;
+  };
+  const onUp = (e: PointerEvent) => {
+    const pr = press;
+    if (!pr || pr.id !== e.pointerId) return;
+    press = null;
+    if (Math.hypot(e.clientX - pr.x, e.clientY - pr.y) > TAP_SLOP_PX) return;
+    fired = { el: pr.el, t: performance.now() };
+  };
+  const onTouchEnd = (e: TouchEvent) => {
+    const f = fired;
+    fired = null;
+    if (!f || performance.now() - f.t > 500) return;
+    // 브라우저 click(및 화면이 바뀐 뒤 엉뚱한 곳에 떨어지는 유령 click) 차단 후 직접 실행
+    if (e.cancelable) e.preventDefault();
+    if (f.el.isConnected && !(f.el as HTMLButtonElement).disabled) f.el.click();
+  };
+  const cap = { capture: true } as const;
+  document.addEventListener("pointerdown", onDown, cap);
+  document.addEventListener("pointermove", onMove, cap);
+  document.addEventListener("pointercancel", onCancel, cap);
+  document.addEventListener("pointerup", onUp, cap);
+  document.addEventListener("touchend", onTouchEnd, { capture: true, passive: false });
+  return () => {
+    document.removeEventListener("pointerdown", onDown, cap);
+    document.removeEventListener("pointermove", onMove, cap);
+    document.removeEventListener("pointercancel", onCancel, cap);
+    document.removeEventListener("pointerup", onUp, cap);
+    document.removeEventListener("touchend", onTouchEnd, cap);
+  };
+}
+
 /** 씬별 배경음 — 배치·전투는 같은 곡을 이어서 재생 */
 const SCENE_BGM: Record<Scene, BgmTrack | null> = {
   LOADING: null,
@@ -88,6 +145,7 @@ export function GameViewport({ children }: { children: ReactNode }) {
   useEffect(() => initSound(), []);
   useEffect(() => syncSoundSettings({ muted, sfxVolume }), [muted, sfxVolume]);
   useEffect(() => guardTouchGestures(), []);
+  useEffect(() => rescueTaps(), []);
   useEffect(() => initBgm(), []);
   useEffect(() => initPwa(), []);
   useEffect(() => autoFullscreenOnFirstTouch(), []);
