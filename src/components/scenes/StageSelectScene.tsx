@@ -8,6 +8,7 @@ import {
   DUNGEON_CORE_HP,
   FLOORS_PER_CHAPTER,
   rewardMultiplier,
+  shownPerSec,
   stageReward,
 } from "@/data/balance";
 import { CHAPTER_NAMES, MAPS } from "@/data/maps";
@@ -19,6 +20,7 @@ import { totalStars, useGameStore } from "@/store/useGameStore";
 import type { ChapterId, Difficulty, GimmickId, StageDef } from "@/types/game";
 
 import { StoryCardModal } from "../modals/StoryCardModal";
+import { SceneGuide } from "../ui/GuideCard";
 import { MapThumb } from "../ui/MapThumb";
 import { WaveLineup } from "../ui/WaveLineup";
 import {
@@ -359,6 +361,9 @@ export function StageSelectScene() {
         <StoryCardModal card={story.stage.storyCard} isBoss={story.stage.isBossStage} label={story.stage.label} onDone={finishStory} />
       ) : null}
 
+      {/* 첫 클리어 후: 별 · 층별 기능 개방 · 군단/유물/임무 흐름 안내 (SPEC §2.4) */}
+      <SceneGuide id="stage-flow" when={isStageCleared(save, "NORMAL", 1) && !story && !openFloor} />
+
       {toast.node}
     </div>
   );
@@ -458,7 +463,7 @@ function StagePreviewSheet({
             <SheetLabel>전투 경제 · 기믹</SheetLabel>
             <div className="flex flex-wrap items-center gap-1 text-[10.5px] font-bold">
               <span className="rounded-md border border-violet-500/50 bg-black/40 px-1.5 py-0.5 text-violet-200">시작 마력 {stage.economy.startMana}</span>
-              <span className="rounded-md border border-violet-500/50 bg-black/40 px-1.5 py-0.5 text-violet-200">초당 +{stage.economy.manaPerSec}</span>
+              <span className="rounded-md border border-violet-500/50 bg-black/40 px-1.5 py-0.5 text-violet-200">초당 +{shownPerSec(stage.economy.manaPerSec).toFixed(1)}</span>
               <span className="rounded-md border border-sky-500/50 bg-black/40 px-1.5 py-0.5 text-sky-200">지휘 {stage.economy.commandCap}</span>
               {stage.gimmick ? <GimmickChip id={stage.gimmick} full /> : null}
             </div>

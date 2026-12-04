@@ -20,10 +20,11 @@
  * - 드래그 고스트는 손가락보다 위, 실제 설치 지점은 십자 마커 + 감지/공격 범위 실시간 표시
  */
 
-import { AlertTriangle, ChevronLeft, ChevronRight, Crosshair, Crown, FastForward, Flag, Gem, Lightbulb, ListOrdered, MapPin, Maximize, Move, Pause, Play, RotateCcw, Settings, Skull, Sparkles, Swords, Timer, Trophy, Undo2, Users, X, ZoomIn, ZoomOut } from "lucide-react";
+import { AlertTriangle, ChevronLeft, ChevronRight, Crosshair, Crown, FastForward, Flag, Gem, Hand, Lightbulb, ListOrdered, Lock, MapPin, Maximize, Move, Pause, Play, RotateCcw, Settings, Skull, Sparkles, Swords, Timer, Trophy, Undo2, Users, X, ZoomIn, ZoomOut } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type WheelEvent as ReactWheelEvent } from "react";
 
 import {
+  ADVENTURERS,
   ALLY_BOSSES,
   DRAG_GHOST_OFFSET_Y,
   MAX_MANA,
@@ -32,14 +33,18 @@ import {
   TRAPS,
   monsterDisplayName,
   monsterStatsAt,
+  shownPerSec,
+  shownSec,
   summonCost,
   trapStatsAt,
 } from "@/data/balance";
+import { FEATURE_NAME, deployGuides, featureFlags, featureLockLabel, guideById, type BattleFeature, type GuideDef, type GuideTarget } from "@/data/guides";
 import { MAPS } from "@/data/maps";
 import { RELIC_FX } from "@/data/relics";
 import { SKILLS, SKILL_AIM_TIME_SCALE } from "@/data/skills";
 import { getStage, isStageCleared } from "@/data/stages";
 import { TUTORIAL_SPOTS, TUTORIAL_STAGE_KEY, TUTORIAL_STEPS } from "@/data/tutorial";
+import { GuideCard, skipAllGuides } from "./ui/GuideCard";
 import {
   INVALID_TEXT,
   delayLabel,
@@ -88,7 +93,7 @@ import {
 } from "@/engine/battleEngine";
 import { playSfx } from "@/engine/sound";
 import { useGameStore } from "@/store/useGameStore";
-import type { AllyBossId, BattleSpeed, BranchChoice, SkillId, Vec2 } from "@/types/game";
+import type { AllyBossId, BattleSpeed, BranchChoice, SkillId, SpawnGroup, Vec2 } from "@/types/game";
 import type { SummonCost } from "@/data/balance";
 import { BOSS_TIPS, MONSTER_TIPS, TRAP_TIPS, isTipOff, turnTipOff, type PlacementTip } from "@/data/placementTips";
 
@@ -124,7 +129,8 @@ const DOCK_HOLD_MS = 200;
 /** 이펙트 시계 (rAF 루프와 같은 기준) */
 const nowSec = () => performance.now() / 1000;
 
-const SPEEDS: BattleSpeed[] = [1, 2, 3];
+/** 배속 1x · 1.5x · 2x (SPEC §4.1.3) */
+const SPEEDS: BattleSpeed[] = [1, 1.5, 2];
 /** 승패 배너 표시 후 RESULT 팝업으로 넘어가기까지 (ms) */
 const END_BANNER_MS = 1300;
 
@@ -148,7 +154,8 @@ function hudOf(b: BattleState): BattleHud {
     totalWaves: b.totalWaves,
     coreHp: b.coreHp,
     coreMax: b.coreMaxHp,
-    nextIn: n === null ? null : Math.ceil(n),
+    // 화면 표시 초 = 1x 실제 초 (전투 템포 반영)
+    nextIn: n === null ? null : Math.ceil(shownSec(n)),
     remaining: enemiesRemaining(b),
     kills: b.kills,
   };
@@ -159,6 +166,8 @@ const sameHud = (a: BattleHud | null, b: BattleHud) => !!a && (Object.keys(b) as
 /** 마력 · 지휘력 · 군주 상태 (10Hz 갱신) */
 interface Eco {
   mana: number;
+  /** 0.1 단위 마력 (소환까지 남은 초 계산용) */
+  manaExact: number;
   /** 0~1 (막대 표시용, 1% 단위) */
   manaRatio: number;
   regen: number;
@@ -176,16 +185,18 @@ function ecoOf(b: BattleState): Eco {
   const lu = lordUnit(b);
   return {
     mana: Math.floor(b.mana),
+    manaExact: Math.round(b.mana * 10) / 10,
     manaRatio: Math.round((b.mana / MAX_MANA) * 100) / 100,
-    regen: Math.round(b.manaRegen * 10) / 10,
+    // 화면 표시 초당 재생 (전투 템포 · 마력 샘 반영)
+    regen: Math.round(shownPerSec(b.manaRegen) * (lordInWell(b) ? 2 : 1) * 10) / 10,
     cmd: commandUsed(b),
     cmdCap: b.commandCap,
     canCall: canCallWave(b),
     bonus: Math.floor(earlyCallBonus(b)),
     lordDown: !!b.lord && !lu,
-    respawnIn: b.lord?.respawnAt != null ? Math.max(0, Math.ceil(b.lord.respawnAt - b.time)) : null,
+    respawnIn: b.lord?.respawnAt != null ? Math.max(0, Math.ceil(shownSec(b.lord.respawnAt - b.time))) : null,
     inWell: lordInWell(b),
-    skills: (b.lord?.skills ?? []).map((k) => ({ id: k.id, remaining: Math.ceil(k.remaining), cooldown: k.cooldown })),
+    skills: (b.lord?.skills ?? []).map((k) => ({ id: k.id, remaining: Math.ceil(shownSec(k.remaining)), cooldown: shownSec(k.cooldown) })),
   };
 }
 
@@ -204,6 +215,16 @@ const SUMMON_FAIL_TEXT: Record<SummonFail, string> = {
   MANA: "마력이 부족합니다 — 조금 기다리거나 처치로 마력을 모으세요",
   COMMAND: "지휘 한도를 넘습니다 — 회수하거나 빈자리가 나길 기다리세요",
 };
+
+/** 웨이브 구성 한 줄 (예: `기사 4 · 궁수 2`) */
+function waveLineup(groups: readonly SpawnGroup[]): string {
+  const m = new Map<string, number>();
+  for (const g of groups) {
+    const n = ADVENTURERS[g.adventurerId].name + (g.isBoss ? "(보스)" : "");
+    m.set(n, (m.get(n) ?? 0) + g.count);
+  }
+  return [...m].map(([n, c]) => `${n} ${c}`).join(" · ");
+}
 
 let uidSeq = 0;
 const newUid = () => `pl${++uidSeq}`;
@@ -279,6 +300,19 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
   const deployCmdCap = economy.commandCap + (equippedRelics.includes("war-horn") ? RELIC_FX.warHornCommand : 0);
   const lordId: AllyBossId = deck.lord;
 
+  /** 층별로 열리는 전투 기능 (SPEC §2.4.3) */
+  const stageRecords = useGameStore((s) => s.stageRecords);
+  const features = useMemo(() => featureFlags({ stageRecords }), [stageRecords]);
+  const lockedToastAt = useRef(0);
+  /** 잠긴 기능을 눌렀을 때 안내 (연타 시 1.5초에 한 번) */
+  const lockedNotice = (f: BattleFeature) => {
+    const now = nowSec() * 1000;
+    if (now - lockedToastAt.current < 1500) return;
+    lockedToastAt.current = now;
+    toast.show(`${FEATURE_NAME[f]}은(는) ${featureLockLabel(f)} — 지금은 배치와 소환에 집중하세요`);
+  };
+
+
   /* ---------------- 도크 항목 (덱) ---------------- */
 
   const items = useMemo<DockItem[]>(() => {
@@ -314,12 +348,104 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
   const [warn, setWarn] = useState<{ key: number; title: string; sub: string; boss: boolean } | null>(null);
   const [coreFlash, setCoreFlash] = useState(0);
   const [traitBanner, setTraitBanner] = useState<{ key: number; text: string } | null>(null);
+  /** 웨이브 시작 배너 — 몇 번째 웨이브에 누가 오는지 */
+  const [waveBanner, setWaveBanner] = useState<{ key: number; wave: number; total: number; lineup: string; early: boolean; bonus: number } | null>(null);
   const battling = battleView;
 
   /** 실시간 지휘 중 (전투 진행 + 승패 전) */
   const live = mode === "BATTLE" && endBanner === null;
   /** 소환 · 배치 가능 */
   const editable = deploying || live;
+
+  /* ---------------- 가이드 카드 (SPEC §2.4) ---------------- */
+
+  /** 떠 있는 가이드 카드 — 떠 있는 동안 전투 시간 정지 */
+  const [guide, setGuide] = useState<GuideDef | null>(null);
+  /** 행동 가이드 — 안내한 행동을 할 때까지 시간 정지 */
+  const [task, setTask] = useState<GuideDef | null>(null);
+  const guideRef = useRef<{ guide: GuideDef | null; task: GuideDef | null; queue: string[] }>({ guide: null, task: null, queue: [] });
+  const openNextGuide = () => {
+    const g = guideRef.current;
+    const seen = useGameStore.getState().seenGuides;
+    while (g.queue.length) {
+      const id = g.queue.shift()!;
+      const def = guideById(id);
+      if (!def || seen.includes(id)) continue;
+      g.guide = def;
+      setGuide(def);
+      return;
+    }
+  };
+  const pushGuide = (id: string) => {
+    const g = guideRef.current;
+    if (useGameStore.getState().seenGuides.includes(id) || g.queue.includes(id) || g.guide?.id === id || g.task?.id === id) return;
+    g.queue.push(id);
+    if (!g.guide && !g.task) openNextGuide();
+  };
+  const resetGuides = () => {
+    guideRef.current = { guide: null, task: null, queue: [] };
+    setGuide(null);
+    setTask(null);
+  };
+  const closeGuide = () => {
+    const g = guideRef.current;
+    const def = g.guide;
+    if (!def) return;
+    useGameStore.getState().markGuideSeen(def.id);
+    g.guide = null;
+    setGuide(null);
+    if (def.action && mode === "BATTLE" && !endedRef.current) {
+      g.task = def;
+      setTask(def);
+    } else openNextGuide();
+  };
+  /** 행동 가이드 완료 → 시간 재개 */
+  const completeTask = (target: GuideTarget) => {
+    const g = guideRef.current;
+    if (!g.task || g.task.action?.target !== target) return;
+    g.task = null;
+    setTask(null);
+    toast.show("좋아요! 전투를 다시 진행합니다");
+    openNextGuide();
+  };
+  const skipTask = () => {
+    guideRef.current.task = null;
+    setTask(null);
+    openNextGuide();
+  };
+  const skipAll = () => {
+    skipAllGuides();
+    resetGuides();
+    setTutorialHidden(true);
+  };
+
+  /** 전투 중 가이드 조건 검사 (10Hz) — 처음 마주치는 순간에 카드를 띄운다 */
+  const minCost = useMemo(() => Math.min(99, ...items.map((i) => i.cost.mana)), [items]);
+  const guideTick = (b: BattleState) => {
+    if (endedRef.current || b.outcome) return;
+    const seen = useGameStore.getState().seenGuides;
+    const want = (id: string) => !seen.includes(id);
+    if (want("battle-intro")) pushGuide("battle-intro");
+    if (b.time > 1 && b.mana >= minCost && want("summon")) pushGuide("summon");
+    const lord = lordUnit(b);
+    if (features.LORD_MOVE && lord && b.time > 0.5 && want("lord-move")) pushGuide("lord-move");
+    if (features.SKILLS && lord && b.lord?.skills.some((k) => k.remaining <= 0) && want("skill")) pushGuide("skill");
+    if (features.EARLY_CALL && canCallWave(b) && want("early-call")) pushGuide("early-call");
+    if (commandUsed(b) >= b.commandCap && want("command-full")) pushGuide("command-full");
+  };
+
+  const guideTickRef = useRef(guideTick);
+  const pushGuideRef = useRef(pushGuide);
+  useLayoutEffect(() => {
+    guideTickRef.current = guideTick;
+    pushGuideRef.current = pushGuide;
+  });
+
+  /** 배치 화면: 처음 보는 스테이지 흐름 · 기믹 안내 */
+  useEffect(() => {
+    if (mode !== "DEPLOY") return;
+    for (const id of deployGuides(stage)) pushGuideRef.current(id);
+  }, [mode, stage]);
 
   /* ---------------- 배치 상태 ---------------- */
 
@@ -374,6 +500,22 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
     if (deploying) return item.cost.mana <= deployManaLeft && deployUse.command + item.cost.command <= deployCmdCap;
     if (!eco) return false;
     return item.cost.mana <= eco.mana && eco.cmd + item.cost.command <= eco.cmdCap;
+  };
+
+  /** 지금 못 쓰는 카드의 이유 (카드 위에 표시) */
+  const blockLabel = (item: DockItem): string | null => {
+    if (deploying) {
+      if (item.cost.mana > deployManaLeft) return "마력 부족";
+      if (deployUse.command + item.cost.command > deployCmdCap) return "지휘 가득";
+      return null;
+    }
+    if (!eco) return null;
+    if (eco.cmd + item.cost.command > eco.cmdCap) return "지휘 가득";
+    if (item.cost.mana > eco.mana) {
+      const sec = eco.regen > 0 ? Math.ceil((item.cost.mana - eco.manaExact) / eco.regen) : null;
+      return sec !== null ? `${Math.max(1, sec)}초 뒤` : "마력 부족";
+    }
+    return null;
   };
 
   const commit = (next: Placement[]) => {
@@ -591,6 +733,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
         }
         setBattlePlacements((x) => [...x, next]);
         refreshBattleUi(b);
+        completeTask("DOCK");
       } else {
         commit([...placements, next]);
       }
@@ -796,6 +939,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
       setAiming(null);
       setEco(ecoOf(b));
       buzz(25);
+      completeTask("SKILL");
       return;
     }
     if (!editable) {
@@ -873,12 +1017,13 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
   const moveLord = (clientX: number, clientY: number) => {
     const b = battleRef.current;
     if (!b || !cam || !b.lord) return;
+    if (!features.LORD_MOVE) return lockedNotice("LORD_MOVE");
     const w = cssToWorld(cam, toCss(clientX, clientY));
     if (!commandLord(b, w)) return;
     fxRef.current.push({ kind: "PLACE", pos: b.lord.rally, t0: nowSec() });
     playSfx("CLICK");
     buzz(8);
-    setLordMoves((n) => n + 1);
+    completeTask("MAP");
   };
 
   const canvasPointerUp = (e: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -913,9 +1058,6 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
   /* ---------------- 액션 ---------------- */
 
   const selected = editPlacements.find((p) => p.uid === selectedUid) ?? null;
-  const [lordMoves, setLordMoves] = useState(0);
-  const [skillCasts, setSkillCasts] = useState(0);
-  const [earlyCalls, setEarlyCalls] = useState(0);
 
   const recall = (uid: string) => {
     const p = editPlacements.find((x) => x.uid === uid);
@@ -955,28 +1097,28 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
   const castFrom = (id: SkillId) => {
     const b = battleRef.current;
     if (!b || endedRef.current) return;
+    if (!features.SKILLS) return lockedNotice("SKILLS");
     if (aiming === id) {
       setAiming(null);
       return;
     }
     const slot = lordSkill(b, id);
     if (!slot) return;
-    if (slot.remaining > 0) return toast.show(`${SKILLS[id].name} 재사용까지 ${Math.ceil(slot.remaining)}초`);
+    if (slot.remaining > 0) return toast.show(`${SKILLS[id].name} 재사용까지 ${Math.ceil(shownSec(slot.remaining))}초`);
     const lu = lordUnit(b);
     if (!lu) return toast.show(CAST_FAIL_TEXT.LORD_DOWN);
     if (SKILLS[id].selfCast) {
       const fail = castSkill(b, id, lu.pos);
       if (fail) return toast.show(CAST_FAIL_TEXT[fail]);
       setEco(ecoOf(b));
-      setSkillCasts((n) => n + 1);
       buzz(25);
+      completeTask("SKILL");
       return;
     }
     aimPosRef.current = null;
     setSelectedUid(null);
     setArmed(null);
     setAiming(id);
-    setSkillCasts((n) => n + 1);
     buzz(10);
   };
 
@@ -984,12 +1126,13 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
   const callWave = () => {
     const b = battleRef.current;
     if (!b || endedRef.current) return;
+    if (!features.EARLY_CALL) return lockedNotice("EARLY_CALL");
     const bonus = callNextWave(b);
     if (bonus === null) return toast.show("현재 웨이브가 모두 나온 뒤에 부를 수 있습니다");
     toast.show(bonus >= 1 ? `웨이브 조기 호출 — 보너스 마력 +${Math.floor(bonus)}` : "다음 웨이브 호출");
     setHud(hudOf(b));
     setEco(ecoOf(b));
-    setEarlyCalls((n) => n + 1);
+    completeTask("CALL");
     playSfx("BATTLE_START");
     buzz(20);
   };
@@ -1058,9 +1201,8 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
     setPaused(false);
     setConfirmQuit(false);
     setEndBanner(null);
-    setLordMoves(0);
-    setSkillCasts(0);
-    setEarlyCalls(0);
+    resetGuides();
+    setWaveBanner(null);
     if (!changeScene("BATTLE")) battleRef.current = null;
     else playSfx("BATTLE_START");
     buzz(20);
@@ -1070,7 +1212,8 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
 
   useLayoutEffect(() => {
     loopCtl.current.speed = battleSpeed * (aiming ? SKILL_AIM_TIME_SCALE : 1);
-    loopCtl.current.paused = paused || confirmQuit || overlay !== null;
+    // 가이드 카드가 떠 있거나 행동 가이드를 기다리는 동안 시간 정지 (SPEC §2.4)
+    loopCtl.current.paused = paused || confirmQuit || overlay !== null || guide !== null || task !== null;
   });
 
   const finishBattle = useCallback((outcome: BattleOutcome) => {
@@ -1107,6 +1250,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
     setPaused(false);
     setConfirmQuit(false);
     setAiming(null);
+    resetGuides();
     useGameStore.getState().changeScene("DEPLOY", { instant: true });
   };
 
@@ -1130,15 +1274,25 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
             if (ev.kind === "WARN") {
               setWarn({ key: performance.now(), title: ev.title, sub: ev.sub, boss: ev.boss });
               buzz(ev.boss ? [40, 60, 40] : 30);
+              if (ev.boss || ev.title.startsWith("영웅")) pushGuideRef.current("hero");
             } else if (ev.kind === "CORE_HIT") {
-              if (ev.sealed) toast.show("수호 봉인이 코어 피해를 막았습니다");
-              else if (useGameStore.getState().settings.screenFx) setCoreFlash((n) => n + 1);
-              if (!ev.sealed) buzz(50);
+              // 원인 표시: 누가 통과했고 코어가 얼마나 깎였는지
+              if (ev.sealed) toast.show(`수호 봉인이 ${ev.name}의 코어 피해를 막았습니다`);
+              else {
+                toast.show(`${ev.name} 통과 — 코어 -${ev.damage}${ev.hero ? " (영웅)" : ""}`);
+                if (useGameStore.getState().settings.screenFx) setCoreFlash((n) => n + 1);
+                buzz(50);
+                pushGuideRef.current("core-hit");
+              }
             } else if (ev.kind === "TRAIT") {
               setTraitBanner({ key: performance.now(), text: ev.text });
+              pushGuideRef.current("trait");
+            } else if (ev.kind === "WAVE") {
+              setWaveBanner({ key: performance.now(), wave: ev.wave, total: b.totalWaves, lineup: waveLineup(b.stage.waves[ev.wave - 1]?.groups ?? []), early: ev.early, bonus: Math.floor(ev.bonus) });
             } else if (ev.kind === "LORD_DOWN") {
               toast.show(`${ALLY_BOSSES[b.lord?.defId ?? "fenrir"].name}이(가) 쓰러졌습니다 — 잠시 뒤 코어 앞에서 부활`);
               buzz([30, 40, 30]);
+              pushGuideRef.current("lord-down");
             } else if (ev.kind === "LORD_UP") {
               toast.show("군주 부활!");
             }
@@ -1149,6 +1303,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
         const nowMs = performance.now();
         if (nowMs - lastSlowAt > 100) {
           lastSlowAt = nowMs;
+          guideTickRef.current(b);
           const e = ecoOf(b);
           if (!sameEco(lastEco, e)) {
             lastEco = e;
@@ -1207,6 +1362,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
     castRef.current = castFrom;
     callRef.current = callWave;
   });
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (useGameStore.getState().overlay) return;
@@ -1261,7 +1417,6 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
 
   /* ---------------- 1-1 튜토리얼 ---------------- */
 
-  const stageRecords = useGameStore((s) => s.stageRecords);
   const [tutorialHidden, setTutorialHidden] = useState(false);
   const tutorialOn = stage.key === TUTORIAL_STAGE_KEY && !tutorialHidden && !isStageCleared({ stageRecords }, stage.difficulty, stage.index);
   const tutorial = useMemo(() => {
@@ -1283,17 +1438,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
       ? tutorial && tutorial.left > 0
         ? `${TUTORIAL_STEPS[0]} — 점선 위치 (${tutorial.total - tutorial.left}/${tutorial.total})`
         : TUTORIAL_STEPS[1]
-      : live && hud
-        ? battlePlacements.length <= placements.length
-          ? TUTORIAL_STEPS[2]
-          : lordMoves === 0
-            ? TUTORIAL_STEPS[3]
-            : skillCasts === 0
-              ? "군주 스킬 버튼을 눌러 보세요 — 재사용 대기마다 다시 쓸 수 있습니다"
-              : eco?.canCall && earlyCalls === 0
-                ? TUTORIAL_STEPS[4]
-                : null
-        : null;
+      : null; // 전투 중 안내는 가이드 카드가 맡는다 (시간 정지 + 행동 대기)
 
   /* ---------------- 도크 스크롤 ---------------- */
 
@@ -1347,7 +1492,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
             ) : null}
           </div>
           <span className="shrink-0 rounded border border-sky-500/50 bg-sky-950/60 px-1.5 py-1 font-mono text-[10px] font-bold text-sky-100">
-            재생 {economy.manaPerSec.toFixed(1)}/s · 지휘 {deployCmdCap}
+            재생 {shownPerSec(economy.manaPerSec).toFixed(1)}/s · 지휘 {deployCmdCap}
           </span>
           <GameButton className="touch-hit-down h-8 shrink-0 px-2 text-[11px]" onClick={() => setShowWaves(true)} disabled={!deploying}>
             <ListOrdered className="size-3.5" /> 웨이브 {stage.waves.length}
@@ -1407,7 +1552,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
             key={`wave-${hud.wave}`}
             className="pointer-events-none absolute top-2 left-1/2 z-10 -translate-x-1/2 animate-pop-in rounded-md border border-red-400/60 bg-black/80 px-2.5 py-1 text-[11px] font-black whitespace-nowrap text-red-100"
           >
-            웨이브 {hud.activeWave + 2} 접근 — {hud.nextIn}초
+            웨이브 {hud.wave + 1} 접근 — {hud.nextIn}초
           </div>
         ) : null}
 
@@ -1435,6 +1580,21 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
               <AlertTriangle className="size-5" /> {warn.title} <AlertTriangle className="size-5" />
             </p>
             <p className="text-[10.5px] font-bold text-white/80">{warn.sub}</p>
+          </div>
+        ) : null}
+
+        {waveBanner && live ? (
+          <div
+            key={waveBanner.key}
+            onAnimationEnd={() => setWaveBanner(null)}
+            className="pointer-events-none absolute top-[18%] left-1/2 z-[13] flex -translate-x-1/2 animate-toast flex-col items-center rounded-lg border border-red-400/60 bg-black/80 px-3 py-1 text-center whitespace-nowrap"
+            style={{ animationDuration: "2.8s" }}
+          >
+            <p className="text-[14px] font-black text-red-100">
+              웨이브 {waveBanner.wave} / {waveBanner.total} 시작{waveBanner.early ? " · 조기 호출" : ""}
+              {waveBanner.bonus > 0 ? <span className="ml-1 text-sky-300">+{waveBanner.bonus} 마력</span> : null}
+            </p>
+            <p className="text-[10.5px] font-bold text-stone-300">{waveBanner.lineup}</p>
           </div>
         ) : null}
 
@@ -1508,6 +1668,24 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
             </div>
           </div>
         ) : null}
+
+        {/* 가이드 카드 (떠 있는 동안 시간 정지) */}
+        {guide ? <GuideCard guide={guide} battle={mode === "BATTLE"} onClose={closeGuide} onSkipAll={skipAll} /> : null}
+
+        {/* 행동 가이드: 안내한 행동을 할 때까지 시간 정지 */}
+        {task?.action && live && !aiming ? (
+          <div className="absolute top-2 left-1/2 z-[18] flex -translate-x-1/2 animate-pop-in items-center gap-2 rounded-lg border-2 border-amber-300/80 bg-black/90 py-1 pr-1 pl-2.5 shadow-[0_0_18px_rgb(251_191_36/0.45)]">
+            <Hand className="size-4 shrink-0 animate-pulse text-amber-300" />
+            <p className="text-[11.5px] font-black whitespace-nowrap text-amber-100">
+              <span className="mr-1 rounded bg-amber-500/25 px-1 text-[9.5px] text-amber-300">시간 정지</span>
+              {task.action.hint}
+            </p>
+            <GameButton className="h-7 shrink-0 px-2 text-[10.5px] whitespace-nowrap text-stone-300" onClick={skipTask}>
+              건너뛰기
+            </GameButton>
+          </div>
+        ) : null}
+        {task?.action?.target === "MAP" && live ? <div className="pointer-events-none absolute inset-1 z-[4] animate-pulse rounded-lg border-2 border-dashed border-amber-300/70" /> : null}
 
         {/* 승패 배너 */}
         {endBanner && mode === "BATTLE" ? (
@@ -1624,7 +1802,9 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
                 ? `${dragUi.name} — 손을 떼면 ${live ? "소환" : "설치"}`
                 : "도크로 내려 놓으면 취소"
               : live
-                ? "카드를 끌어 소환 · 빈 바닥 탭 → 군주 이동 · 개체 탭 → 회수 (마력 60% 환급)"
+                ? features.LORD_MOVE
+                  ? "카드를 끌어 소환 · 빈 바닥 탭 → 군주 이동 · 개체 탭 → 회수 (마력 60% 환급)"
+                  : "카드를 끌어 소환 · 개체 탭 → 회수 (마력 60% 환급) · 군주는 코어 앞을 지킵니다"
                 : mode === "RESULT"
                   ? "전투 종료"
                   : "시작 마력으로 사전 배치 — 나머지는 전투 중 실시간 소환 · 개체 탭 → 이동/회수"}
@@ -1638,7 +1818,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
             ratio={deploying ? deployManaLeft / Math.max(1, economy.startMana) : (eco?.manaRatio ?? 0)}
             cmd={deploying ? deployUse.command : (eco?.cmd ?? 0)}
             cmdCap={deploying ? deployCmdCap : (eco?.cmdCap ?? deployCmdCap)}
-            sub={deploying ? `시작 마력 ${economy.startMana}` : `+${(eco?.regen ?? economy.manaPerSec).toFixed(1)}/s`}
+            sub={deploying ? `시작 마력 ${economy.startMana}` : `+${(eco?.regen ?? shownPerSec(economy.manaPerSec)).toFixed(1)}/s${eco?.inWell ? " 샘x2" : ""}`}
           />
 
           <div className="relative flex min-w-0 flex-1">
@@ -1647,7 +1827,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
               onScroll={syncDockEdge}
               className={cx(
                 "dock-scroll relative flex min-w-0 flex-1 items-stretch gap-1 overflow-x-auto overflow-y-hidden rounded-lg border bg-black/40 p-1 transition-colors",
-                dragging && !dragUi?.overMap ? "border-red-500/70 bg-red-950/30" : "border-stone-800",
+                dragging && !dragUi?.overMap ? "border-red-500/70 bg-red-950/30" : task?.action?.target === "DOCK" ? "animate-pulse-glow border-amber-300" : "border-stone-800",
               )}
               style={{ touchAction: "pan-x" }}
             >
@@ -1657,6 +1837,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
                   key={item.spec.key}
                   item={item}
                   affordable={editable && affordable(item)}
+                  blockLabel={editable ? blockLabel(item) : null}
                   armed={armed?.source.type === "DOCK" && armed.spec.key === item.spec.key}
                   onPointerDown={dockPointerDown(item)}
                   onPointerMove={dockPointerMove}
@@ -1679,7 +1860,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
 
           {deploying ? (
             <>
-              <LordPreview id={lordId} level={lordLevel} />
+              <LordPreview id={lordId} level={lordLevel} features={features} />
               <GameButton variant="primary" className="h-full w-[92px] shrink-0 flex-col gap-0.5 text-[13px] leading-tight" onClick={startBattle}>
                 <Swords className="size-5" />
                 전투
@@ -1696,6 +1877,8 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
               onSkill={castFrom}
               onCall={callWave}
               lastWave={!!hud && hud.activeWave >= hud.totalWaves - 1}
+              features={features}
+              highlight={task?.action?.target ?? null}
             />
           )}
         </div>
@@ -1763,7 +1946,7 @@ function ManaPanel({ mana, ratio, cmd, cmdCap, sub }: { mana: number; ratio: num
   );
 }
 
-function LordPreview({ id, level }: { id: AllyBossId; level: number }) {
+function LordPreview({ id, level, features }: { id: AllyBossId; level: number; features: Record<BattleFeature, boolean> }) {
   const d = ALLY_BOSSES[id];
   return (
     <div className="flex w-[118px] shrink-0 flex-col justify-center gap-0.5 rounded-lg border border-yellow-600/60 bg-gradient-to-b from-yellow-950/60 to-black/70 px-1.5">
@@ -1772,12 +1955,23 @@ function LordPreview({ id, level }: { id: AllyBossId; level: number }) {
         <span className="truncate text-[11px] font-black text-yellow-100">{d.name}</span>
         <span className="ml-auto font-mono text-[9.5px] text-yellow-300">Lv.{level}</span>
       </div>
-      {d.skills.map((k) => (
-        <p key={k.id} className="truncate text-[9.5px] font-bold text-violet-200">
-          ✦ {SKILLS[k.id].name} <span className="font-mono text-violet-400">{k.cooldownSec}s</span>
+      {features.SKILLS ? (
+        d.skills.map((k) => (
+          <p key={k.id} className="truncate text-[9.5px] font-bold text-violet-200">
+            ✦ {SKILLS[k.id].name} <span className="font-mono text-violet-400">{Math.round(shownSec(k.cooldownSec))}s</span>
+          </p>
+        ))
+      ) : (
+        <p className="flex items-center gap-0.5 truncate text-[9.5px] font-bold text-stone-500">
+          <Lock className="size-2.5" /> 스킬 {featureLockLabel("SKILLS")}
         </p>
-      ))}
-      <p className="text-[9px] leading-tight text-stone-400">전투 중 빈 바닥 탭 → 이동</p>
+      )}
+      <p className="truncate text-[9px] leading-tight text-stone-400">{features.LORD_MOVE ? "전투 중 빈 바닥 탭 → 이동" : `코어 앞 자동 방어`}</p>
+      {!features.LORD_MOVE ? (
+        <p className="flex items-center gap-0.5 truncate text-[9px] leading-tight font-bold text-stone-500">
+          <Lock className="size-2.5" /> 이동 지휘 {featureLockLabel("LORD_MOVE")}
+        </p>
+      ) : null}
     </div>
   );
 }
@@ -1790,6 +1984,8 @@ function LordPanel({
   onSkill,
   onCall,
   lastWave,
+  features,
+  highlight,
 }: {
   id: AllyBossId;
   eco: Eco | null;
@@ -1798,15 +1994,28 @@ function LordPanel({
   onSkill: (id: SkillId) => void;
   onCall: () => void;
   lastWave: boolean;
+  features: Record<BattleFeature, boolean>;
+  /** 행동 가이드가 강조하는 대상 */
+  highlight: GuideTarget | null;
 }) {
   const d = ALLY_BOSSES[id];
-  const skills = eco?.skills.length ? eco.skills : d.skills.map((k) => ({ id: k.id, remaining: k.cooldownSec, cooldown: k.cooldownSec }));
+  const skills = eco?.skills.length ? eco.skills : d.skills.map((k) => ({ id: k.id, remaining: Math.round(shownSec(k.cooldownSec)), cooldown: shownSec(k.cooldownSec) }));
+  const skillsLocked = !features.SKILLS;
+  const callLocked = !features.EARLY_CALL;
   return (
     <div className="relative flex shrink-0 items-stretch gap-1 pr-10">
       {skills.map((k) => {
         const def = SKILLS[k.id];
-        const ready = k.remaining <= 0 && !eco?.lordDown;
+        const ready = k.remaining <= 0 && !eco?.lordDown && !skillsLocked;
         const pct = k.cooldown > 0 ? Math.min(1, k.remaining / k.cooldown) : 0;
+        if (skillsLocked)
+          return (
+            <button key={k.id} type="button" disabled={disabled} onClick={() => onSkill(k.id)} className="relative flex w-[62px] flex-col items-center justify-center gap-0.5 rounded-lg border-2 border-dashed border-stone-700 bg-black/50 text-center text-stone-500">
+              <Lock className="size-4" />
+              <span className="text-[10px] leading-none font-black">{def.name}</span>
+              <span className="font-mono text-[9px] leading-none font-bold">{featureLockLabel("SKILLS")}</span>
+            </button>
+          );
         return (
           <button
             key={k.id}
@@ -1815,6 +2024,7 @@ function LordPanel({
             onClick={() => onSkill(k.id)}
             className={cx(
               "relative flex w-[62px] flex-col items-center justify-center gap-0.5 overflow-hidden rounded-lg border-2 text-center transition-transform active:scale-95",
+              highlight === "SKILL" && ready && "ring-2 ring-amber-300 ring-offset-1 ring-offset-black",
               aiming === k.id
                 ? "border-violet-300 bg-violet-800/70 text-white shadow-[0_0_14px_rgb(167_139_250/0.7)]"
                 : ready
@@ -1842,21 +2052,35 @@ function LordPanel({
           </button>
         );
       })}
-      <button
-        type="button"
-        disabled={disabled || !eco?.canCall}
-        onClick={onCall}
-        className={cx(
-          "flex w-[76px] flex-col items-center justify-center gap-0.5 rounded-lg border-2 text-center transition-transform active:scale-95",
-          eco?.canCall && !disabled ? "border-amber-400 bg-gradient-to-b from-amber-700/70 to-amber-950/80 text-amber-50" : "border-stone-800 bg-black/50 text-stone-500",
-        )}
-      >
-        <FastForward className="size-5" />
-        <span className="text-[10.5px] leading-none font-black">{lastWave ? "마지막 웨이브" : "다음 웨이브"}</span>
-        <span className="font-mono text-[9.5px] leading-none font-bold">
-          {eco?.canCall ? (eco.bonus > 0 ? `+${eco.bonus} 마력` : "호출") : lastWave ? "—" : "출현 중"}
-        </span>
-      </button>
+      {callLocked ? (
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={onCall}
+          className="flex w-[76px] flex-col items-center justify-center gap-0.5 rounded-lg border-2 border-dashed border-stone-700 bg-black/50 text-center text-stone-500"
+        >
+          <Lock className="size-4" />
+          <span className="text-[10px] leading-none font-black">다음 웨이브</span>
+          <span className="font-mono text-[9px] leading-none font-bold">{featureLockLabel("EARLY_CALL")}</span>
+        </button>
+      ) : (
+        <button
+          type="button"
+          disabled={disabled || !eco?.canCall}
+          onClick={onCall}
+          className={cx(
+            "flex w-[76px] flex-col items-center justify-center gap-0.5 rounded-lg border-2 text-center transition-transform active:scale-95",
+            eco?.canCall && !disabled ? "border-amber-400 bg-gradient-to-b from-amber-700/70 to-amber-950/80 text-amber-50" : "border-stone-800 bg-black/50 text-stone-500",
+            highlight === "CALL" && eco?.canCall && "animate-pulse-glow ring-2 ring-amber-300 ring-offset-1 ring-offset-black",
+          )}
+        >
+          <FastForward className="size-5" />
+          <span className="text-[10.5px] leading-none font-black">{lastWave ? "마지막 웨이브" : "다음 웨이브"}</span>
+          <span className="font-mono text-[9.5px] leading-none font-bold">
+            {eco?.canCall ? (eco.bonus > 0 ? `+${eco.bonus} 마력` : "호출") : lastWave ? "—" : "출현 중"}
+          </span>
+        </button>
+      )}
       {eco?.lordDown && eco.respawnIn !== null ? (
         <span className="absolute right-1 bottom-1 rounded bg-red-950/90 px-1 font-mono text-[9px] font-black text-red-200">부활 {eco.respawnIn}s</span>
       ) : null}
@@ -1953,6 +2177,14 @@ function BattleHudBar({
           </span>
         </div>
         <span className={cx("min-w-0 shrink-0 truncate text-[11px] font-extrabold", advanced ? "text-red-300" : "text-amber-200")}>{stageLabel}</span>
+        {/* 다음 웨이브까지 · 남은 적 — 지금 무슨 일이 일어나는지 항상 보이게 */}
+        <span className="flex shrink-0 items-center gap-0.5 rounded-md border border-stone-600/70 bg-black/60 px-1.5 py-0.5 font-mono text-[10px] font-bold text-stone-200 tabular-nums">
+          <Timer className="size-3 text-amber-300" />
+          {hud?.nextIn != null ? `다음 ${hud.nextIn}s` : "마지막"}
+          <span className="mx-0.5 text-stone-600">|</span>
+          <Skull className="size-3 text-red-300" />
+          {hud?.remaining ?? 0}
+        </span>
         <CoreBar ratio={ratio} hud={hud} />
         <div className="flex shrink-0 rounded-md border border-stone-600/70">
           {SPEEDS.map((v) => (
@@ -1966,7 +2198,7 @@ function BattleHudBar({
               onPointerDown={() => onSpeed(v)}
               onClick={() => onSpeed(v)}
               className={cx(
-                "touch-hit-y touch-hit-down h-8 w-10 font-mono first:rounded-l-[5px] last:rounded-r-[5px] text-[12.5px] font-black",
+                "touch-hit-y touch-hit-down h-8 w-11 font-mono first:rounded-l-[5px] last:rounded-r-[5px] text-[12px] font-black",
                 v === speed ? "bg-amber-500 text-amber-950" : "bg-stone-900 text-stone-300 active:bg-stone-800",
               )}
             >
@@ -2034,6 +2266,7 @@ function iconOf(ref: PlaceableRef) {
 function DockCard({
   item,
   affordable,
+  blockLabel,
   armed,
   onPointerDown,
   onPointerMove,
@@ -2043,6 +2276,8 @@ function DockCard({
   item: DockItem;
   /** 지금 마력 · 지휘력으로 놓을 수 있음 */
   affordable: boolean;
+  /** 못 놓는 이유 (`3초 뒤` · `지휘 가득` · `마력 부족`) */
+  blockLabel: string | null;
   armed: boolean;
   onPointerDown: (e: ReactPointerEvent<HTMLButtonElement>) => void;
   onPointerMove: (e: ReactPointerEvent<HTMLButtonElement>) => void;
@@ -2067,9 +2302,19 @@ function DockCard({
         "relative flex w-[62px] shrink-0 flex-col items-center justify-between rounded-lg border px-0.5 pt-1 pb-0.5 transition-[transform,translate,scale,opacity,filter] duration-100 active:scale-[0.92] active:border-amber-300/80 active:brightness-125",
         trap ? "border-orange-800/80 bg-gradient-to-b from-orange-950/70 to-stone-950" : "border-stone-700/80 bg-gradient-to-b from-stone-800/80 to-stone-950",
         armed && "-translate-y-1 border-amber-300 shadow-[0_0_14px_rgb(251_191_36/0.6)]",
-        !affordable && "opacity-45 grayscale",
+        !affordable && "opacity-60 grayscale",
       )}
     >
+      {!affordable && blockLabel ? (
+        <span
+          className={cx(
+            "absolute inset-x-0.5 top-[26px] z-20 rounded px-0.5 py-px text-center text-[9px] leading-tight font-black whitespace-nowrap",
+            blockLabel === "지휘 가득" ? "bg-red-950/95 text-red-200" : "bg-sky-950/95 text-sky-200",
+          )}
+        >
+          {blockLabel}
+        </span>
+      ) : null}
       <span
         className={cx(
           "absolute -top-px -left-px z-10 flex h-[18px] min-w-[18px] items-center justify-center rounded-tl-lg rounded-br-lg border border-black px-1 font-mono text-[11px] leading-none font-black",

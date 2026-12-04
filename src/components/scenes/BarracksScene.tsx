@@ -26,6 +26,7 @@ import {
   maxUnitLevel,
   monsterDisplayName,
   monsterStatsAt,
+  shownSec,
   summonCost,
   trapStatsAt,
   trapUpgradeCost,
@@ -38,6 +39,7 @@ import { canChooseBranch, useGameStore, type ActionFailReason, type UnlockNotice
 import type { AllyBossId, BranchChoice, MonsterId, TrapId } from "@/types/game";
 
 import { ALLY_BOSS_ICON, MONSTER_ICON, TRAP_ICON, Token } from "../ui/EntityIcon";
+import { SceneGuide } from "../ui/GuideCard";
 import {
   BottomSheet,
   CurrencyHud,
@@ -526,7 +528,7 @@ function LordCard({ id, onResult }: { id: AllyBossId; onResult: (t: string) => v
       <div className="flex flex-col gap-1">
         {b.skills.map((sk) => (
           <p key={sk.id} className="rounded-md border border-violet-900/60 bg-violet-950/30 px-1.5 py-1 text-[10px] leading-snug text-violet-100">
-            <span className="font-black">{SKILLS[sk.id].name}</span> <span className="font-mono text-violet-300/80">({sk.cooldownSec}초)</span> · {SKILLS[sk.id].description}
+            <span className="font-black">{SKILLS[sk.id].name}</span> <span className="font-mono text-violet-300/80">({Math.round(shownSec(sk.cooldownSec))}초)</span> · {SKILLS[sk.id].description}
           </p>
         ))}
       </div>
@@ -650,6 +652,8 @@ export function BarracksScene() {
       </div>
 
       {sheet ? <MonsterSheet id={sheet} onClose={() => setSheet(null)} onResult={toast.show} /> : null}
+      <SceneGuide id="barracks-intro" />
+
       {toast.node}
     </div>
   );

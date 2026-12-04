@@ -13,6 +13,7 @@ import {
   TRAPS,
   TRAP_IDS,
   monsterStatsAt,
+  shownSec,
   trapStatsAt,
 } from "@/data/balance";
 import { SKILLS } from "@/data/skills";
@@ -168,7 +169,7 @@ export function CodexModal() {
                     }
                     stats={`HP ${b.base.hp} · ATK ${b.base.atk} · ASPD ${b.base.aspd} · 이동 ${b.base.moveSpeed}`}
                     radii={radiiText(b.radii)}
-                    desc={`${b.description} · 스킬: ${b.skills.map((k) => `${SKILLS[k.id].name}(${k.cooldownSec}초)`).join(", ")}`}
+                    desc={`${b.description} · 스킬: ${b.skills.map((k) => `${SKILLS[k.id].name}(${Math.round(shownSec(k.cooldownSec))}초)`).join(", ")}`}
                   />
                 );
               })}

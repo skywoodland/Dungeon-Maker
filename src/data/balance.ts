@@ -1168,6 +1168,16 @@ export const ADVENTURER_IDS = Object.keys(ADVENTURERS) as AdventurerId[];
 export const MAX_MANA = 99;
 export const RECALL_REFUND_RATIO = 0.6;
 export const KILL_MANA = { BASIC: 1, HERO: 4 } as const;
+/**
+ * 전투 기준 템포 (SPEC §4.1.3) — 1x 배속에서 전투 시계가 실제 시간의 0.7배로 흐른다.
+ * 이동 · 공격 · 웨이브 간격 · 마력 재생 · 재사용 대기가 모두 같은 비율로 느려져 밸런스는 그대로다.
+ * 기획서의 전투 시간 수치는 전투 시계 기준이며, 화면에 보이는 초는 1x 실제 초로 환산한다.
+ */
+export const BATTLE_TEMPO = 0.7;
+/** 전투 시계 초 → 화면 표시 초 (1x 실제 초) */
+export const shownSec = (battleSec: number): number => battleSec / BATTLE_TEMPO;
+/** 전투 시계 기준 초당 값 → 화면 표시 초당 값 */
+export const shownPerSec = (perBattleSec: number): number => perBattleSec * BATTLE_TEMPO;
 /** 웨이브 1 출현까지 (초) */
 export const FIRST_WAVE_DELAY_SEC = 3;
 /** 마지막 출현 후 다음 웨이브까지 (초) */
