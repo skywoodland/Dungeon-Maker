@@ -1,13 +1,12 @@
 /**
- * Dungeon Maker v3 — 핵심 타입 정의
- * 기준 문서: docs/SPEC_V3.md
+ * Dungeon Maker v4 — 핵심 타입 정의
+ * 기준 문서: docs/SPEC_V4.md
  *
  * 단위 규칙
- * - 거리 / 반경 / 좌표: 가로형 맵 월드 좌표(1000 x 400) 픽셀
- * - 시간(duration, cooldown, interval): 초
- * - 비율(ratio): 0~1 소수 (0.25 = 25%)
- * - ASPD: 초당 공격 횟수
- * - MoveSpd: 초당 픽셀
+ * - 거리 / 반경 / 좌표: 맵 월드 좌표 픽셀 (맵마다 크기가 다름)
+ * - 시간: 초 (전투 시계)
+ * - 비율: 0~1 소수
+ * - ASPD: 초당 공격 횟수 · Move: 초당 픽셀
  */
 
 /* ------------------------------------------------------------------ */
@@ -22,577 +21,429 @@ export interface Vec2 {
 export type Polygon = Vec2[];
 
 /* ------------------------------------------------------------------ */
-/* 씬 머신 (SPEC §1)                                                    */
+/* 씬 (SPEC §1.2)                                                       */
 /* ------------------------------------------------------------------ */
 
-export type Scene =
-  | "LOADING"
-  | "TITLE"
-  | "STAGE_SELECT"
-  | "BARRACKS"
-  | "DEPLOY"
-  | "BATTLE"
-  | "RESULT";
+export type Scene = "LOADING" | "TITLE" | "WORLD" | "LEGION" | "TALENT" | "BATTLE";
 
 /** 씬을 이탈하지 않는 오버레이 모달 */
-/** ARMORY = 유물 모달, MISSIONS = 일일 임무 모달 */
-export type OverlayModal = "CODEX" | "SETTINGS" | "ARMORY" | "MISSIONS";
+export type OverlayModal = "CODEX" | "SETTINGS" | "MISSIONS";
 
 export type BattleSpeed = 1 | 1.5 | 2;
 
-/* ------------------------------------------------------------------ */
-/* 배치 구역 & 레이어 (SPEC §3)                                          */
-/* ------------------------------------------------------------------ */
+export type Difficulty = "NORMAL" | "HEROIC";
 
-/**
- * - FLOOR: 통로 내부 클램핑
- * - WALL: 최근접 벽면 스냅 + 통로 방향 회전
- * - AIR: 맵 전체 자유 배치 + 그림자 오프셋
- * - WALL_OR_FLOOR: WALL / FLOOR 중 드롭 위치에 가까운 쪽
- * - WALL_SPAN: 벽 스냅 후 반대편 벽까지 자동 직선 연결 (화염 인계철선)
- */
-export type PlacementZone = "FLOOR" | "WALL" | "AIR" | "WALL_OR_FLOOR" | "WALL_SPAN";
-
-export type RenderLayer = "GROUND_TRAP" | "GROUND_UNIT" | "AIR_UNIT";
-
-/* ------------------------------------------------------------------ */
-/* 난이도 / 등급                                                        */
-/* ------------------------------------------------------------------ */
-
-/** ADVANCED = 화면 표기 "영웅" 난이도 */
-export type Difficulty = "NORMAL" | "ADVANCED";
-
-/** 육성 몬스터 등급. 전설 등급은 존재하지 않는다. */
-export type UnitTier = "COMMON" | "ADVANCED" | "RARE" | "ELITE";
+export type ChapterId = 1 | 2 | 3 | 4 | 5;
 
 /* ------------------------------------------------------------------ */
 /* 전투 공통                                                            */
 /* ------------------------------------------------------------------ */
 
-export interface CombatStats {
-  hp: number;
-  atk: number;
-  /** 초당 공격 횟수 */
-  aspd: number;
-  /** 초당 이동 픽셀 (고정형은 0) */
-  moveSpeed: number;
-}
-
-/** R: footprint - detect - attack - aoe */
-export interface Radii {
-  /** 충돌/점유 반경. 모든 개체 ≤ 28 */
-  footprint: number;
-  /** 적 감지 반경 */
-  detect: number;
-  /** 공격 사거리 */
-  attack: number;
-  /** 광역 반경 (0 = 단일) */
-  aoe: number;
-}
+/** PATH = 길 위, SIDE = 길옆, AIR = 맵 어디든 (비행) — SPEC §3.2 */
+export type Zone = "PATH" | "SIDE" | "AIR";
 
 export type DamageNature = "PHYSICAL" | "MAGIC";
 
-/** 공격 형태 — 피격 판정 모양 */
-export type AttackShape =
-  /** 단일 대상 */
-  | "SINGLE"
-  /** 대상 지점 중심 원형 (aoe 반경) */
-  | "CIRCLE"
-  /** 시전자 전방 부채꼴 (aoe 반경) */
-  | "CONE"
-  /** 시전자 중심 원형 (aoe 반경) */
-  | "SELF_CIRCLE"
-  /** 직선 관통 (attack 길이, aoe = 폭의 절반) */
-  | "LINE_PIERCE";
+export type AttackShape = "SINGLE" | "CIRCLE" | "CONE" | "LINE";
 
-export type TargetPriority =
-  | "NEAREST"
-  /** 터렛형 함정 우선 (기사) */
-  | "TURRET"
-  /** 공중 유닛 우선 (궁수, 레인저) */
-  | "AIR"
-  /** 후방 힐러·마법사·궁수 우선 (뱀파이어) */
-  | "BACKLINE"
-  /** 체력 비율이 가장 낮은 아군 (힐러) */
-  | "LOWEST_HP_RATIO_ALLY";
+export type StatusId = "BLEED" | "POISON" | "BURN" | "SLOW" | "STUN" | "ROOT" | "FEAR";
 
-/* ------------------------------------------------------------------ */
-/* 상태이상 (SPEC §4.2)                                                 */
-/* ------------------------------------------------------------------ */
-
-/** 지속 피해/디버프 4종 */
-export type DotStatusId = "BLEED" | "POISON" | "BURN" | "SLOW";
-
-/** 행동 제어 — 지속시간은 부여하는 개체가 정한다 */
-export type ControlStatusId = "STUN" | "ROOT" | "FEAR";
-
-export type StatusEffectId = DotStatusId | ControlStatusId;
-
-export interface StatusEffectDef {
-  id: StatusEffectId;
-  name: string;
-  /** 기본 지속시간. 제어 상태이상은 0 (부여자 지정) */
-  durationSec: number;
-  maxStacks: number;
-  /** 초당 대상 최대HP 비율 피해 (출혈) */
-  dpsMaxHpRatio?: number;
-  /** 보스 대상 초당 최대HP 비율 상한 (출혈, 중첩 1회분 기준) */
-  bossDpsMaxHpRatioCap?: number;
-  /** 초당 시전자 ATK 비율 피해 (독, 화상) */
-  dpsCasterAtkRatio?: number;
-  /** 받는 회복량 감소 비율 (독) */
-  healReduction?: number;
-  /** 이동속도 감소 비율 (둔화) */
-  moveSpeedReduction?: number;
+/** 적중 시 부여 효과 */
+export interface OnHit {
+  status: StatusId;
+  /** 지속시간 (초). 없으면 상태 기본값 */
+  dur?: number;
+  /** 둔화 비율 등 세기 */
+  power?: number;
+  /** 발동 확률 (기본 1) */
+  chance?: number;
 }
 
-/** 런타임 개체에 붙는 상태이상 인스턴스 */
-export interface ActiveStatus {
-  id: StatusEffectId;
-  remainingSec: number;
-  stacks: number;
-  /** 시전 시점 ATK 스냅샷 (독/화상 피해 계산) */
-  casterAtk: number;
-  sourceId: string;
+/** 몬스터 · 함정 · 군주 공용 변형치 — 기본 정의와 Ⅳ 갈래에 쓴다 */
+export interface Mods {
+  hpMul?: number;
+  atkMul?: number;
+  aspdMul?: number;
+  rangeMul?: number;
+  aoeMul?: number;
+  /** 광역 반경을 새로 부여 (단일 공격 → 광역) */
+  aoe?: number;
+  armor?: number;
+  magicResist?: number;
+  onHit?: OnHit[];
+  lifesteal?: number;
+  /** N타마다 광역 (aoe 반경 없으면 50) */
+  nthAoe?: number;
+  /** N타마다 기절 */
+  nthStun?: { every: number; dur: number };
+  blockAdd?: number;
+  bleedStacks?: number;
+  summonAdd?: number;
+  summonPower?: number;
+  undyingSec?: number;
+  /** HP 비율 이하 적에게 피해 배율 */
+  execute?: { below: number; mul: number };
+  crit?: { chance: number; mul: number };
+  /** 연쇄 번개 대상 수 */
+  chain?: number;
+  multiShot?: number;
+  /** 공중 대상 피해 배율 */
+  antiAirMul?: number;
+  regen?: number;
+  /** 처치 시 최대 HP 비율 회복 */
+  killHeal?: number;
+  /** 급습 시 주변 적 출혈 */
+  diveBleed?: boolean;
+  /* 함정 전용 */
+  burstCount?: number;
+  fireZone?: boolean;
+  vulnerable?: number;
+  slow?: number;
+  knockback?: number;
+  stun?: number;
+  firstHitMul?: number;
 }
 
 /* ------------------------------------------------------------------ */
-/* 능력 (몬스터 / 보스 / 함정 / 모험가 공용)                               */
-/* ------------------------------------------------------------------ */
-
-export type Ability =
-  /** 적중 시 상태이상 부여 */
-  | { kind: "APPLY_STATUS"; status: StatusEffectId; durationSec?: number; chance?: number }
-  /** 가한 피해의 ratio 만큼 회복 */
-  | { kind: "LIFESTEAL"; ratio: number }
-  /** 받는 피해 감소 */
-  | { kind: "DAMAGE_REDUCTION"; nature: DamageNature; ratio: number }
-  /** N타마다 광역 타격 (aoe 반경) */
-  | { kind: "NTH_HIT_AOE"; every: number }
-  /** N타마다 흡혈 마법 공격 */
-  | { kind: "NTH_HIT_MAGIC_LIFESTEAL"; every: number; ratio: number }
-  /** 초당 최대HP 비율 재생 */
-  | { kind: "REGEN"; maxHpRatioPerSec: number }
-  /** 하수인 소환 */
-  | {
-      kind: "SUMMON";
-      cooldownSec: number;
-      /** 소환수 스탯 = 시전자 스탯 x statRatio */
-      statRatio: number;
-      maxAlive: { unitId: MonsterId; count: number }[];
-    }
-  /** 벽면 매복 — 감지 반경 안에 들어오면 도약 */
-  | { kind: "AMBUSH_LEAP" }
-  /** 고속 도약 진입 */
-  | { kind: "LEAP" }
-  /** 공중 배치 후 지상 후방으로 급강하 */
-  | { kind: "DIVE" }
-  /** 사망 피해를 받으면 charges 회 durationSec 동안 불사 */
-  | { kind: "UNDYING"; durationSec: number; charges: number }
-  /** 처치 시 최대HP 비율 회복 (+ 즉시 재도약) */
-  | { kind: "ON_KILL_HEAL"; maxHpRatio: number; resetLeap: boolean }
-  /**
-   * 함정 지속 피해 — 초당 ATK x dpsAtkRatio, durationSec 동안.
-   * afterContact: 공격이 계속 닿는 동안은 보류, 닿지 않게 된 순간부터 시작 (화염 방사 포탑)
-   */
-  | { kind: "LINGER_DOT"; status: "BURN" | "POISON"; dpsAtkRatio: number; durationSec: number; afterContact?: boolean }
-  /**
-   * 연쇄 — 맞은 적에서 jumpRange 안의 다른 적에게 계속 번진다 (같은 적은 1회만).
-   * statusMaxJumps: 연쇄로 맞은 적 중 이 순번까지만 상태이상(기절) 부여
-   */
-  | { kind: "CHAIN"; jumpRange: number; statusMaxJumps?: number }
-  /** 착탄 지점 지속 장판 */
-  | { kind: "GROUND_ZONE"; status: DotStatusId; durationSec: number; dpsAtkRatio: number }
-  /** 공격 시 주변(aoe 반경) 아군 최대HP 비율 치유 */
-  | { kind: "HEAL_ALLIES_ON_ATTACK"; maxHpRatio: number }
-  /** 단일/광역 회복 — 회복량 = ATK x powerAtkRatio */
-  | { kind: "HEAL"; area: boolean; powerAtkRatio: number }
-  /** 주변(aoe 반경) 아군 피해 감소 오라 */
-  | { kind: "AURA_DAMAGE_REDUCTION"; ratio: number }
-  /** 주변(aoe 반경) 아군 공격력 증가 오라 */
-  | { kind: "AURA_ATK_BUFF"; ratio: number }
-  /** 주기적 자기 보호막 (최대HP 비율) */
-  | { kind: "PERIODIC_SHIELD"; intervalSec: number; maxHpRatio: number }
-  /** 주기적 아군 상태이상 정화 */
-  | { kind: "PERIODIC_CLEANSE"; intervalSec: number; count: number; statuses: StatusEffectId[] }
-  /** 동시 다중 대상 공격 */
-  | { kind: "MULTI_SHOT"; targets: number }
-  /** 치명타 */
-  | { kind: "CRIT"; chance: number; multiplier: number }
-  /** 터렛 대상 피해 배율 */
-  | { kind: "BONUS_VS_TURRET"; multiplier: number }
-  /** 넉백 */
-  | { kind: "KNOCKBACK"; distance: number };
-
-/* ------------------------------------------------------------------ */
-/* 해금 조건                                                            */
-/* ------------------------------------------------------------------ */
-
-export type UnlockCondition =
-  | { kind: "INITIAL" }
-  /** 대응 하위 유닛이 해당 레벨 도달 (조합 아님 — 하위 유닛은 소모되지 않는다) */
-  | { kind: "UNIT_LEVEL"; unitId: MonsterId; level: number }
-  /** 해당 스테이지 클리어 */
-  | { kind: "STAGE_CLEAR"; difficulty: Difficulty; stage: number }
-  /** 일반 스테이지 해당 층 개방(= 직전 층 클리어) 시 사용 가능 */
-  | { kind: "STAGE_REACHED"; stage: number };
-
-/* ------------------------------------------------------------------ */
-/* 육성 몬스터 (SPEC §6)                                                */
+/* 몬스터 (SPEC §6)                                                     */
 /* ------------------------------------------------------------------ */
 
 export type MonsterId =
-  | "mud-golem"
   | "goblin"
-  | "skeleton"
-  | "spider"
-  | "bat"
-  | "stone-golem"
-  | "hobgoblin"
+  | "mud-golem"
   | "skeleton-mage"
-  | "venom-spider"
-  | "vampire-bat"
-  | "iron-golem"
+  | "bat"
+  | "spider"
   | "troll"
   | "lich"
-  | "giant-spider"
   | "gargoyle"
   | "dullahan"
-  | "vampire"
-  | "balrog";
+  | "vampire";
+
+/**
+ * - BLOCKER: 길 위 저지형 근접
+ * - RANGED: 길옆 원거리
+ * - FLYER: 공중, 지킬 지점 주변을 날며 공격 (저지 불가)
+ * - LEAPER: 길옆에서 길 위 적에게 도약 (거미)
+ * - SUMMONER: 길옆 원거리 + 길 위에 해골 소환 (리치)
+ * - DIVER: 공중, 후방 급습 (뱀파이어)
+ */
+export type MonsterRole = "BLOCKER" | "RANGED" | "FLYER" | "LEAPER" | "SUMMONER" | "DIVER";
+
+export type Branch = "A" | "B";
+
+export type Tier = 1 | 2 | 3 | 4;
+
+export interface BranchDef {
+  name: string;
+  desc: string;
+  mods: Mods;
+}
+
+export interface UnlockRule {
+  /** 해금 비용 (골드). 0 = 처음부터 */
+  gold: number;
+  /** 이 일반 스테이지 번호(S)를 클리어하면 상점에 열림. 0 = 처음부터 */
+  afterStage: number;
+}
 
 export interface MonsterDef {
   id: MonsterId;
   name: string;
-  tier: UnitTier;
-  zone: PlacementZone;
-  layer: RenderLayer;
-  /** Lv.1 기준 */
-  base: CombatStats;
-  radii: Radii;
-  /** false 면 지상 모험가를 저지하지 못한다 (공중 유닛 등) */
-  blocksGround: boolean;
+  role: MonsterRole;
+  zone: Zone;
+  cost: number;
+  command: number;
+  hp: number;
+  atk: number;
+  aspd: number;
+  /** 공격 사거리 (근접은 0 — 접촉 거리) */
+  range: number;
+  /** 감지 반경 (지킬 지점 기준) */
+  detect: number;
+  move: number;
+  /** 저지 수 (저지형만) */
+  block: number;
+  /** 충돌 반경 */
+  size: number;
+  shape: AttackShape;
+  aoe: number;
+  nature: DamageNature;
   canHitAir: boolean;
-  damageNature: DamageNature;
-  attackShape: AttackShape;
-  targetPriority: TargetPriority;
-  role: string;
-  description: string;
-  abilities: Ability[];
-  /** 정예 Lv.10 고유 각성 패시브 */
-  awakening?: { level: number; description: string; abilities: Ability[] };
-  unlock: UnlockCondition;
-  /** 해금 트리상 하위 유닛 */
-  evolvesFrom?: MonsterId;
-}
-
-/* ------------------------------------------------------------------ */
-/* 던전 군주 (SPEC §7) — 내부 id 는 v2 아군 보스 id 를 그대로 쓴다          */
-/* ------------------------------------------------------------------ */
-
-export type AllyBossId = "fenrir" | "chimera" | "arcane-colossus" | "corrupted-worldtree" | "dragon";
-
-export interface AllyBossDef {
-  id: AllyBossId;
-  name: string;
-  chapter: ChapterId;
-  /** 해금 조건 */
-  unlock: UnlockCondition;
-  /** 공중 군주 (어디든 이동) */
   flying: boolean;
-  layer: RenderLayer;
-  base: CombatStats;
-  radii: Radii;
-  blocksGround: boolean;
-  canHitAir: boolean;
-  damageNature: DamageNature;
-  attackShape: AttackShape;
-  targetPriority: TargetPriority;
+  mods: Mods;
+  branches: Record<Branch, BranchDef>;
+  branchCost: number;
+  unlock: UnlockRule;
+  /** 단계별 스프라이트 (Ⅰ, Ⅱ, Ⅲ, Ⅳ) */
+  sprites: [string, string, string, string];
+  short: string;
   description: string;
-  abilities: Ability[];
-  /** 스프라이트 렌더 배율 (판정 반경과 무관) */
-  spriteScale: number;
-  /** 고유 스킬 2개 */
-  skills: [LordSkillSlot, LordSkillSlot];
-}
-
-export interface LordSkillSlot {
-  id: SkillId;
-  cooldownSec: number;
 }
 
 /* ------------------------------------------------------------------ */
-/* 함정 (SPEC §8)                                                       */
+/* 함정 (SPEC §9)                                                       */
 /* ------------------------------------------------------------------ */
 
-export type TrapId =
-  | "arrow-turret"
-  | "flame-turret"
-  | "mine"
-  | "spike-floor"
-  | "poison-gas"
-  | "lightning-trap"
-  | "fire-tripwire"
-  | "crusher-wall";
+export type TrapId = "arrow-turret" | "mine" | "spike-floor" | "flame-turret" | "poison-gas" | "lightning-trap" | "crusher-wall";
 
 /**
- * - TURRET: HP 보유, 파괴 가능, 반복 공격
- * - AMBUSH: 1회 발동 후 소멸
- * - INSTALL: 1회성 특수 기믹
- * 1회성 함정(AMBUSH/INSTALL)은 자동 복구되지 않는다 — 유물 '재조립 톱니'로만 매복 함정을 재설치.
+ * - TURRET: 길옆 포탑, HP 보유 · 부서지면 25초 뒤 재건
+ * - AMBUSH: 길 위 매복, 밟히면 (지연 후) 발동 → 재장전
+ * - FLOOR: 길 위 지속 장판
+ * - CRUSHER: 길옆, 가까운 길 위 지점을 주기적으로 내려침 + 밀어내기
  */
-export type TrapCategory = "TURRET" | "AMBUSH" | "INSTALL";
-
-export type TrapShape =
-  | "SINGLE"
-  | "CIRCLE"
-  | "CONE"
-  /** 벽 ↔ 반대편 벽 직선 연결 */
-  | "SPAN_LINE"
-  /** 통로 방향 직사각형 */
-  | "RECT_ALONG_NORMAL";
-
-export interface TrapRadii {
-  footprint: number;
-  /** 터렛 사거리 */
-  attack?: number;
-  /** 매복/설치형 발동 반경 */
-  trigger?: number;
-  aoe: number;
-}
+export type TrapKind = "TURRET" | "AMBUSH" | "FLOOR" | "CRUSHER";
 
 export interface TrapDef {
   id: TrapId;
   name: string;
-  category: TrapCategory;
-  zone: PlacementZone;
-  layer: "GROUND_TRAP";
-  /** 터렛형만 보유 */
-  hp?: number;
-  /** 피해량. 독가스 폭탄은 초당 피해 */
+  kind: TrapKind;
+  zone: Zone;
+  cost: number;
+  command: number;
+  hp: number;
   atk: number;
-  /** 터렛형 초당 공격 횟수 */
-  aspd?: number;
-  radii: TrapRadii;
-  shape: TrapShape;
+  /** 포탑 공속 (초당) */
+  aspd: number;
+  /** 매복 재장전 · 압착 주기 (초) */
+  period: number;
+  range: number;
+  trigger: number;
+  aoe: number;
+  shape: AttackShape;
+  nature: DamageNature;
   canHitAir: boolean;
-  damageNature: DamageNature;
-  singleUse: boolean;
+  size: number;
+  /** 매복 발동 지연 선택지 */
+  delays?: number[];
+  mods: Mods;
+  /** 독가스 · 지속 장판 지속시간 */
+  duration?: number;
+  branches: Record<Branch, BranchDef>;
+  branchCost: number;
+  unlock: UnlockRule;
+  short: string;
   description: string;
-  abilities: Ability[];
-  unlock: UnlockCondition;
+}
+
+export type CardRef = { kind: "MONSTER"; id: MonsterId } | { kind: "TRAP"; id: TrapId };
+
+export const cardKey = (c: CardRef): string => `${c.kind}:${c.id}`;
+
+/* ------------------------------------------------------------------ */
+/* 군주 (SPEC §7)                                                       */
+/* ------------------------------------------------------------------ */
+
+export type LordId = "fenrir" | "chimera" | "arcane-colossus" | "corrupted-worldtree" | "dragon";
+
+export type SkillId = "roar" | "pounce" | "meteor" | "chain-lightning" | "mana-barrier" | "entangle" | "life-spring" | "terror-roar";
+
+export interface LordDef {
+  id: LordId;
+  name: string;
+  /** 이 챕터 보스(X-4)를 클리어하면 구매 가능. 0 = 처음부터 */
+  afterChapter: number;
+  price: number;
+  flying: boolean;
+  hp: number;
+  atk: number;
+  aspd: number;
+  move: number;
+  range: number;
+  detect: number;
+  block: number;
+  size: number;
+  shape: AttackShape;
+  aoe: number;
+  nature: DamageNature;
+  canHitAir: boolean;
+  mods: Mods;
+  /** 공격 시 주변 아군 최대 HP 비율 회복 */
+  healAllies?: number;
+  skills: [{ id: SkillId; cd: number }, { id: SkillId; cd: number }];
+  spriteScale: number;
+  short: string;
+  description: string;
+}
+
+export interface SkillDef {
+  id: SkillId;
+  name: string;
+  /** 조준이 필요한지 (false 면 군주 위치에서 즉시) */
+  aimed: boolean;
+  radius: number;
+  desc: string;
 }
 
 /* ------------------------------------------------------------------ */
-/* 모험가 (SPEC §9)                                                     */
+/* 적 (SPEC §10)                                                        */
 /* ------------------------------------------------------------------ */
 
-export type AdventurerId =
+export type EnemyId =
+  | "recruit"
   | "knight"
   | "archer"
   | "mage"
-  | "healer"
+  | "priest"
+  | "thief"
+  | "shieldbearer"
+  | "griffin"
+  | "sapper"
+  | "berserker"
   | "paladin"
   | "ranger"
   | "archmage"
-  | "saint";
+  | "saint"
+  | "boss-grom"
+  | "boss-sylva"
+  | "boss-orvin"
+  | "boss-elia"
+  | "boss-leon";
 
-export type AdventurerClass = "BASIC" | "HERO";
+export type EnemyClass = "BASIC" | "HERO" | "BOSS";
 
-export interface AdventurerDef {
-  id: AdventurerId;
+export type BossSkill =
+  | { kind: "CHARGE"; every: number; dist: number; stun: number }
+  | { kind: "SUMMON"; every: number; enemy: EnemyId; count: number }
+  | { kind: "ENRAGE"; below: number; atkMul: number; moveMul: number }
+  | { kind: "BLINK"; every: number; dist: number }
+  | { kind: "METEOR"; every: number; ratio: number; radius: number }
+  | { kind: "MASS_HEAL"; every: number; radius: number; ratio: number }
+  | { kind: "REVIVE"; every: number; count: number }
+  | { kind: "INVULN"; below: number; dur: number }
+  | { kind: "HOLY_WAVE"; every: number; length: number; ratio: number };
+
+export interface EnemyDef {
+  id: EnemyId;
   name: string;
-  class: AdventurerClass;
-  base: CombatStats;
-  radii: Radii;
+  cls: EnemyClass;
+  hp: number;
+  atk: number;
+  aspd: number;
+  move: number;
+  range: number;
+  aoe: number;
+  armor: number;
+  magicResist: number;
+  bounty: number;
+  lives: number;
+  size: number;
+  flying: boolean;
   canHitAir: boolean;
-  damageNature: DamageNature;
-  attackShape: AttackShape;
-  targetPriority: TargetPriority;
-  /** 뱀파이어의 후방 우선 타격 대상 여부 (힐러·마법사·궁수 계열) */
-  isBackline: boolean;
-  isHealer: boolean;
-  /** 일반 웨이브 첫 등장 스테이지 S (1~50) */
+  nature: DamageNature;
+  /** 일반 스테이지 첫 등장 S */
   firstStage: number;
-  /** 영웅: 챕터 보스로 데뷔하는 스테이지 S */
-  debutStage?: number;
+  /** 원거리면 공중 유닛 우선 */
+  preferAir?: boolean;
+  /** 후방 대상 (뱀파이어 급습 대상) */
+  backline?: boolean;
+  evasion?: number;
+  thief?: boolean;
+  sapper?: boolean;
+  /** 주변 아군 회복: amount (S=1 기준), interval, radius */
+  heal?: { amount: number; every: number; radius: number; cleanse?: boolean };
+  berserk?: boolean;
+  auraDR?: { ratio: number; radius: number };
+  shield?: { every: number; ratio: number };
+  multiShot?: number;
+  crit?: { chance: number; mul: number };
+  blink?: { every: number; dist: number };
+  bossSkills?: BossSkill[];
+  sprite: string;
+  spriteScale: number;
   description: string;
-  abilities: Ability[];
 }
 
 /* ------------------------------------------------------------------ */
 /* 맵 (SPEC §3)                                                         */
 /* ------------------------------------------------------------------ */
 
-export type ChapterId = 1 | 2 | 3 | 4 | 5;
+export type MapTheme = "moss" | "canyon" | "crystal" | "cathedral" | "lava";
 
-/** 예: "s-cave-a", "twin-passage-boss" */
-export type MapId = string;
-
-/** 챕터 내 맵 구조 — 1~3층 A / 4~5층 B / 6~7층 C / 8층 BOSS */
-export type MapVariant = "A" | "B" | "C" | "BOSS";
-
-export interface WallSegment {
+export interface RouteDef {
   id: string;
-  a: Vec2;
-  b: Vec2;
-  /** 통로 안쪽을 향하는 단위 법선 */
-  normal: Vec2;
-  /** 벽 스냅 시 개체 회전값 (라디안, 법선 방향) */
-  angle: number;
-  length: number;
-}
-
-export interface SpawnPoint {
-  id: string;
-  position: Vec2;
+  /** 입구 노드부터 메인 코어 노드까지 */
+  nodes: string[];
 }
 
 export interface MapDef {
-  id: MapId;
+  id: string;
+  name: string;
   chapter: ChapterId;
-  variant: MapVariant;
-  /** 월드 크기 (가로형) */
+  theme: MapTheme;
   width: number;
   height: number;
-  name: string;
-  description: string;
-  /** 통로 다각형 — 겹칠 수 있으며 바닥 = 합집합 */
-  floorPolygons: Polygon[];
-  /** 스냅 가능한 벽면 선분 (합집합 경계) */
-  wallSegments: WallSegment[];
-  spawnPoints: SpawnPoint[];
-  corePoint: Vec2;
-  /** spawnPoint.id → 해당 입구에서 코어까지의 경로점 */
-  waypoints: Record<string, Vec2[]>;
+  pathWidth: number;
+  nodes: Record<string, Vec2>;
+  routes: RouteDef[];
+  /** 입구 노드 id */
+  spawns: string[];
+  core: string;
+  /** 보조 코어가 있는 노드 id */
+  subCores: string[];
+}
+
+/** 런타임 해석된 경로 */
+export interface ResolvedRoute {
+  id: string;
+  spawn: string;
+  points: Vec2[];
+  /** 누적 거리 (points 와 같은 길이) */
+  cum: number[];
+  length: number;
+  /** 이 경로가 지나는 보조 코어 (경로 거리 순) */
+  subCores: { id: string; at: number }[];
+}
+
+export interface Edge {
+  a: Vec2;
+  b: Vec2;
+}
+
+export interface Decor {
+  kind: "rock" | "pillar" | "crystal" | "bones" | "pool" | "torch" | "mushroom";
+  pos: Vec2;
+  r: number;
+  seed: number;
+}
+
+export interface ResolvedMap {
+  def: MapDef;
+  routes: ResolvedRoute[];
+  edges: Edge[];
+  core: Vec2;
+  subCores: { id: string; pos: Vec2 }[];
+  spawns: { id: string; pos: Vec2 }[];
+  decor: Decor[];
 }
 
 /* ------------------------------------------------------------------ */
-/* 스테이지 (SPEC §2, §5)                                                */
+/* 스테이지 · 웨이브 (SPEC §2, §5, §10.4)                                */
 /* ------------------------------------------------------------------ */
 
-/** 예: "NORMAL-12", "ADVANCED-50" */
 export type StageKey = `${Difficulty}-${number}`;
 
 export interface SpawnGroup {
-  adventurerId: AdventurerId;
+  enemy: EnemyId;
   count: number;
-  spawnId: string;
+  route: string;
   /** 웨이브 시작 후 첫 개체 출현까지 (초) */
-  startOffsetSec: number;
-  /** 같은 그룹 개체 간 출현 간격 (초) */
-  intervalSec: number;
-  /** 8층 보스 개체 여부 (HP 추가 배율 적용) */
-  isBoss: boolean;
+  start: number;
+  interval: number;
 }
 
 export interface WaveDef {
   index: number;
-  /** 이전 웨이브 시작 후 이 웨이브 시작까지 (초). 첫 웨이브는 전투 시작 기준 */
-  delaySec: number;
   groups: SpawnGroup[];
-  /** 웨이브 특성 (SPEC §9.3) — 고정값, 챕터당 4웨이브 */
-  trait?: WaveTrait;
+  /** 마지막 출현까지 걸리는 시간 */
+  duration: number;
+  /** 고비 · 최종 표시 */
+  tag?: "CRISIS" | "FINAL" | "BOSS";
 }
-
-/* ------------------------------------------------------------------ */
-/* 웨이브 특성 (SPEC §9.3)                                               */
-/* ------------------------------------------------------------------ */
-
-/**
- * - TRAP_SIGHT: 매복·설치 함정을 감지해 공격 1회로 해체
- * - TURRET_HUNT: 터렛 우선 추격 + 터렛 대상 피해 1.5배
- * - TARGET_RANGED: 원거리 몬스터(공격 사거리 60 이상) 우선 추격
- * - HASTE: 이동속도 +30%
- */
-export type WaveTraitKind = "TRAP_SIGHT" | "TURRET_HUNT" | "TARGET_RANGED" | "HASTE";
-
-export interface WaveTrait {
-  kind: WaveTraitKind;
-  /** 특성이 붙는 직업 (해당 웨이브의 이 직업 전원) */
-  job: AdventurerId;
-}
-
-/* ------------------------------------------------------------------ */
-/* 스테이지 임무 · 기믹 · 경제 (SPEC §2.6, §4.4.2, §5)                    */
-/* ------------------------------------------------------------------ */
-
-export type StageMission =
-  /** 군주가 한 번도 쓰러지지 않음 */
-  | { kind: "LORD_ALIVE" }
-  /** 웨이브 조기 호출 n회 이상 */
-  | { kind: "EARLY_CALLS"; count: number }
-  /** 군주 스킬 n회 이상 */
-  | { kind: "SKILL_CASTS"; count: number }
-  /** 해당 몬스터 n기 이상 소환 */
-  | { kind: "USE_UNIT"; id: MonsterId; count: number }
-  /** 함정으로 n명 이상 처치 */
-  | { kind: "TRAP_KILLS"; count: number }
-  /** 군주로 n명 이상 처치 */
-  | { kind: "LORD_KILLS"; count: number }
-  /** 함정 소환 0 */
-  | { kind: "NO_TRAP" };
-
-export type GimmickId = "MANA_WELL" | "LAVA" | "ROCKFALL" | "DARK";
-
-export interface StageEconomy {
-  startMana: number;
-  manaPerSec: number;
-  commandCap: number;
-  /** 챕터 배율 (처치 마력 · 조기 호출 보너스) */
-  factor: number;
-}
-
-export type DailyMissionId = "CLEAR" | "KILLS" | "SKILLS" | "EARLY_CALLS" | "SUMMONS" | "THREE_STAR";
-
-export interface DailyState {
-  /** 기기 현지 날짜 YYYY-MM-DD */
-  date: string;
-  progress: Partial<Record<DailyMissionId, number>>;
-  claimed: DailyMissionId[];
-}
-
-export type BranchChoice = "A" | "B";
-
-export interface Deck {
-  /** 최대 6종 */
-  monsters: MonsterId[];
-  /** 최대 2종 */
-  traps: TrapId[];
-  lord: AllyBossId;
-}
-
-/* ------------------------------------------------------------------ */
-/* 유물 & 스킬 (SPEC §10, §11)                                           */
-/* ------------------------------------------------------------------ */
-
-export type SkillId = "meteor" | "chain-lightning" | "frost-storm" | "tornado" | "roar" | "entangle";
-
-export type RelicId =
-  | "rusty-gear"
-  | "golem-heartstone"
-  | "sharp-fang"
-  | "goblin-vault"
-  | "viper-fang"
-  | "bat-cloak"
-  | "mana-crystal"
-  | "ember-jar"
-  | "engineer-hammer"
-  | "broken-crown"
-  | "hunter-scope"
-  | "chain-detonator"
-  | "wraith-lantern"
-  | "mana-scale"
-  | "warlord-banner"
-  | "guardian-seal"
-  | "rebuild-gear"
-  | "war-horn"
-  | "legion-pact"
-  | "abyss-eye";
 
 export interface StoryCard {
   title: string;
-  /** 2~3줄 */
   lines: string[];
 }
 
@@ -600,53 +451,106 @@ export interface StageDef {
   key: StageKey;
   difficulty: Difficulty;
   chapter: ChapterId;
-  /** 챕터 내 층 (1~8) */
+  /** 챕터 내 스테이지 (1~4) */
   floor: number;
-  /** 전체 스테이지 번호 S (1~40) */
+  /** 전체 번호 S (1~20) */
   index: number;
   label: string;
-  mapId: MapId;
-  isBossStage: boolean;
-  /** 적 HP/ATK 배율 (난이도 포함) */
-  enemyMultiplier: number;
-  /** 8층 보스 개체 HP 추가 배율 */
-  bossHpMultiplier: number;
+  name: string;
+  mapId: string;
+  isBoss: boolean;
+  enemyHpMul: number;
+  enemyAtkMul: number;
   waves: WaveDef[];
-  economy: StageEconomy;
-  gimmick?: GimmickId;
-  /** ★3 스테이지 임무 */
-  mission: StageMission;
-  /** X-1 / X-8 연출 카드 */
+  startMana: number;
+  commandCap: number;
+  /** 챕터 배율 (현상금 · 재건 · 조기 호출) */
+  factor: number;
+  lives: number;
   storyCard?: StoryCard;
-  /** 1~7층 RESULT 상단 전황 보고 1줄 */
-  battleReport?: string;
+  report?: string;
+  /** 이 스테이지에서 처음 나오는 적 */
+  newEnemies: EnemyId[];
 }
 
 /* ------------------------------------------------------------------ */
-/* 배치 & 세이브                                                        */
+/* 특성 트리 (SPEC §8.3)                                                 */
 /* ------------------------------------------------------------------ */
 
-export type PlacedEntity =
-  | { kind: "MONSTER"; defId: MonsterId; position: Vec2; rotation: number }
-  | { kind: "TRAP"; defId: TrapId; position: Vec2; rotation: number; spanEnd?: Vec2; delay?: number };
+export type TalentBranch = "LEGION" | "TRAP" | "LORD" | "DUNGEON";
+
+export type TalentId =
+  | "legion-hp"
+  | "legion-atk"
+  | "legion-command"
+  | "legion-respawn"
+  | "legion-block"
+  | "legion-iv"
+  | "trap-atk"
+  | "trap-rearm"
+  | "trap-hp"
+  | "trap-aoe"
+  | "trap-cost"
+  | "trap-double"
+  | "lord-hp"
+  | "lord-regen"
+  | "lord-respawn"
+  | "lord-skill1"
+  | "lord-skill2"
+  | "lord-cd"
+  | "dungeon-regen"
+  | "dungeon-start"
+  | "dungeon-bounty"
+  | "dungeon-subcore"
+  | "dungeon-greed"
+  | "dungeon-lives";
+
+export interface TalentDef {
+  id: TalentId;
+  branch: TalentBranch;
+  name: string;
+  /** 랭크당 효과 문구 */
+  desc: string;
+  maxRank: number;
+  cost: number;
+  /** 랭크당 수치 */
+  value: number;
+}
+
+export type TalentRanks = Partial<Record<TalentId, number>>;
+
+/* ------------------------------------------------------------------ */
+/* 세이브                                                               */
+/* ------------------------------------------------------------------ */
+
+export interface Deck {
+  /** 최대 8장 */
+  cards: CardRef[];
+  lord: LordId;
+}
 
 export interface StageRecord {
   cleared: boolean;
   clearCount: number;
-  firstClearedAt?: string;
-  /** 최고 별점 (0~3) */
-  stars?: number;
+  stars: number;
+  bestLives: number;
 }
 
 export interface GameSettings {
   battleSpeed: BattleSpeed;
-  /** 전체 음소거 */
   muted: boolean;
   bgmVolume: number;
   sfxVolume: number;
   vibration: boolean;
-  /** 화면 흔들림 · 번쩍임 연출 (끄면 흔들림/가장자리 섬광/정지 연출 없음) */
   screenFx: boolean;
+}
+
+export type DailyMissionId = "CLEAR" | "KILLS" | "SKILLS" | "EARLY_CALLS" | "UPGRADES" | "THREE_STAR";
+
+export interface DailyState {
+  date: string;
+  progress: Partial<Record<DailyMissionId, number>>;
+  claimed: DailyMissionId[];
 }
 
 export interface SaveData {
@@ -654,32 +558,16 @@ export interface SaveData {
   createdAt: string;
   updatedAt: string;
   gold: number;
-  magicStone: number;
-  /** 해금된 몬스터와 레벨 (1~10, 정예 1~20). 키가 없으면 미해금 */
-  unitLevels: Partial<Record<MonsterId, number>>;
-  /** 현재 레벨에서 쌓인 경험치 */
-  unitXp: Partial<Record<MonsterId, number>>;
-  /** 선택한 진화 분기 */
-  unitBranches: Partial<Record<MonsterId, BranchChoice>>;
-  /** 해금된 함정과 레벨 (1~12). 키가 없으면 미해금 */
-  trapLevels: Partial<Record<TrapId, number>>;
-  /** 해금된 군주와 레벨 (1~20) */
-  lordLevels: Partial<Record<AllyBossId, number>>;
-  lordXp: Partial<Record<AllyBossId, number>>;
+  unlockedMonsters: MonsterId[];
+  unlockedTraps: TrapId[];
+  ownedLords: LordId[];
+  /** cardKey → 해금한 Ⅳ 갈래 */
+  branches: Record<string, Branch[]>;
+  talents: TalentRanks;
   deck: Deck;
   stageRecords: Partial<Record<StageKey, StageRecord>>;
-  /** 스테이지별 마지막 사전 배치 (재도전 시 복원) */
-  lastDeployments: Partial<Record<StageKey, PlacedEntity[]>>;
-  /** 이미 본 연출 카드 */
   seenStoryCards: StageKey[];
-  settings: GameSettings;
-  /** 별로 받은 유물 (SPEC §11) */
-  claimedRelics: RelicId[];
-  /** 사전 착용 유물 (최대 2) */
-  equippedRelics: RelicId[];
-  /** 심연의 눈 힌트를 이미 보여 줬는지 (1회성) */
-  relicHintSeen: boolean;
-  /** 이미 본 가이드 카드 (SPEC §2.4) */
   seenGuides: string[];
+  settings: GameSettings;
   daily: DailyState;
 }

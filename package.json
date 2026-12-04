@@ -7,10 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "verify:store": "tsx scripts/verify-store.ts",
-    "verify:placement": "tsx scripts/verify-placement.ts",
-    "verify:battle": "tsx scripts/verify-battle.ts",
-    "sim:balance": "tsx scripts/simulateBalance.ts"
+    "sim:balance": "tsx scripts/simulateBalance.ts",
+    "verify:maps": "tsx scripts/verifyMaps.ts"
   },
   "dependencies": {
     "lucide-react": "^1.86.0",

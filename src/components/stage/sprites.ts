@@ -6,9 +6,8 @@
  * - 함정은 "앞" 이 +x 방향 (벽 부착 시 통로 방향으로 회전), 터렛 머리는 aim 각도로 회전한다.
  */
 
-import type { AdventurerId, AllyBossId, MonsterId, TrapId } from "@/types/game";
-
-export type SpriteId = MonsterId | AllyBossId | TrapId | AdventurerId;
+/** 스프라이트 이름 — 몬스터 · 군주 · 함정 · 모험가 정의의 sprite 필드 */
+export type SpriteId = string;
 
 export interface SpriteOpts {
   t: number;
@@ -955,6 +954,160 @@ function paladin(c: C) {
   fs(c, "#e5e7eb");
 }
 
+
+/* ------------------------------------------------------------------ */
+/* v4 신규 모험가                                                        */
+/* ------------------------------------------------------------------ */
+
+function headSkin(c: C, y = -0.32, r = 0.4, skin = "#f2c9a0") {
+  circ(c, 0, y, r);
+  fs(c, radial(c, 0, y, r, "#fde7cf", skin));
+  eyes(c, y + 0.04, 0.14, 0.05, INK);
+}
+
+function recruit(c: C, t: number) {
+  humanBody(c, "#a3a380", "#4d4d33", false);
+  headSkin(c);
+  // 가죽 모자
+  ell(c, 0, -0.55, 0.42, 0.18);
+  fs(c, "#78350f");
+  // 창
+  c.save();
+  c.translate(0.6, 0.5);
+  c.rotate(-0.15 + Math.sin(t * 5) * 0.05);
+  seg(c, 0, 0.2, 0, -0.95, "#92400e", 0.08);
+  poly(c, [-0.08, -0.9, 0.08, -0.9, 0, -1.15]);
+  fs(c, "#e5e7eb");
+  c.restore();
+}
+
+function thief(c: C, t: number) {
+  humanBody(c, "#3f3f46", "#09090b", false);
+  // 두건
+  circ(c, 0, -0.32, 0.46);
+  fs(c, radial(c, 0, -0.32, 0.46, "#52525b", "#18181b"));
+  rrect(c, -0.3, -0.4, 0.6, 0.14, 0.05);
+  fs(c, "#f2c9a0", null);
+  eyes(c, -0.33, 0.13, 0.05, "#fde047", true);
+  // 단검 두 자루
+  for (const sx of [-1, 1]) {
+    c.save();
+    c.translate(sx * 0.55, 0.45);
+    c.rotate(sx * (0.5 + Math.sin(t * 7 + sx) * 0.15));
+    poly(c, [-0.04, 0, 0.04, 0, 0, -0.45]);
+    fs(c, "#e5e7eb");
+    c.restore();
+  }
+  // 금화 주머니
+  circ(c, 0.25, 0.75, 0.16);
+  fs(c, "#ca8a04");
+}
+
+function shieldbearer(c: C) {
+  humanBody(c, "#64748b", "#1e293b", false);
+  circ(c, 0, -0.32, 0.46);
+  fs(c, radial(c, 0, -0.32, 0.46, "#cbd5e1", "#334155"));
+  rrect(c, -0.3, -0.36, 0.6, 0.1, 0.03);
+  fs(c, "#0f172a", null);
+  // 거대한 방패 (정면)
+  rrect(c, -0.78, -0.05, 1.56, 1.0, 0.18);
+  fs(c, radial(c, 0, 0.4, 0.9, "#94a3b8", "#334155"));
+  rrect(c, -0.06, 0.0, 0.12, 0.9, 0.03);
+  fs(c, "#eab308", null);
+  for (const [x, y] of [[-0.55, 0.15], [0.55, 0.15], [-0.55, 0.78], [0.55, 0.78]]) {
+    circ(c, x, y, 0.06);
+    fs(c, "#e2e8f0", null);
+  }
+}
+
+function griffin(c: C, t: number) {
+  const flap = Math.sin(t * 9) * 0.35;
+  // 날개
+  for (const s of [-1, 1]) {
+    c.save();
+    c.scale(s, 1);
+    c.rotate(-flap * 0.6);
+    poly(c, [0.2, -0.1, 1.15, -0.65, 1.25, -0.2, 1.05, 0.15, 0.7, 0.25, 0.25, 0.3]);
+    fs(c, radial(c, 0.7, -0.1, 0.8, "#fde68a", "#a16207"));
+    c.restore();
+  }
+  // 몸통 (사자)
+  ell(c, 0, 0.35, 0.45, 0.5);
+  fs(c, radial(c, 0, 0.35, 0.6, "#fbbf24", "#92400e"));
+  // 독수리 머리
+  circ(c, 0, -0.3, 0.36);
+  fs(c, radial(c, 0, -0.3, 0.36, "#ffffff", "#cbd5e1"));
+  poly(c, [-0.1, -0.2, 0.1, -0.2, 0, 0.05]);
+  fs(c, "#f59e0b");
+  eyes(c, -0.36, 0.13, 0.05, INK);
+  // 기수
+  circ(c, 0, 0.2, 0.2);
+  fs(c, "#3b82f6");
+}
+
+function sapper(c: C, t: number) {
+  humanBody(c, "#78716c", "#292524", false);
+  headSkin(c, -0.32, 0.4, "#d6a77a");
+  // 고글
+  for (const s of [-1, 1]) {
+    circ(c, s * 0.15, -0.3, 0.1);
+    fs(c, "#38bdf8");
+  }
+  seg(c, -0.4, -0.3, 0.4, -0.3, "#422006", 0.06);
+  // 폭탄
+  circ(c, 0.55, 0.45, 0.25);
+  fs(c, radial(c, 0.55, 0.45, 0.25, "#52525b", "#09090b"));
+  glowDot(c, 0.66, 0.2, 0.07 + Math.abs(Math.sin(t * 12)) * 0.04, "#f97316");
+  // 곡괭이
+  seg(c, -0.6, 0.8, -0.5, 0.0, "#92400e", 0.08);
+  poly(c, [-0.85, 0.05, -0.15, -0.12, -0.5, 0.05]);
+  fs(c, "#a1a1aa");
+}
+
+function berserker(c: C, t: number) {
+  humanBody(c, "#b45309", "#451a03", false);
+  headSkin(c, -0.32, 0.42, "#e0a070");
+  // 뿔 투구
+  ell(c, 0, -0.55, 0.45, 0.2);
+  fs(c, "#57534e");
+  for (const s of [-1, 1]) {
+    poly(c, [s * 0.35, -0.6, s * 0.7, -0.95, s * 0.48, -0.55]);
+    fs(c, "#f5f5f4");
+  }
+  // 수염
+  poly(c, [-0.25, -0.15, 0.25, -0.15, 0, 0.15]);
+  fs(c, "#c2410c");
+  // 쌍도끼
+  for (const s of [-1, 1]) {
+    c.save();
+    c.translate(s * 0.62, 0.45);
+    c.rotate(s * (0.3 + Math.sin(t * 8) * 0.2));
+    seg(c, 0, 0.2, 0, -0.6, "#78350f", 0.08);
+    poly(c, [0, -0.6, s * 0.35, -0.75, s * 0.35, -0.35, 0, -0.42]);
+    fs(c, "#d4d4d8");
+    c.restore();
+  }
+}
+
+/** 보스: 기본 모험가 위에 왕관 · 오라 */
+function bossAura(c: C, color: string, t: number) {
+  c.save();
+  c.globalAlpha = 0.35 + Math.sin(t * 3) * 0.1;
+  circ(c, 0, 0.1, 1.1);
+  const g = c.createRadialGradient(0, 0.1, 0.2, 0, 0.1, 1.1);
+  g.addColorStop(0, color);
+  g.addColorStop(1, "transparent");
+  c.fillStyle = g;
+  c.fill();
+  c.restore();
+}
+
+function crown(c: C, y = -0.78) {
+  poly(c, [-0.3, y + 0.12, -0.3, y - 0.08, -0.15, y + 0.02, 0, y - 0.14, 0.15, y + 0.02, 0.3, y - 0.08, 0.3, y + 0.12]);
+  fs(c, "#facc15");
+  glowDot(c, 0, y - 0.02, 0.05, "#ef4444");
+}
+
 /* ------------------------------------------------------------------ */
 /* 진입점                                                               */
 /* ------------------------------------------------------------------ */
@@ -985,6 +1138,52 @@ export function drawSprite(ctx: C, id: SpriteId, r: number, o: SpriteOpts) {
       break;
     case "troll":
       goblinoid(ctx, "#65a30d", "#1a2e05", "troll", t);
+      break;
+    case "recruit":
+      recruit(ctx, t);
+      break;
+    case "thief":
+      thief(ctx, t);
+      break;
+    case "shieldbearer":
+      shieldbearer(ctx);
+      break;
+    case "griffin":
+      griffin(ctx, t);
+      break;
+    case "sapper":
+      sapper(ctx, t);
+      break;
+    case "berserker":
+      berserker(ctx, t);
+      break;
+    case "priest":
+      healer(ctx, "healer", t);
+      break;
+    case "boss-grom":
+      bossAura(ctx, "#ef4444", t);
+      berserker(ctx, t);
+      crown(ctx, -0.95);
+      break;
+    case "boss-sylva":
+      bossAura(ctx, "#22c55e", t);
+      archer(ctx, "ranger");
+      crown(ctx);
+      break;
+    case "boss-orvin":
+      bossAura(ctx, "#a855f7", t);
+      caster(ctx, "archmage", t);
+      crown(ctx, -0.95);
+      break;
+    case "boss-elia":
+      bossAura(ctx, "#fde047", t);
+      healer(ctx, "saint", t);
+      crown(ctx, -0.9);
+      break;
+    case "boss-leon":
+      bossAura(ctx, "#f8fafc", t);
+      paladin(ctx);
+      crown(ctx, -0.85);
       break;
     case "skeleton":
       skeleton(ctx, "warrior", t);

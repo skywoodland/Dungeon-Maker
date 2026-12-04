@@ -1,0 +1,1228 @@
+"use client";
+
+/* eslint-disable react-hooks/refs -- 엔진 상태 · 카메라는 매 프레임 변하는 ref 이고, HUD 는 0.12초 tick 으로 다시 그린다 (게임 루프) */
+
+/**
+ * BATTLE — 킹덤 러쉬식 전투 화면 (SPEC_V4 §4)
+ *
+ * - 캔버스: 거대 던전 맵 + 카메라 (드래그 이동 · 핀치/휠 확대 · 미니맵 · [+][−][전체][코어])
+ * - 빈 바닥 탭 → 소환 원형 메뉴 (한 번 선택, 다시 눌러 소환). 개체 탭 → 강화 · Ⅳ 갈래 · 회수 · 집결 · 발동 시점
+ * - 군주: 초상화(HP 고리 · 60초 부활) + 스킬 2개 (조준 중 시간 0.3배)
+ * - 입구 해골: 다음 웨이브 미리보기 → 다시 누르면 조기 호출 (욕심의 대가)
+ * - 준비 시간 40초로 시작 (DEPLOY 화면 없음). 결과는 전투 화면 위 오버레이.
+ */
+
+import { Gauge, Heart, Lock, Maximize2, Minus, Pause, Plus, Shield, Skull, Swords, Target } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type WheelEvent as ReactWheelEvent } from "react";
+
+import { ENEMIES, FEATURE_TEXT, LORDS, SKILLS, SKILL_AIM_SLOWMO, STAGE_COUNT, TRAPS } from "@/data/balance";
+import { battleFeatures, guideById, introGuidesFor } from "@/data/guides";
+import { getStage, stageHeadcount, stageKey } from "@/data/stages";
+import {
+  FIXED_DT,
+  callNextWave,
+  canCallWave,
+  canRally,
+  cardCost,
+  cardDef,
+  cardsForPoint,
+  castBlock,
+  castSkill,
+  commandCap,
+  commandLord,
+  commandUsed,
+  createBattle,
+  drainEvents,
+  earlyCallBonus,
+  enemiesRemaining,
+  isPrep,
+  lordUnit,
+  manaRegen,
+  nextWaveIn,
+  placeCard,
+  rebuildBlock,
+  rebuildCost,
+  rebuildSubCore,
+  recall,
+  recallRefund,
+  resetSoundThrottle,
+  resolvePlacement,
+  selectable,
+  setRally,
+  setTrapDelay,
+  stepBattle,
+  unitById,
+  upgrade,
+  upgradeBlock,
+  upgradeCost,
+  wavesCleared,
+  zonesAt,
+  type BattleEvent,
+  type BattleState,
+  type SoundCue,
+} from "@/engine/battle";
+import { playSfx, type SfxName } from "@/engine/sound";
+import { useGameStore, type StageRef, type StageResult } from "@/store/useGameStore";
+import type { Branch, CardRef, Tier, Vec2 } from "@/types/game";
+
+import { StoryCardModal } from "../modals/StoryCardModal";
+import { GuideCard, skipAllGuides } from "../ui/GuideCard";
+import { cx, useToast } from "../ui/GameUI";
+import { SpriteToken } from "../ui/SpriteToken";
+import { MAX_ZOOM, VIEW_H, VIEW_W, clampCamera, fitZoom, screenToWorld, worldToScreen, zoomAt, type Camera } from "./camera";
+import { InfoBar, LordPanel, PauseMenu, ResultPanel, RingButton, TIER_NAME, WavePreview, branchLabel, cardSprite, ringSlot } from "./parts";
+import { drawBattle, drawMinimap, minimapToWorld, skullMarkers, type RenderUi } from "./render";
+
+/* ------------------------------------------------------------------ */
+/* 상수                                                                 */
+/* ------------------------------------------------------------------ */
+
+const MINIMAP_W = 150;
+const MINIMAP_H = 84;
+const DRAG_SLOP = 9;
+
+const SFX: Record<SoundCue, SfxName | null> = {
+  HIT: "HIT",
+  CRIT: "SLASH",
+  BOOM: "EXPLOSION",
+  ZAP: "LIGHTNING",
+  SUMMON: "PLACE",
+  UPGRADE: "LEVEL_UP",
+  DEATH: "KILL",
+  LEAK: "CORE",
+  WAVE: "BATTLE_START",
+  SKILL: "MAGIC",
+  BOSS: "ROAR",
+  VICTORY: "VICTORY",
+  DEFEAT: "DEFEAT",
+  COIN: null,
+};
+
+type Ring =
+  | { kind: "BUILD"; world: Vec2; cards: CardRef[]; selected: number | null }
+  | { kind: "UNIT"; uid: number; confirm: "RECALL" | Branch | "UP" | null }
+  | { kind: "SUBCORE"; id: string };
+
+interface Banner {
+  id: number;
+  title: string;
+  sub?: string;
+  tone: "wave" | "hero" | "boss" | "danger" | "good";
+}
+
+/** 맵 중심 기준 방위 (보조 코어 경고 문구) */
+function compass(s: BattleState, p: Vec2): string {
+  const dx = p.x - s.map.def.width / 2;
+  const dy = p.y - s.map.def.height / 2;
+  if (Math.abs(dx) > Math.abs(dy) * 1.6) return dx > 0 ? "동쪽" : "서쪽";
+  if (Math.abs(dy) > Math.abs(dx) * 1.6) return dy > 0 ? "남쪽" : "북쪽";
+  return `${dy > 0 ? "남" : "북"}${dx > 0 ? "동" : "서"}쪽`;
+}
+
+function initialCamera(s: BattleState): Camera {
+  const { width: w, height: h } = s.map.def;
+  const fit = fitZoom(w, h);
+  const zoom = Math.min(0.58, Math.max(fit, fit * 1.35));
+  // 메인 코어와 입구들 사이
+  const pts = [s.map.core, s.map.core, ...s.map.spawns.map((x) => x.pos)];
+  const cx = pts.reduce((a, p) => a + p.x, 0) / pts.length;
+  const cy = pts.reduce((a, p) => a + p.y, 0) / pts.length;
+  return clampCamera({ x: cx, y: cy, zoom }, w, h);
+}
+
+/* ------------------------------------------------------------------ */
+/* 컴포넌트                                                              */
+/* ------------------------------------------------------------------ */
+
+export function BattleScene({ stage: ref }: { stage: StageRef }) {
+  const stage = useMemo(() => getStage(ref.difficulty, ref.index), [ref.difficulty, ref.index]);
+  const key = stageKey(ref.difficulty, ref.index);
+
+  const changeScene = useGameStore((st) => st.changeScene);
+  const startStage = useGameStore((st) => st.startStage);
+  const restartBattle = useGameStore((st) => st.restartBattle);
+  const finishBattle = useGameStore((st) => st.finishBattle);
+  const openOverlay = useGameStore((st) => st.openOverlay);
+  const overlay = useGameStore((st) => st.overlay);
+  const updateSettings = useGameStore((st) => st.updateSettings);
+  const speed = useGameStore((st) => st.settings.battleSpeed);
+  const screenFx = useGameStore((st) => st.settings.screenFx);
+  const markGuideSeen = useGameStore((st) => st.markGuideSeen);
+  const markStoryCardSeen = useGameStore((st) => st.markStoryCardSeen);
+
+  // 전투 상태 (렌더와 분리된 엔진 상태 — 매 프레임 변이)
+  const [battle] = useState<BattleState>(() => {
+    const save = useGameStore.getState();
+    return createBattle({
+      stage,
+      deck: save.deck,
+      talents: save.talents,
+      branches: save.branches,
+      features: battleFeatures(save),
+      seed: (Date.now() & 0xffffff) ^ (ref.index * 7919),
+    });
+  });
+  const sRef = useRef(battle);
+  const camRef = useRef<Camera>(initialCamera(battle));
+  const uiRef = useRef<RenderUi>({
+    selectedUid: null,
+    ringPos: null,
+    preview: null,
+    aim: null,
+    rally: null,
+    lordSelected: false,
+    selectedSkull: null,
+    flashSubCore: null,
+    screenFx,
+  });
+
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const miniRef = useRef<HTMLCanvasElement>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const pixelK = useRef(2);
+
+  const [, setTick] = useState(0);
+  const [ring, setRing] = useState<Ring | null>(null);
+  const [paused, setPaused] = useState(false);
+  const [aimSlot, setAimSlot] = useState<0 | 1 | null>(null);
+  const [rallyUid, setRallyUid] = useState<number | null>(null);
+  const [lordSelected, setLordSelected] = useState(false);
+  const [skullSel, setSkullSel] = useState<string | null>(null);
+  const [banner, setBanner] = useState<Banner | null>(null);
+  const [result, setResult] = useState<StageResult | null>(null);
+  const [story, setStory] = useState(() => !!stage.storyCard && !useGameStore.getState().seenStoryCards.includes(key));
+  const [guides, setGuides] = useState<string[]>(() => {
+    const seen = useGameStore.getState().seenGuides;
+    return introGuidesFor(stage).filter((g) => !seen.includes(g));
+  });
+  const toast = useToast("bottom-[86px]");
+  const showToast = toast.show;
+
+  const halted = paused || story || guides.length > 0 || result !== null || overlay !== null;
+  const haltedRef = useRef(halted);
+  const speedRef = useRef(speed);
+  const aimRef = useRef(aimSlot);
+  const bannerQ = useRef<Banner[]>([]);
+  const bannerId = useRef(0);
+  const subHitAt = useRef<Record<string, number>>({});
+  const ended = useRef(false);
+
+  useEffect(() => {
+    haltedRef.current = halted;
+    speedRef.current = speed;
+    aimRef.current = aimSlot;
+    uiRef.current.screenFx = screenFx;
+  }, [halted, speed, aimSlot, screenFx]);
+
+  useEffect(() => {
+    uiRef.current.lordSelected = lordSelected;
+    uiRef.current.selectedSkull = skullSel;
+  }, [lordSelected, skullSel]);
+
+
+  /* ---------------- 배너 ---------------- */
+
+  const pushBanner = useCallback((b: Omit<Banner, "id">) => {
+    bannerQ.current.push({ ...b, id: ++bannerId.current });
+    setBanner((cur) => cur ?? bannerQ.current.shift() ?? null);
+  }, []);
+
+  useEffect(() => {
+    if (!banner) return;
+    const t = setTimeout(() => setBanner(bannerQ.current.shift() ?? null), 2200);
+    return () => clearTimeout(t);
+  }, [banner]);
+
+  const queueGuide = useCallback((id: string) => {
+    if (useGameStore.getState().seenGuides.includes(id)) return;
+    setGuides((g) => (g.includes(id) ? g : [...g, id]));
+  }, []);
+
+  /* ---------------- 이벤트 ---------------- */
+
+  const finish = useCallback(
+    (victory: boolean) => {
+      if (ended.current) return;
+      ended.current = true;
+      const s = sRef.current;
+      const r = finishBattle({
+        victory,
+        lives: s.lives,
+        earlyCalls: s.stats.earlyCalls,
+        wavesCleared: wavesCleared(s),
+        kills: s.stats.kills,
+        skills: s.stats.skills,
+        upgrades: s.stats.upgrades,
+        leaks: s.stats.leaks,
+        lordDeaths: s.stats.lordDeaths,
+        subcoresLost: s.stats.subcoresLost,
+        timeSec: s.time,
+      });
+      setRing(null);
+      setAimSlot(null);
+      setTimeout(() => setResult(r), 900);
+    },
+    [finishBattle],
+  );
+
+  const handleEvents = useCallback(
+    (events: BattleEvent[]) => {
+      const s = sRef.current;
+      for (const e of events) {
+        switch (e.kind) {
+          case "WAVE_START": {
+            const w = s.stage.waves[e.wave - 1];
+            const sum = w ? w.groups.reduce((m, g) => m.set(g.enemy, (m.get(g.enemy) ?? 0) + g.count), new Map<string, number>()) : new Map();
+            const sub = [...sum.entries()]
+              .slice(0, 4)
+              .map(([id, n]) => `${ENEMIES[id as keyof typeof ENEMIES].name} ${n}`)
+              .join(" · ");
+            pushBanner({ title: `웨이브 ${e.wave} / 10${e.early ? " · 조기 호출" : ""}`, sub: e.bonus ? `${sub}  ◆+${e.bonus}` : sub, tone: w?.tag === "BOSS" ? "boss" : "wave" });
+            setSkullSel(null);
+            if (e.wave === 2 && s.cfg.features.earlyCall) queueGuide("b-greed");
+            break;
+          }
+          case "LEAK":
+            showToast(
+              <span className="text-red-200">
+                {e.name} 통과 — 생명 -{e.lives}
+              </span>,
+            );
+            break;
+          case "SUBCORE_HIT": {
+            const last = subHitAt.current[e.id] ?? -99;
+            if (s.time - last > 8) {
+              subHitAt.current[e.id] = s.time;
+              const sc = s.subCores.find((x) => x.id === e.id);
+              if (sc) showToast(`${compass(s, sc.pos)} 보조 코어가 공격받고 있어요!`);
+              uiRef.current.flashSubCore = e.id;
+              setTimeout(() => {
+                if (uiRef.current.flashSubCore === e.id) uiRef.current.flashSubCore = null;
+              }, 3000);
+            }
+            break;
+          }
+          case "SUBCORE_LOST": {
+            const sc = s.subCores.find((x) => x.id === e.id);
+            pushBanner({ title: "보조 코어 함락", sub: `${sc ? compass(s, sc.pos) : ""} — 마력 재생 · 지휘 한도 감소`, tone: "danger" });
+            break;
+          }
+          case "SUBCORE_REBUILT":
+            showToast("보조 코어 재건 완료!");
+            break;
+          case "LORD_DOWN":
+            pushBanner({ title: `${LORDS[s.lordId].name} 쓰러짐`, sub: `${Math.ceil(s.lordRespawnAt - s.time)}초 뒤 메인 코어에서 부활`, tone: "danger" });
+            setLordSelected(false);
+            setAimSlot(null);
+            break;
+          case "LORD_BACK":
+            showToast(`${LORDS[s.lordId].name} 부활!`);
+            break;
+          case "HERO":
+            pushBanner({ title: `영웅 등장 — ${e.name}`, sub: "통과하면 생명 -3", tone: "hero" });
+            queueGuide("b-hero");
+            break;
+          case "BOSS":
+            pushBanner({ title: `보스 등장 — ${e.name}`, sub: "통과하면 패배!", tone: "boss" });
+            queueGuide("b-boss");
+            break;
+          case "SOUND": {
+            const n = SFX[e.sfx];
+            if (n) playSfx(n);
+            break;
+          }
+          case "END":
+            finish(e.outcome === "VICTORY");
+            break;
+        }
+      }
+    },
+    [finish, pushBanner, queueGuide, showToast],
+  );
+
+  const handleEventsRef = useRef(handleEvents);
+  useEffect(() => {
+    handleEventsRef.current = handleEvents;
+  }, [handleEvents]);
+
+  useEffect(() => {
+    resetSoundThrottle();
+    // 플레이테스트 · 디버그용 핸들 (자동 테스트가 월드 좌표를 화면 좌표로 바꿀 때 사용)
+    Object.assign(window, {
+      __dmBattle: {
+        state: () => sRef.current,
+        camera: () => camRef.current,
+        fastForward: (sec: number) => {
+          const st = sRef.current;
+          for (let i = 0; i < sec / FIXED_DT && !st.outcome; i++) stepBattle(st, FIXED_DT);
+          handleEventsRef.current(drainEvents(st));
+        },
+      },
+    });
+  }, []);
+
+  /* ---------------- 루프 ---------------- */
+
+  useEffect(() => {
+    const cv = canvasRef.current;
+    const mini = miniRef.current;
+    if (!cv || !mini) return;
+    const ctx = cv.getContext("2d");
+    const mctx = mini.getContext("2d");
+    if (!ctx || !mctx) return;
+
+    const fit = () => {
+      const rect = cv.getBoundingClientRect();
+      const k = Math.min(3, Math.max(1, (rect.width / VIEW_W) * (window.devicePixelRatio || 1)));
+      pixelK.current = k;
+      cv.width = Math.round(VIEW_W * k);
+      cv.height = Math.round(VIEW_H * k);
+      mini.width = Math.round(MINIMAP_W * k);
+      mini.height = Math.round(MINIMAP_H * k);
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(cv);
+
+    let raf = 0;
+    let last = performance.now();
+    let acc = 0;
+    let hud = 0;
+    let mm = 0;
+    const frame = (now: number) => {
+      const dt = Math.min(0.1, (now - last) / 1000);
+      last = now;
+      const s = sRef.current;
+      if (!haltedRef.current) {
+        acc += dt * speedRef.current * (aimRef.current !== null ? SKILL_AIM_SLOWMO : 1);
+        let n = 0;
+        while (acc >= FIXED_DT && n < 10) {
+          stepBattle(s, FIXED_DT);
+          acc -= FIXED_DT;
+          n++;
+        }
+        if (n >= 10) acc = 0;
+        const ev = drainEvents(s);
+        if (ev.length) handleEventsRef.current(ev);
+      } else acc = 0;
+      drawBattle(ctx, s, camRef.current, uiRef.current, pixelK.current);
+      mm += dt;
+      if (mm > 0.1) {
+        mm = 0;
+        drawMinimap(mctx, s, camRef.current, MINIMAP_W, MINIMAP_H, pixelK.current, uiRef.current.flashSubCore);
+      }
+      hud += dt;
+      if (hud > 0.12) {
+        hud = 0;
+        setTick((x) => (x + 1) % 1e6);
+      }
+      raf = requestAnimationFrame(frame);
+    };
+    raf = requestAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+    };
+  }, []);
+
+  // 탭 전환 · 화면 이탈 시 자동 일시정지
+  useEffect(() => {
+    const onVis = () => {
+      if (document.hidden && !ended.current) setPaused(true);
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, []);
+
+  /* ---------------- 카메라 ---------------- */
+
+  const setCam = useCallback((c: Camera) => {
+    const s = sRef.current;
+    camRef.current = clampCamera(c, s.map.def.width, s.map.def.height);
+  }, []);
+
+  const closeAll = useCallback(() => {
+    setRing(null);
+    setAimSlot(null);
+    setRallyUid(null);
+    setLordSelected(false);
+    setSkullSel(null);
+    uiRef.current.selectedUid = null;
+    uiRef.current.ringPos = null;
+    uiRef.current.preview = null;
+    uiRef.current.aim = null;
+    uiRef.current.rally = null;
+  }, []);
+
+  // 키보드: Esc = 취소 / 일시정지
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (aimRef.current !== null || ring || rallyUid !== null || lordSelected) closeAll();
+        else if (!ended.current) setPaused((p) => !p);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [ring, rallyUid, lordSelected, closeAll]);
+
+  const closeRing = useCallback(() => {
+    setRing(null);
+    uiRef.current.selectedUid = null;
+    uiRef.current.ringPos = null;
+    uiRef.current.preview = null;
+  }, []);
+
+  /* ---------------- 입력 ---------------- */
+
+  const pointers = useRef(new Map<number, Vec2>());
+  const gesture = useRef<
+    | { mode: "tap"; start: Vec2; cam0: Camera; moved: boolean; id: number }
+    | { mode: "pinch"; d0: number; mid0: Vec2; cam0: Camera }
+    | null
+  >(null);
+
+  const toVirtual = (e: { clientX: number; clientY: number }): Vec2 => {
+    const rect = wrapRef.current!.getBoundingClientRect();
+    return { x: ((e.clientX - rect.left) * VIEW_W) / rect.width, y: ((e.clientY - rect.top) * VIEW_H) / rect.height };
+  };
+
+  const pinchInfo = () => {
+    const [a, b] = [...pointers.current.values()];
+    return { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } };
+  };
+
+  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (result) return;
+    (e.target as Element).setPointerCapture?.(e.pointerId);
+    const p = toVirtual(e);
+    pointers.current.set(e.pointerId, p);
+    if (pointers.current.size === 1) gesture.current = { mode: "tap", start: p, cam0: { ...camRef.current }, moved: false, id: e.pointerId };
+    else if (pointers.current.size === 2) {
+      const { d, mid } = pinchInfo();
+      gesture.current = { mode: "pinch", d0: d, mid0: mid, cam0: { ...camRef.current } };
+      if (ring) closeRing();
+    }
+  };
+
+  const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const p = toVirtual(e);
+    // 마우스 호버: 조준 · 집결 미리보기
+    if (uiRef.current.aim) uiRef.current.aim.pos = screenToWorld(camRef.current, p);
+    if (uiRef.current.rally) uiRef.current.rally.pos = screenToWorld(camRef.current, p);
+    if (!pointers.current.has(e.pointerId)) return;
+    pointers.current.set(e.pointerId, p);
+    const g = gesture.current;
+    if (!g) return;
+    if (g.mode === "pinch" && pointers.current.size >= 2) {
+      const { d, mid } = pinchInfo();
+      const z = Math.max(0.05, Math.min(MAX_ZOOM, (g.cam0.zoom * d) / g.d0));
+      const c = zoomAt(g.cam0, g.mid0, z);
+      setCam({ zoom: c.zoom, x: c.x - (mid.x - g.mid0.x) / c.zoom, y: c.y - (mid.y - g.mid0.y) / c.zoom });
+    } else if (g.mode === "tap" && g.id === e.pointerId) {
+      const dx = p.x - g.start.x;
+      const dy = p.y - g.start.y;
+      if (!g.moved && Math.hypot(dx, dy) > DRAG_SLOP) {
+        g.moved = true;
+        if (ring) closeRing();
+        setSkullSel(null);
+      }
+      if (g.moved) setCam({ zoom: g.cam0.zoom, x: g.cam0.x - dx / g.cam0.zoom, y: g.cam0.y - dy / g.cam0.zoom });
+    }
+  };
+
+  const onPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const p = toVirtual(e);
+    const g = gesture.current;
+    pointers.current.delete(e.pointerId);
+    if (g?.mode === "tap" && g.id === e.pointerId && !g.moved) handleTap(p);
+    if (pointers.current.size === 0) gesture.current = null;
+    else if (pointers.current.size === 1) {
+      const [id, q] = [...pointers.current.entries()][0];
+      gesture.current = { mode: "tap", start: q, cam0: { ...camRef.current }, moved: true, id };
+    }
+  };
+
+  const onWheel = (e: ReactWheelEvent<HTMLDivElement>) => {
+    const p = toVirtual(e);
+    const c = camRef.current;
+    setCam(zoomAt(c, p, Math.max(0.05, Math.min(MAX_ZOOM, c.zoom * Math.exp(-e.deltaY * 0.0015)))));
+    if (ring) closeRing();
+  };
+
+  /* ---------------- 탭 처리 ---------------- */
+
+  const lockToast = (what: string, when: string) => toast.show(`${what}은(는) ${when}돼요`);
+
+  const tryCallWave = () => {
+    const s = sRef.current;
+    if (!canCallWave(s)) {
+      if (s.waveIdx > 0 && !s.cfg.features.earlyCall) lockToast("조기 호출", FEATURE_TEXT.EARLY_CALL);
+      else toast.show("현재 웨이브가 모두 나온 뒤에 부를 수 있어요");
+      return;
+    }
+    callNextWave(s);
+    setSkullSel(null);
+  };
+
+  const openUnitRing = (uid: number) => {
+    setRing({ kind: "UNIT", uid, confirm: null });
+    uiRef.current.selectedUid = uid;
+    uiRef.current.ringPos = null;
+    uiRef.current.preview = null;
+  };
+
+  function handleTap(p: Vec2) {
+    const s = sRef.current;
+    if (s.outcome) return;
+    const cam = camRef.current;
+
+    // 1) 입구 해골
+    const wTap = screenToWorld(cam, p);
+    const skull = skullMarkers(s, cam).find((m) => {
+      if (Math.hypot(m.x - p.x, m.y - p.y) < 24) return true;
+      const sp = s.map.spawns.find((x) => x.id === m.spawn);
+      return !!sp && Math.hypot(sp.pos.x - wTap.x, sp.pos.y - wTap.y) < 70;
+    });
+    if (skull) {
+      closeRing();
+      if (skullSel === skull.spawn) tryCallWave();
+      else setSkullSel(skull.spawn);
+      return;
+    }
+    if (skullSel) setSkullSel(null);
+
+    const w = screenToWorld(cam, p);
+    const tol = 14 / cam.zoom;
+
+    // 2) 스킬 조준
+    if (aimSlot !== null) {
+      const fail = castSkill(s, aimSlot, w);
+      if (fail === "NOT_READY") toast.show("아직 준비되지 않았어요");
+      setAimSlot(null);
+      uiRef.current.aim = null;
+      return;
+    }
+    // 3) 집결 깃발
+    if (rallyUid !== null) {
+      setRally(s, rallyUid, w);
+      setRallyUid(null);
+      uiRef.current.rally = null;
+      closeRing();
+      return;
+    }
+    // 4) 군주 이동
+    const lord = lordUnit(s);
+    if (lordSelected) {
+      setLordSelected(false);
+      if (lord && !lord.dead && Math.hypot(lord.pos.x - w.x, lord.pos.y - w.y) < lord.size + tol) return;
+      commandLord(s, w);
+      return;
+    }
+    // 5) 열린 메뉴 닫기
+    if (ring) {
+      closeRing();
+      return;
+    }
+    // 6) 군주 선택
+    if (lord && !lord.dead && Math.hypot(lord.pos.x - w.x, lord.pos.y - w.y) < lord.size + tol) {
+      if (!s.cfg.features.lordMove) lockToast("군주 이동", FEATURE_TEXT.LORD_MOVE);
+      else setLordSelected(true);
+      return;
+    }
+    // 7) 아군 개체
+    let best: { uid: number; d: number } | null = null;
+    for (const u of s.units) {
+      if (u.side !== "ALLY" || !u.card) continue;
+      const pos = u.dead ? u.home : u.pos;
+      const d = Math.hypot(pos.x - w.x, pos.y - w.y);
+      if (d < u.size + tol && (!best || d < best.d)) best = { uid: u.uid, d };
+    }
+    for (const t of s.traps) {
+      if (t.bodyUid !== undefined) continue;
+      const d = Math.hypot(t.pos.x - w.x, t.pos.y - w.y);
+      if (d < t.size + tol && (!best || d < best.d)) best = { uid: t.uid, d };
+    }
+    if (best) {
+      openUnitRing(best.uid);
+      return;
+    }
+    // 8) 무너진 보조 코어
+    const ruin = s.subCores.find((c) => c.state === "RUIN" && Math.hypot(c.pos.x - w.x, c.pos.y - w.y) < 50);
+    if (ruin) {
+      setRing({ kind: "SUBCORE", id: ruin.id });
+      return;
+    }
+    // 9) 소환 원형 메뉴
+    const cards = cardsForPoint(s, w);
+    if (!cards.length) {
+      const z = zonesAt(s, w);
+      toast.show(z.path || z.side ? "덱에 이 구역 카드가 없거나 자리가 없어요" : "여기에는 둘 수 없어요");
+      return;
+    }
+    setRing({ kind: "BUILD", world: w, cards, selected: null });
+    uiRef.current.ringPos = w;
+    uiRef.current.preview = null;
+    uiRef.current.selectedUid = null;
+  }
+
+  /* ---------------- 원형 메뉴 동작 ---------------- */
+
+  const manaWait = (cost: number) => {
+    const s = sRef.current;
+    return Math.max(1, Math.ceil((cost - s.mana) / Math.max(0.1, manaRegen(s))));
+  };
+
+  const onBuildPick = (i: number) => {
+    if (!ring || ring.kind !== "BUILD") return;
+    const s = sRef.current;
+    const card = ring.cards[i];
+    if (ring.selected !== i) {
+      const pos = resolvePlacement(s, card, ring.world) ?? ring.world;
+      uiRef.current.preview = { card, pos };
+      setRing({ ...ring, selected: i });
+      return;
+    }
+    const r = placeCard(s, card, ring.world);
+    if ("fail" in r) {
+      if (r.fail === "MANA") toast.show(`마력 부족 — ${manaWait(cardCost(s, card))}초 뒤`);
+      else if (r.fail === "COMMAND") toast.show("지휘 가득 — 회수하거나 보조 코어를 지키세요");
+      else toast.show("자리가 없어요");
+      return;
+    }
+    closeRing();
+  };
+
+  const onUpgrade = (uid: number, branch?: Branch) => {
+    const s = sRef.current;
+    const fail = upgradeBlock(s, uid, branch);
+    if (fail === "BRANCH_LOCKED") {
+      toast.show("이 갈래는 군단 화면에서 골드로 해금해요");
+      return;
+    }
+    if (fail === "MANA") {
+      const sel = selectable(s, uid);
+      if (sel) toast.show(`마력 부족 — ${manaWait(upgradeCost(s, sel.card, (sel.tier + 1) as Tier))}초 뒤`);
+      return;
+    }
+    if (fail) return;
+    if (branch && (ring?.kind !== "UNIT" || ring.confirm !== branch)) {
+      setRing({ kind: "UNIT", uid, confirm: branch });
+      return;
+    }
+    upgrade(s, uid, branch);
+    setRing({ kind: "UNIT", uid, confirm: null });
+  };
+
+  const onRecall = (uid: number) => {
+    if (ring?.kind !== "UNIT" || ring.confirm !== "RECALL") {
+      setRing({ kind: "UNIT", uid, confirm: "RECALL" });
+      return;
+    }
+    const got = recall(sRef.current, uid);
+    if (got !== null) toast.show(`회수 — 마력 +${got}`);
+    closeRing();
+  };
+
+  const onRally = (uid: number) => {
+    const s = sRef.current;
+    if (!s.cfg.features.rally) {
+      lockToast("집결 깃발", FEATURE_TEXT.RALLY);
+      return;
+    }
+    setRallyUid(uid);
+    uiRef.current.rally = { uid, pos: null };
+    setRing(null);
+    uiRef.current.ringPos = null;
+    toast.show("깃발을 꽂을 곳을 누르세요 (원 안의 길 위)");
+  };
+
+  const onDelay = (uid: number) => {
+    const s = sRef.current;
+    if (!s.cfg.features.trapDelay) {
+      lockToast("발동 시점", FEATURE_TEXT.TRAP_DELAY);
+      return;
+    }
+    const t = s.traps.find((x) => x.uid === uid);
+    if (!t) return;
+    const opts = TRAPS[t.defId as keyof typeof TRAPS].delays ?? [0];
+    const i = opts.indexOf(t.delay);
+    const next = opts[(i + 1) % opts.length];
+    setTrapDelay(s, uid, next);
+    toast.show(next === 0 ? "발동 시점: 즉시" : `발동 시점: 밟고 ${next}초 뒤`);
+    setTick((x) => x + 1);
+  };
+
+  const onRebuild = (id: string) => {
+    const s = sRef.current;
+    const fail = rebuildBlock(s, id);
+    if (fail === "LOCKED") lockToast("보조 코어 재건", FEATURE_TEXT.SUBCORE_REBUILD);
+    else if (fail === "MANA") toast.show(`마력 부족 — ${manaWait(rebuildCost(s))}초 뒤`);
+    else if (fail === "ENEMY") toast.show("주변에 적이 있어 재건할 수 없어요");
+    else {
+      rebuildSubCore(s, id);
+      toast.show("재건 시작 (10초)");
+    }
+    closeRing();
+  };
+
+  /* ---------------- 군주 ---------------- */
+
+  const onLord = () => {
+    const s = sRef.current;
+    const lord = lordUnit(s);
+    if (!s.cfg.features.lordMove) {
+      lockToast("군주 이동", FEATURE_TEXT.LORD_MOVE);
+      return;
+    }
+    if (!lord || lord.dead) {
+      toast.show("군주가 부활을 기다리고 있어요");
+      return;
+    }
+    closeRing();
+    setAimSlot(null);
+    uiRef.current.aim = null;
+    if (lordSelected) {
+      setLordSelected(false);
+      return;
+    }
+    setLordSelected(true);
+    // 군주가 화면 밖이면 카메라를 옮긴다
+    const sp = worldToScreen(camRef.current, lord.pos);
+    if (sp.x < 0 || sp.x > VIEW_W || sp.y < 0 || sp.y > VIEW_H) setCam({ ...camRef.current, x: lord.pos.x, y: lord.pos.y });
+  };
+
+  const onSkill = (slot: 0 | 1) => {
+    const s = sRef.current;
+    const fail = castBlock(s, slot);
+    if (fail === "LOCKED") return lockToast("군주 스킬", FEATURE_TEXT.LORD_SKILL);
+    if (fail === "LORD_DOWN") return toast.show("군주가 쓰러져 있어요");
+    if (fail === "NOT_READY") return toast.show(`${Math.ceil(s.skillCds[slot])}초 뒤 사용 가능`);
+    if (fail) return;
+    const skill = SKILLS[LORDS[s.lordId].skills[slot].id];
+    closeRing();
+    setLordSelected(false);
+    if (!skill.aimed) {
+      castSkill(s, slot, lordUnit(s)!.pos);
+      return;
+    }
+    if (aimSlot === slot) {
+      setAimSlot(null);
+      uiRef.current.aim = null;
+      return;
+    }
+    setAimSlot(slot);
+    uiRef.current.aim = { radius: skill.radius, pos: null };
+  };
+
+  /* ---------------- 카메라 버튼 ---------------- */
+
+  const zoomBy = (k: number) => setCam(zoomAt(camRef.current, { x: VIEW_W / 2, y: VIEW_H / 2 }, camRef.current.zoom * k));
+  const fitAll = () => {
+    const s = sRef.current;
+    setCam({ x: s.map.def.width / 2, y: s.map.def.height / 2, zoom: 0 });
+  };
+  const toCore = () => {
+    const s = sRef.current;
+    setCam({ x: s.map.core.x, y: s.map.core.y, zoom: Math.max(camRef.current.zoom, 0.6) });
+  };
+  const onMinimap = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    e.stopPropagation();
+    const rect = e.currentTarget.getBoundingClientRect();
+    const p = { x: ((e.clientX - rect.left) * MINIMAP_W) / rect.width, y: ((e.clientY - rect.top) * MINIMAP_H) / rect.height };
+    const w = minimapToWorld(sRef.current, MINIMAP_W, MINIMAP_H, p);
+    setCam({ ...camRef.current, x: w.x, y: w.y });
+    closeRing();
+  };
+
+  /* ---------------- 렌더 ---------------- */
+
+  const s = sRef.current;
+  const cam = camRef.current;
+  const lord = lordUnit(s);
+  const prep = isPrep(s);
+  const next = nextWaveIn(s);
+  const remaining = enemiesRemaining(s);
+  const cmdUsed = commandUsed(s);
+  const cmdCap = commandCap(s);
+  const guide = guides.length ? guideById(guides[0]) : undefined;
+
+  // 1-1 단계 배너 (SPEC §2.4)
+  let tutorialStep: string | null = null;
+  if (stage.index === 1 && stage.difficulty === "NORMAL" && !useGameStore.getState().stageRecords[key]?.cleared && s.waveIdx === 0) {
+    const hasMonster = s.units.some((u) => u.side === "ALLY" && u.kind === "MONSTER");
+    const hasTurret = s.units.some((u) => u.side === "ALLY" && u.kind === "TURRET");
+    const upgraded = s.units.some((u) => u.side === "ALLY" && u.card && u.tier >= 2) || s.traps.some((t) => t.tier >= 2);
+    tutorialStep = !hasMonster
+      ? "① 길 위를 눌러 고블린을 소환하세요"
+      : !hasTurret
+        ? "② 길옆(통로 바깥)을 눌러 화살탑을 세우세요"
+        : !upgraded
+          ? "③ 배치한 개체를 눌러 강화하세요"
+          : "④ 입구의 해골을 두 번 눌러 웨이브를 시작하세요";
+  }
+
+  // 원형 메뉴 화면 좌표
+  let ringNode: ReactNode = null;
+  let infoNode: ReactNode = null;
+  if (ring && !s.outcome) {
+    if (ring.kind === "BUILD") {
+      const sp = worldToScreen(cam, ring.world);
+      const c = { x: Math.max(70, Math.min(VIEW_W - 70, sp.x)), y: Math.max(96, Math.min(VIEW_H - 92, sp.y)) };
+      ringNode = (
+        <div className="pointer-events-none absolute inset-0 z-20">
+          <div className="pointer-events-auto absolute" style={{ left: c.x, top: c.y }}>
+            {ring.cards.map((card, i) => {
+              const sl = ringSlot(i, ring.cards.length);
+              const cost = cardCost(s, card);
+              const def = cardDef(card);
+              const ok = s.mana >= cost && cmdUsed + def.command <= cmdCap;
+              return (
+                <RingButton key={`${card.kind}${card.id}`} x={sl.x} y={sl.y} active={ring.selected === i} disabled={!ok} tone={card.kind === "MONSTER" ? "violet" : "orange"} onClick={() => onBuildPick(i)} label={`◆${cost}`}>
+                  <SpriteToken id={cardSprite(card)} size={36} animate={false} />
+                  {ring.selected === i ? <span className="absolute -top-1 -right-1 rounded-full bg-emerald-500 px-1 text-[8px] font-black text-black">✓</span> : null}
+                </RingButton>
+              );
+            })}
+          </div>
+        </div>
+      );
+      if (ring.selected !== null) {
+        const card = ring.cards[ring.selected];
+        const def = cardDef(card);
+        const cost = cardCost(s, card);
+        infoNode = (
+          <InfoBar
+            title={`${def.name} — 다시 눌러 소환`}
+            sub={`◆${cost} · 지휘 ${def.command}${s.mana < cost ? ` · ${manaWait(cost)}초 뒤` : ""}${cmdUsed + def.command > cmdCap ? " · 지휘 가득" : ""}`}
+            desc={def.short}
+          />
+        );
+      }
+    } else if (ring.kind === "UNIT") {
+      const sel = selectable(s, ring.uid);
+      if (!sel) ringNode = null;
+      else {
+        const sp = worldToScreen(cam, sel.pos);
+        const c = { x: Math.max(70, Math.min(VIEW_W - 70, sp.x)), y: Math.max(96, Math.min(VIEW_H - 92, sp.y)) };
+        const def = cardDef(sel.card);
+        const buttons: ReactNode[] = [];
+        if (sel.tier < 3) {
+          const cost = upgradeCost(s, sel.card, (sel.tier + 1) as Tier);
+          buttons.push(
+            <RingButton key="up" x={0} y={-58} tone="gold" disabled={s.mana < cost} onClick={() => onUpgrade(sel.uid)} label={`◆${cost}`}>
+              <span className="text-[15px] font-black text-amber-50">{TIER_NAME[(sel.tier + 1) as Tier]}</span>
+            </RingButton>,
+          );
+        } else if (sel.tier === 3) {
+          const cost = upgradeCost(s, sel.card, 4);
+          const owned = s.cfg.branches[`${sel.card.kind}:${sel.card.id}`] ?? [];
+          (["A", "B"] as Branch[]).forEach((b, i) => {
+            const has = owned.includes(b);
+            buttons.push(
+              <RingButton
+                key={b}
+                x={i ? 34 : -34}
+                y={-52}
+                tone={b === "A" ? "orange" : "teal"}
+                active={ring.confirm === b}
+                disabled={!has || s.mana < cost}
+                onClick={() => onUpgrade(sel.uid, b)}
+                label={has ? `◆${cost}` : "🔒 골드"}
+              >
+                {has ? <span className="text-[12px] font-black text-white">Ⅳ{b}</span> : <Lock className="size-4 text-stone-300" />}
+              </RingButton>,
+            );
+          });
+        } else {
+          buttons.push(
+            <RingButton key="max" x={0} y={-58} tone="stone" disabled onClick={() => undefined} label="최대">
+              <span className="text-[12px] font-black text-white">Ⅳ{sel.branch}</span>
+            </RingButton>,
+          );
+        }
+        buttons.push(
+          <RingButton key="recall" x={0} y={58} tone="red" active={ring.confirm === "RECALL"} onClick={() => onRecall(sel.uid)} label={`+${recallRefund(s, sel.uid)}`}>
+            <Skull className="size-5 text-red-100" />
+          </RingButton>,
+        );
+        if (sel.kind === "UNIT" && canRally(s, sel.uid)) {
+          buttons.push(
+            <RingButton key="rally" x={-58} y={0} tone="green" disabled={!s.cfg.features.rally} onClick={() => onRally(sel.uid)} label={s.cfg.features.rally ? "집결" : FEATURE_TEXT.RALLY}>
+              {s.cfg.features.rally ? <Target className="size-5 text-emerald-100" /> : <Lock className="size-4" />}
+            </RingButton>,
+          );
+        }
+        const trap = sel.kind === "TRAP" ? s.traps.find((t) => t.uid === sel.uid) : undefined;
+        if (trap && TRAPS[trap.defId as keyof typeof TRAPS].kind === "AMBUSH") {
+          buttons.push(
+            <RingButton key="delay" x={58} y={0} tone="stone" disabled={!s.cfg.features.trapDelay} onClick={() => onDelay(sel.uid)} label={s.cfg.features.trapDelay ? (trap.delay ? `${trap.delay}초` : "즉시") : FEATURE_TEXT.TRAP_DELAY}>
+              {s.cfg.features.trapDelay ? <Gauge className="size-5 text-stone-100" /> : <Lock className="size-4" />}
+            </RingButton>,
+          );
+        }
+        ringNode = (
+          <div className="pointer-events-none absolute inset-0 z-20">
+            <div className="pointer-events-auto absolute" style={{ left: c.x, top: c.y }}>
+              {buttons}
+            </div>
+          </div>
+        );
+        const u = sel.kind === "UNIT" ? unitById(s, sel.uid) : undefined;
+        const branchName = sel.branch ? ` · ${branchLabel(sel.card, sel.branch)}` : "";
+        const confirmText =
+          ring.confirm === "RECALL"
+            ? "한 번 더 누르면 회수"
+            : ring.confirm === "A" || ring.confirm === "B"
+              ? `${branchLabel(sel.card, ring.confirm)} — 한 번 더 누르면 진화`
+              : sel.tier === 3
+                ? "Ⅳ 두 갈래 중 하나로 진화"
+                : def.short;
+        infoNode = (
+          <InfoBar
+            title={`${def.name} ${TIER_NAME[sel.tier]}${branchName}`}
+            sub={u ? (u.dead ? `부활까지 ${Math.ceil(u.respawnAt - s.time)}초` : `HP ${Math.ceil(u.hp)}/${Math.round(u.maxHp)} · ATK ${Math.round(u.atk)}${u.blockCap ? ` · 저지 ${u.blocking.length}/${u.blockCap}` : ""}`) : `투자 ◆${sel.invested}`}
+            desc={confirmText}
+          />
+        );
+      }
+    } else if (ring.kind === "SUBCORE") {
+      const sc = s.subCores.find((x) => x.id === ring.id);
+      if (sc) {
+        const sp = worldToScreen(cam, sc.pos);
+        const cost = rebuildCost(s);
+        ringNode = (
+          <div className="pointer-events-none absolute inset-0 z-20">
+            <div className="pointer-events-auto absolute" style={{ left: sp.x, top: sp.y }}>
+              <RingButton x={0} y={-50} tone="teal" disabled={!s.cfg.features.rebuild || s.mana < cost} onClick={() => onRebuild(sc.id)} label={s.cfg.features.rebuild ? `재건 ◆${cost}` : FEATURE_TEXT.SUBCORE_REBUILD}>
+                {s.cfg.features.rebuild ? <Shield className="size-5 text-teal-50" /> : <Lock className="size-4" />}
+              </RingButton>
+            </div>
+          </div>
+        );
+        infoNode = <InfoBar title="무너진 보조 코어" sub={`재건 ◆${cost} · 10초`} desc="재건하면 마력 재생 +0.4/s · 지휘 +2 가 돌아와요 (주변에 적이 없어야 함)" />;
+      }
+    }
+  }
+
+  // 해골 미리보기
+  let preview: ReactNode = null;
+  if (skullSel && !s.outcome) {
+    const m = skullMarkers(s, cam).find((x) => x.spawn === skullSel);
+    const w = s.stage.waves[s.waveIdx];
+    if (m && w)
+      preview = (
+        <WavePreview
+          wave={w}
+          index={s.waveIdx}
+          x={m.x}
+          y={m.y}
+          canCall={canCallWave(s)}
+          locked={s.waveIdx > 0 && !s.cfg.features.earlyCall}
+          bonus={s.waveIdx > 0 ? earlyCallBonus(s) : 0}
+          onCall={tryCallWave}
+        />
+      );
+  }
+
+  const hasNext = ref.difficulty === "NORMAL" ? ref.index < STAGE_COUNT : ref.index < STAGE_COUNT && !!useGameStore.getState().stageRecords[stageKey("NORMAL", ref.index + 1)]?.cleared;
+
+  return (
+    <div className="absolute inset-0 overflow-hidden bg-black">
+      {/* 캔버스 + 입력 */}
+      <div
+        ref={wrapRef}
+        data-raw-pointer
+        className="absolute inset-0 touch-none"
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
+        onWheel={onWheel}
+      >
+        <canvas ref={canvasRef} className="absolute inset-0 block" style={{ width: VIEW_W, height: VIEW_H }} />
+      </div>
+
+      {/* 상단 HUD */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex h-[38px] items-center gap-1.5 bg-gradient-to-b from-black/85 to-transparent px-2">
+        <div className="flex items-center gap-1 rounded-full border border-red-500/40 bg-black/70 py-0.5 pr-2 pl-1">
+          <Heart className="size-4 fill-red-500 text-red-500" />
+          <span className="font-mono text-[13px] font-black text-red-100 tabular-nums">{s.lives}</span>
+        </div>
+        <div className="flex items-center gap-1 rounded-full border border-violet-400/50 bg-black/70 py-0.5 pr-2 pl-1">
+          <span className="flex size-4 items-center justify-center rounded-full bg-gradient-to-b from-violet-300 to-indigo-700 text-[9px] font-black text-indigo-950">◆</span>
+          <span className="font-mono text-[13px] font-black text-violet-100 tabular-nums">{Math.floor(s.mana)}</span>
+          <span className="font-mono text-[9px] text-violet-300/70">+{manaRegen(s).toFixed(1)}/s</span>
+        </div>
+        <div className={cx("flex items-center gap-1 rounded-full border bg-black/70 py-0.5 pr-2 pl-1.5", cmdUsed >= cmdCap ? "border-amber-400/80" : "border-stone-600/60")}>
+          <Swords className="size-3.5 text-amber-200" />
+          <span className="font-mono text-[12px] font-bold text-amber-100 tabular-nums">
+            {cmdUsed}/{cmdCap}
+          </span>
+        </div>
+        <div className="mx-auto flex flex-col items-center leading-tight">
+          <span className="text-[12.5px] font-extrabold text-bone [text-shadow:0_1px_3px_black]">
+            {prep ? "준비 시간" : `웨이브 ${s.waveIdx} / 10`}
+            {next !== null ? <span className="ml-1.5 font-mono text-amber-200">· 다음 {Math.ceil(next)}s</span> : null}
+          </span>
+          <span className="text-[9.5px] text-ash [text-shadow:0_1px_2px_black]">
+            {stage.difficulty === "HEROIC" ? "영웅 " : ""}
+            {stage.label} {stage.name} · {prep ? `모험가 ${stageHeadcount(stage)}명` : `남은 적 ${remaining}`}
+          </span>
+        </div>
+        <div className="pointer-events-auto flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => updateSettings({ battleSpeed: speed === 1 ? 1.5 : speed === 1.5 ? 2 : 1 })}
+            className="h-7 min-w-[40px] rounded-md border border-stone-500/60 bg-black/70 px-1.5 font-mono text-[12px] font-black text-amber-100"
+          >
+            {speed}x
+          </button>
+          <button type="button" aria-label="일시정지" onClick={() => setPaused(true)} className="flex size-7 items-center justify-center rounded-md border border-stone-500/60 bg-black/70 text-bone">
+            <Pause className="size-4" />
+          </button>
+        </div>
+      </div>
+
+      {tutorialStep && !guide && !story ? (
+        <div className="pointer-events-none absolute top-[42px] left-1/2 z-10 -translate-x-1/2 animate-pulse rounded-lg border border-amber-400/70 bg-black/85 px-3 py-1 text-[12px] font-extrabold whitespace-nowrap text-amber-100">{tutorialStep}</div>
+      ) : null}
+
+      {/* 조준 · 집결 · 군주 이동 안내 */}
+      {aimSlot !== null || rallyUid !== null || lordSelected ? (
+        <div className="absolute top-[42px] left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-sky-400/70 bg-black/85 px-3 py-1" onPointerDown={(e) => e.stopPropagation()}>
+          <span className="text-[12px] font-extrabold text-sky-100">
+            {aimSlot !== null ? `${SKILLS[LORDS[s.lordId].skills[aimSlot].id].name} — 맵을 눌러 시전 (시간 느리게)` : rallyUid !== null ? "깃발을 꽂을 곳을 누르세요" : "군주가 갈 곳을 누르세요"}
+          </span>
+          <button type="button" onClick={closeAll} className="rounded border border-stone-500 bg-stone-800 px-2 py-0.5 text-[11px] font-bold text-bone">
+            취소
+          </button>
+        </div>
+      ) : null}
+
+      {/* 배너 */}
+      {banner ? (
+        <div key={banner.id} className="pointer-events-none absolute top-[78px] left-1/2 z-30 -translate-x-1/2 animate-warn-banner text-center">
+          <div
+            className={cx(
+              "rounded-lg border-2 px-6 py-1.5 shadow-[0_0_24px_rgb(0_0_0/0.8)]",
+              banner.tone === "boss" ? "border-red-500 bg-red-950/90" : banner.tone === "hero" ? "border-amber-400 bg-amber-950/90" : banner.tone === "danger" ? "border-red-700 bg-black/90" : "border-amber-700/70 bg-black/85",
+            )}
+          >
+            <p className={cx("text-[17px] font-black whitespace-nowrap", banner.tone === "boss" || banner.tone === "danger" ? "text-red-200" : "text-amber-100")}>{banner.title}</p>
+            {banner.sub ? <p className="text-[10.5px] whitespace-nowrap text-bone/80">{banner.sub}</p> : null}
+          </div>
+        </div>
+      ) : null}
+
+      {ringNode}
+      {preview}
+
+      {/* 군주 패널 */}
+      {lord ? (
+        <LordPanel
+          lordId={s.lordId}
+          hpFrac={lord.hp / lord.maxHp}
+          deadFor={lord.dead ? Math.max(0, lord.respawnAt - s.time) : null}
+          selected={lordSelected}
+          moveLocked={!s.cfg.features.lordMove}
+          skillLocked={!s.cfg.features.lordSkill}
+          cds={s.skillCds}
+          maxCds={s.skillMax}
+          aimSlot={aimSlot}
+          onLord={onLord}
+          onSkill={onSkill}
+        />
+      ) : null}
+
+      {infoNode}
+
+      {/* 미니맵 + 카메라 */}
+      <div className="absolute right-2 bottom-2 z-10 flex items-end gap-1" onPointerDown={(e) => e.stopPropagation()}>
+        <div className="flex flex-col gap-1">
+          <CamBtn label="확대" onClick={() => zoomBy(1.25)}>
+            <Plus className="size-4" />
+          </CamBtn>
+          <CamBtn label="축소" onClick={() => zoomBy(0.8)}>
+            <Minus className="size-4" />
+          </CamBtn>
+          <CamBtn label="전체 보기" onClick={fitAll}>
+            <Maximize2 className="size-3.5" />
+          </CamBtn>
+          <CamBtn label="메인 코어" onClick={toCore}>
+            <span className="text-[10px] font-black text-violet-200">코어</span>
+          </CamBtn>
+        </div>
+        <canvas
+          ref={miniRef}
+          onPointerDown={onMinimap}
+          className="rounded-md border border-amber-800/70 shadow-[0_0_10px_rgb(0_0_0/0.9)]"
+          style={{ width: MINIMAP_W, height: MINIMAP_H }}
+        />
+      </div>
+
+      {result ? null : toast.node}
+
+      {/* 연출 · 가이드 · 일시정지 · 결과 */}
+      {story && stage.storyCard ? (
+        <StoryCardModal
+          card={stage.storyCard}
+          isBoss={stage.isBoss}
+          label={stage.label}
+          onDone={() => {
+            markStoryCardSeen(key);
+            setStory(false);
+          }}
+        />
+      ) : null}
+      {!story && guide ? (
+        <GuideCard
+          guide={guide}
+          battle
+          onClose={() => {
+            markGuideSeen(guide.id);
+            setGuides((g) => g.slice(1));
+          }}
+          onSkipAll={() => {
+            skipAllGuides();
+            setGuides([]);
+          }}
+        />
+      ) : null}
+      {paused && !result ? (
+        <PauseMenu
+          onResume={() => setPaused(false)}
+          onRestart={() => restartBattle()}
+          onSettings={() => openOverlay("SETTINGS")}
+          onQuit={() => changeScene("WORLD")}
+        />
+      ) : null}
+      {result ? (
+        <ResultPanel
+          result={result}
+          stage={stage}
+          report={stage.report}
+          hasNext={hasNext}
+          onNext={() => startStage({ difficulty: ref.difficulty, index: ref.index + 1 })}
+          onRetry={() => restartBattle()}
+          onWorld={() => changeScene("WORLD")}
+          onLegion={() => changeScene("LEGION")}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function CamBtn({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      onClick={onClick}
+      className="flex size-[30px] items-center justify-center rounded-md border border-stone-500/60 bg-black/75 text-bone shadow-[0_2px_6px_rgb(0_0_0/0.7)] active:scale-95"
+    >
+      {children}
+    </button>
+  );
+}
+

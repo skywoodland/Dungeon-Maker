@@ -19,7 +19,7 @@ import {
 import { canFullscreen, isFullscreen, isStandalone, subscribeFullscreen, toggleFullscreen } from "@/engine/pwa";
 import { playSfx } from "@/engine/sound";
 import { useGameStore } from "@/store/useGameStore";
-import type { UnitTier } from "@/types/game";
+import type { Tier } from "@/types/game";
 
 export function cx(...parts: Array<string | false | null | undefined>): string {
   return parts.filter(Boolean).join(" ");
@@ -33,36 +33,31 @@ export function fmt(n: number): string {
 /* 등급 색상                                                            */
 /* ------------------------------------------------------------------ */
 
-export const TIER_LABEL: Record<UnitTier, string> = {
-  COMMON: "일반",
-  ADVANCED: "고급",
-  RARE: "희귀",
-  ELITE: "정예",
-};
+export const TIER_ROMAN: Record<Tier, string> = { 1: "Ⅰ", 2: "Ⅱ", 3: "Ⅲ", 4: "Ⅳ" };
 
-export const TIER_STYLE: Record<UnitTier, { ring: string; text: string; bg: string; glow: string; line: string }> = {
-  COMMON: {
+export const TIER_STYLE: Record<Tier, { ring: string; text: string; bg: string; glow: string; line: string }> = {
+  1: {
     ring: "border-stone-400/60",
     text: "text-stone-300",
     bg: "bg-gradient-to-b from-stone-700/70 to-stone-900",
     glow: "shadow-[0_0_10px_rgb(168_162_158/0.25)]",
     line: "bg-stone-400",
   },
-  ADVANCED: {
+  2: {
     ring: "border-emerald-400/70",
     text: "text-emerald-300",
     bg: "bg-gradient-to-b from-emerald-800/70 to-emerald-950",
     glow: "shadow-[0_0_12px_rgb(52_211_153/0.35)]",
     line: "bg-emerald-400",
   },
-  RARE: {
+  3: {
     ring: "border-sky-400/70",
     text: "text-sky-300",
     bg: "bg-gradient-to-b from-indigo-800/70 to-indigo-950",
     glow: "shadow-[0_0_12px_rgb(56_189_248/0.4)]",
     line: "bg-sky-400",
   },
-  ELITE: {
+  4: {
     ring: "border-amber-400/80",
     text: "text-amber-300",
     bg: "bg-gradient-to-b from-amber-800/70 to-red-950",
@@ -179,13 +174,7 @@ export function CurrencyPill({ kind, value, compact }: { kind: "gold" | "mana"; 
 
 export function CurrencyHud({ compact }: { compact?: boolean }) {
   const gold = useGameStore((s) => s.gold);
-  const magicStone = useGameStore((s) => s.magicStone);
-  return (
-    <div className={cx("flex items-center", compact ? "gap-1" : "gap-1.5")}>
-      <CurrencyPill kind="gold" value={gold} compact={compact} />
-      <CurrencyPill kind="mana" value={magicStone} compact={compact} />
-    </div>
-  );
+  return <CurrencyPill kind="gold" value={gold} compact={compact} />;
 }
 
 /** 코덱스 / 설정 오버레이 버튼 (씬 이탈 없음) */
@@ -394,7 +383,7 @@ export function Dialog({ children, onClose, className }: { children: ReactNode; 
 /* 토스트                                                               */
 /* ------------------------------------------------------------------ */
 
-export function useToast() {
+export function useToast(position = "top-16") {
   const [toast, setToast] = useState<{ id: number; text: ReactNode } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const show = useCallback((text: ReactNode) => {
@@ -405,7 +394,7 @@ export function useToast() {
   const node = toast ? (
     <div
       key={toast.id}
-      className="pointer-events-none absolute top-16 left-1/2 z-50 animate-toast rounded-lg border border-amber-400/50 bg-black/85 px-3 py-2 text-center text-xs font-bold whitespace-nowrap text-amber-100 shadow-[0_0_16px_rgb(240_162_58/0.35)]"
+      className={cx("pointer-events-none absolute left-1/2 z-50 animate-toast", position, " rounded-lg border border-amber-400/50 bg-black/85 px-3 py-2 text-center text-xs font-bold whitespace-nowrap text-amber-100 shadow-[0_0_16px_rgb(240_162_58/0.35)]")}
     >
       {toast.text}
     </div>

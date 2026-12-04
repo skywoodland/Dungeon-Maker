@@ -1,12 +1,12 @@
 "use client";
 
 /**
- * 일일 임무 — 기기 현지 날짜로 정해지는 3개 (SPEC_V3 §12)
+ * 일일 임무 — 기기 현지 날짜로 정해지는 3개 (SPEC_V4 §8.4)
  */
 
-import { CalendarCheck, Check, Coins, Gem } from "lucide-react";
+import { CalendarCheck, Check, Coins } from "lucide-react";
 
-import { DAILY_MISSIONS, DAILY_STONE_REWARD, currentDaily, dailyGoldReward, dailyMissionsFor } from "@/data/missions";
+import { DAILY_MISSIONS, currentDaily, dailyGoldReward, dailyMissionsFor } from "@/data/missions";
 import { playSfx } from "@/engine/sound";
 import { highestChapter, useGameStore } from "@/store/useGameStore";
 
@@ -25,13 +25,13 @@ export function MissionsModal() {
   return (
     <ModalFrame title="일일 임무" icon={<CalendarCheck className="size-4" />} onClose={closeOverlay}>
       <p className="px-3 pt-2.5 text-[10.5px] leading-snug text-ash">
-        매일 새 임무 3개 · 임무마다 <Coins className="inline size-3 text-amber-300" /> {gold.toLocaleString()} + <Gem className="inline size-3 text-violet-300" /> {DAILY_STONE_REWARD}
+        매일 새 임무 3개 · 임무마다 <Coins className="inline size-3 text-amber-300" /> {gold.toLocaleString()}
       </p>
       <ul className="flex flex-col gap-1.5 px-3 pt-2 pb-3">
         {ids.map((id) => {
           const def = DAILY_MISSIONS[id];
-          const have = Math.min(def.target, daily.progress[id] ?? 0);
-          const done = have >= def.target;
+          const have = Math.min(def.goal, daily.progress[id] ?? 0);
+          const done = have >= def.goal;
           const claimed = daily.claimed.includes(id);
           return (
             <li
@@ -43,14 +43,14 @@ export function MissionsModal() {
             >
               <div className="min-w-0 flex-1">
                 <p className="text-[12.5px] font-extrabold text-bone">
-                  {def.label} {def.target}
-                  {id === "KILLS" || id === "SUMMONS" ? (id === "KILLS" ? "명" : "기") : "회"}
+                  {def.label} {def.goal}
+                  {id === "KILLS" ? "명" : "회"}
                 </p>
                 <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-stone-800">
-                  <div className="h-full rounded-full bg-amber-400" style={{ width: `${(have / def.target) * 100}%` }} />
+                  <div className="h-full rounded-full bg-amber-400" style={{ width: `${(have / def.goal) * 100}%` }} />
                 </div>
                 <p className="mt-0.5 font-mono text-[10px] text-stone-400 tabular-nums">
-                  {have}/{def.target}
+                  {have}/{def.goal}
                 </p>
               </div>
               {claimed ? (

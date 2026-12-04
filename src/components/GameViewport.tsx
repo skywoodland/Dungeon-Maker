@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * 16:9 가로형 모바일 게임 뷰포트 (SPEC §1.1)
+ * 16:9 가로형 모바일 게임 뷰포트 (SPEC_V4 §1.1)
  *
  * - 루트: h-dvh w-screen overflow-hidden select-none + 레터박스 #0a0a0c
  * - 스테이지: 가상 좌표 720x405 를 화면에 맞춰 transform: scale 로 확대/축소 (모든 씬은 720x405 기준으로 설계)
@@ -19,7 +19,6 @@ import type { Scene } from "@/types/game";
 import { useGameStore } from "@/store/useGameStore";
 
 import { InAppBrowserGate } from "./InAppBrowserGate";
-import { ArmoryModal } from "./modals/ArmoryModal";
 import { MissionsModal } from "./modals/MissionsModal";
 import { CodexModal } from "./modals/CodexModal";
 import { SettingsModal } from "./modals/SettingsModal";
@@ -122,11 +121,10 @@ function rescueTaps(): () => void {
 const SCENE_BGM: Record<Scene, BgmTrack | null> = {
   LOADING: null,
   TITLE: "LOBBY",
-  STAGE_SELECT: "LOBBY",
-  BARRACKS: "BARRACKS",
-  DEPLOY: "BATTLE",
+  WORLD: "LOBBY",
+  LEGION: "BARRACKS",
+  TALENT: "BARRACKS",
   BATTLE: "BATTLE",
-  RESULT: "RESULT",
 };
 
 export function GameViewport({ children }: { children: ReactNode }) {
@@ -212,7 +210,6 @@ export function GameViewport({ children }: { children: ReactNode }) {
         {/* 공통 오버레이 모달 (씬 유지) */}
         {overlay === "SETTINGS" ? <SettingsModal /> : null}
         {overlay === "CODEX" ? <CodexModal /> : null}
-        {overlay === "ARMORY" ? <ArmoryModal /> : null}
         {overlay === "MISSIONS" ? <MissionsModal /> : null}
 
         {/* 씬 전환 페이드 (0.2초) — 전환 중에는 입력 차단 */}

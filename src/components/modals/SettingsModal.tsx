@@ -1,12 +1,11 @@
 "use client";
 
-import { AudioLines, AudioWaveform, BookOpen, Download, Lightbulb, Settings, Share2, Trash2, Vibrate, Volume2, Zap, VolumeX } from "lucide-react";
+import { AudioLines, AudioWaveform, BookOpen, Download, Settings, Share2, Trash2, Vibrate, Volume2, Zap, VolumeX } from "lucide-react";
 import { useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { playSfx, syncSoundSettings } from "@/engine/sound";
 import { BGM_CREDITS } from "@/engine/bgm";
 import { canPromptInstall, isIos, isStandalone, promptInstall, shareGame, subscribeInstall } from "@/engine/pwa";
-import { hasTipsOff, resetTips } from "@/data/placementTips";
 import { useGameStore } from "@/store/useGameStore";
 
 import { GameButton, cx } from "../ui/GameUI";
@@ -88,28 +87,6 @@ function AppRow() {
   );
 }
 
-/** 배치 도움말 — 한 번 본 카드도 다시 처음 잡을 때 자동 표시되도록 되돌린다 */
-function TipsRow() {
-  const [off, setOff] = useState(() => hasTipsOff());
-  return (
-    <Row icon={<Lightbulb className="size-4" />} label="배치 도움말">
-      {off ? (
-        <GameButton
-          className="h-8 px-2.5 text-[11px]"
-          onClick={() => {
-            resetTips();
-            setOff(false);
-          }}
-        >
-          다시 보기
-        </GameButton>
-      ) : (
-        <span className="text-[11px] font-bold text-stone-400">처음 잡을 때 표시</span>
-      )}
-    </Row>
-  );
-}
-
 /** 튜토리얼 가이드 카드 다시 보기 (SPEC §2.4) */
 function GuidesRow() {
   const seen = useGameStore((s) => s.seenGuides.length);
@@ -166,8 +143,6 @@ export function SettingsModal() {
           <Toggle label="화면 흔들림 · 번쩍임" on={settings.screenFx} onChange={(screenFx) => updateSettings({ screenFx })} />
         </Row>
 
-        <TipsRow />
-
         <GuidesRow />
 
         <AppRow />
@@ -175,7 +150,7 @@ export function SettingsModal() {
         <div className="rounded-lg border border-red-900/60 bg-red-950/30 p-3">
           <p className="text-[12px] font-bold text-red-200">세이브 초기화</p>
           <p className="mt-0.5 text-[11px] leading-snug text-red-200/60">
-            모든 진행(스테이지, 재화, 유닛·함정 레벨)이 삭제되고 타이틀로 돌아갑니다.
+            모든 진행(스테이지, 골드, 해금, 특성)이 삭제되고 타이틀로 돌아갑니다.
           </p>
           {confirmReset ? (
             <div className="mt-2.5 flex gap-2">
@@ -202,7 +177,7 @@ export function SettingsModal() {
             ))}
           </ul>
         </div>
-        <p className="pt-1 text-center font-mono text-[10px] text-ash/60">Dungeon Maker v2 · 자동 저장</p>
+        <p className="pt-1 text-center font-mono text-[10px] text-ash/60">Dungeon Maker v4 · 자동 저장</p>
       </div>
     </ModalFrame>
   );
