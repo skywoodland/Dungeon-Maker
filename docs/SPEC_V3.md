@@ -214,8 +214,8 @@ unitStat = base * (1 + (lv - 1) * 0.22) * 진화분기배율
 trapStat = base * Math.pow(1.35, lv - 1)
 // 군주 스탯 (Lv.1 ~ 20)
 lordStat = base * (1 + (lv - 1) * 0.06)
-// 일반 스테이지 S (1 ~ 40) 적 배율
-enemyMult = Math.pow(1.085, S - 1)
+// 일반 스테이지 S (1 ~ 40) 적 배율 — 5장(쌍둥이 통로 · 두 갈래 방어)은 완만하게
+enemyMult = Math.pow(1.09, Math.min(S, 32) - 1) * Math.pow(1.03, Math.max(0, S - 32))
 // 8층 보스는 HP x1.6 · 영웅 난이도 적 배율 x2.1
 ```
 

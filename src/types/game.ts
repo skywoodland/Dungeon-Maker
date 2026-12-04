@@ -1,6 +1,6 @@
 /**
- * Dungeon Maker v2 — 핵심 타입 정의
- * 기준 문서: docs/SPEC_V2.md
+ * Dungeon Maker v3 — 핵심 타입 정의
+ * 기준 문서: docs/SPEC_V3.md
  *
  * 단위 규칙
  * - 거리 / 반경 / 좌표: 가로형 맵 월드 좌표(1000 x 400) 픽셀
@@ -35,7 +35,8 @@ export type Scene =
   | "RESULT";
 
 /** 씬을 이탈하지 않는 오버레이 모달 */
-export type OverlayModal = "CODEX" | "SETTINGS" | "ARMORY";
+/** ARMORY = 유물 모달, MISSIONS = 일일 임무 모달 */
+export type OverlayModal = "CODEX" | "SETTINGS" | "ARMORY" | "MISSIONS";
 
 export type BattleSpeed = 1 | 2 | 3;
 
@@ -58,6 +59,7 @@ export type RenderLayer = "GROUND_TRAP" | "GROUND_UNIT" | "AIR_UNIT";
 /* 난이도 / 등급                                                        */
 /* ------------------------------------------------------------------ */
 
+/** ADVANCED = 화면 표기 "영웅" 난이도 */
 export type Difficulty = "NORMAL" | "ADVANCED";
 
 /** 육성 몬스터 등급. 전설 등급은 존재하지 않는다. */
@@ -285,7 +287,7 @@ export interface MonsterDef {
 }
 
 /* ------------------------------------------------------------------ */
-/* 아군 챕터 보스 (SPEC §7)                                              */
+/* 던전 군주 (SPEC §7) — 내부 id 는 v2 아군 보스 id 를 그대로 쓴다          */
 /* ------------------------------------------------------------------ */
 
 export type AllyBossId = "fenrir" | "chimera" | "arcane-colossus" | "corrupted-worldtree" | "dragon";
@@ -294,9 +296,11 @@ export interface AllyBossDef {
   id: AllyBossId;
   name: string;
   chapter: ChapterId;
-  zone: PlacementZone;
+  /** 해금 조건 */
+  unlock: UnlockCondition;
+  /** 공중 군주 (어디든 이동) */
+  flying: boolean;
   layer: RenderLayer;
-  isImmobile: boolean;
   base: CombatStats;
   radii: Radii;
   blocksGround: boolean;
@@ -308,6 +312,13 @@ export interface AllyBossDef {
   abilities: Ability[];
   /** 스프라이트 렌더 배율 (판정 반경과 무관) */
   spriteScale: number;
+  /** 고유 스킬 2개 */
+  skills: [LordSkillSlot, LordSkillSlot];
+}
+
+export interface LordSkillSlot {
+  id: SkillId;
+  cooldownSec: number;
 }
 
 /* ------------------------------------------------------------------ */
@@ -418,7 +429,7 @@ export type ChapterId = 1 | 2 | 3 | 4 | 5;
 /** 예: "s-cave-a", "twin-passage-boss" */
 export type MapId = string;
 
-/** 챕터 내 맵 구조 — 1~3층 A / 4~6층 B / 7~9층 C / 10층 BOSS */
+/** 챕터 내 맵 구조 — 1~3층 A / 4~5층 B / 6~7층 C / 8층 BOSS */
 export type MapVariant = "A" | "B" | "C" | "BOSS";
 
 export interface WallSegment {
@@ -463,16 +474,6 @@ export interface MapDef {
 /** 예: "NORMAL-12", "ADVANCED-50" */
 export type StageKey = `${Difficulty}-${number}`;
 
-export interface DeployQuota {
-  trap: number;
-  COMMON: number;
-  ADVANCED: number;
-  RARE: number;
-  ELITE: number;
-  /** X-10 전용 무료 아군 보스 슬롯 */
-  boss: number;
-}
-
 export interface SpawnGroup {
   adventurerId: AdventurerId;
   count: number;
@@ -481,7 +482,7 @@ export interface SpawnGroup {
   startOffsetSec: number;
   /** 같은 그룹 개체 간 출현 간격 (초) */
   intervalSec: number;
-  /** 10층 보스 개체 여부 (HP 추가 배율 적용) */
+  /** 8층 보스 개체 여부 (HP 추가 배율 적용) */
   isBoss: boolean;
 }
 
@@ -513,34 +514,59 @@ export interface WaveTrait {
 }
 
 /* ------------------------------------------------------------------ */
-/* 스테이지 도전 과제 (SPEC §4.4.1)                                      */
+/* 스테이지 임무 · 기믹 · 경제 (SPEC §2.6, §4.4.2, §5)                    */
 /* ------------------------------------------------------------------ */
 
-export type Challenge =
-  /** 해당 유닛을 한 기도 배치하지 않고 클리어 */
-  | { kind: "NO_UNIT"; id: MonsterId }
-  /** 해당 함정을 하나도 배치하지 않고 클리어 */
-  | { kind: "NO_TRAP"; id: TrapId }
-  /** 공중 유닛을 배치하지 않고 클리어 */
-  | { kind: "NO_AIR" }
-  /** 터렛형 함정을 배치하지 않고 클리어 */
-  | { kind: "NO_TURRET" }
-  /** 해당 유닛을 전투 중 n기 이상 배치 (정비 추가분 포함) */
+export type StageMission =
+  /** 군주가 한 번도 쓰러지지 않음 */
+  | { kind: "LORD_ALIVE" }
+  /** 웨이브 조기 호출 n회 이상 */
+  | { kind: "EARLY_CALLS"; count: number }
+  /** 군주 스킬 n회 이상 */
+  | { kind: "SKILL_CASTS"; count: number }
+  /** 해당 몬스터 n기 이상 소환 */
   | { kind: "USE_UNIT"; id: MonsterId; count: number }
-  /** 해당 함정을 전투 중 n개 이상 배치 (정비 추가분 포함) */
-  | { kind: "USE_TRAP"; id: TrapId; count: number }
-  /** 함정(터렛 포함)으로 모험가 n명 이상 처치 */
+  /** 함정으로 n명 이상 처치 */
   | { kind: "TRAP_KILLS"; count: number }
-  /** 아군 챕터 보스가 살아남은 채 클리어 (X-10) */
-  | { kind: "BOSS_SURVIVES" }
-  /** 스킬을 사용하지 않고 클리어 */
-  | { kind: "NO_SKILL" };
+  /** 군주로 n명 이상 처치 */
+  | { kind: "LORD_KILLS"; count: number }
+  /** 함정 소환 0 */
+  | { kind: "NO_TRAP" };
+
+export type GimmickId = "MANA_WELL" | "LAVA" | "ROCKFALL" | "DARK";
+
+export interface StageEconomy {
+  startMana: number;
+  manaPerSec: number;
+  commandCap: number;
+  /** 챕터 배율 (처치 마력 · 조기 호출 보너스) */
+  factor: number;
+}
+
+export type DailyMissionId = "CLEAR" | "KILLS" | "SKILLS" | "EARLY_CALLS" | "SUMMONS" | "THREE_STAR";
+
+export interface DailyState {
+  /** 기기 현지 날짜 YYYY-MM-DD */
+  date: string;
+  progress: Partial<Record<DailyMissionId, number>>;
+  claimed: DailyMissionId[];
+}
+
+export type BranchChoice = "A" | "B";
+
+export interface Deck {
+  /** 최대 6종 */
+  monsters: MonsterId[];
+  /** 최대 2종 */
+  traps: TrapId[];
+  lord: AllyBossId;
+}
 
 /* ------------------------------------------------------------------ */
 /* 유물 & 스킬 (SPEC §10, §11)                                           */
 /* ------------------------------------------------------------------ */
 
-export type SkillId = "meteor" | "chain-lightning" | "frost-storm" | "tornado";
+export type SkillId = "meteor" | "chain-lightning" | "frost-storm" | "tornado" | "roar" | "entangle";
 
 export type RelicId =
   | "rusty-gear"
@@ -574,30 +600,26 @@ export interface StageDef {
   key: StageKey;
   difficulty: Difficulty;
   chapter: ChapterId;
-  /** 챕터 내 층 (1~10) */
+  /** 챕터 내 층 (1~8) */
   floor: number;
-  /** 전체 스테이지 번호 S (1~50) */
+  /** 전체 스테이지 번호 S (1~40) */
   index: number;
   label: string;
   mapId: MapId;
   isBossStage: boolean;
   /** 적 HP/ATK 배율 (난이도 포함) */
   enemyMultiplier: number;
-  /** 10층 보스 개체 HP 추가 배율 */
+  /** 8층 보스 개체 HP 추가 배율 */
   bossHpMultiplier: number;
   waves: WaveDef[];
-  quota: DeployQuota;
-  /** 웨이브 1개 클리어(정비 단계)마다 늘어나는 추가 배치 쿼터 */
-  waveBonus: DeployQuota;
-  allyBossId?: AllyBossId;
-  /** 아군 보스 HP/ATK 배율 (고급 1.8) */
-  allyBossMultiplier: number;
-  /** X-1 / X-10 연출 카드 */
+  economy: StageEconomy;
+  gimmick?: GimmickId;
+  /** ★3 스테이지 임무 */
+  mission: StageMission;
+  /** X-1 / X-8 연출 카드 */
   storyCard?: StoryCard;
-  /** 1~9층 RESULT 상단 전황 보고 1줄 */
+  /** 1~7층 RESULT 상단 전황 보고 1줄 */
   battleReport?: string;
-  /** 도전 과제 — 일반 1개 / 고급 2개 (SPEC §4.4.1) */
-  challenges: Challenge[];
 }
 
 /* ------------------------------------------------------------------ */
@@ -606,8 +628,7 @@ export interface StageDef {
 
 export type PlacedEntity =
   | { kind: "MONSTER"; defId: MonsterId; position: Vec2; rotation: number }
-  | { kind: "TRAP"; defId: TrapId; position: Vec2; rotation: number; spanEnd?: Vec2; delay?: number }
-  | { kind: "BOSS"; defId: AllyBossId; position: Vec2; rotation: number };
+  | { kind: "TRAP"; defId: TrapId; position: Vec2; rotation: number; spanEnd?: Vec2; delay?: number };
 
 export interface StageRecord {
   cleared: boolean;
@@ -634,24 +655,29 @@ export interface SaveData {
   updatedAt: string;
   gold: number;
   magicStone: number;
-  /** 해금된 유닛과 레벨 (1~10, 정예 1~20). 키가 없으면 미해금 */
+  /** 해금된 몬스터와 레벨 (1~10, 정예 1~20). 키가 없으면 미해금 */
   unitLevels: Partial<Record<MonsterId, number>>;
-  /** 해금된 함정과 레벨 (1~10). 키가 없으면 미해금 */
+  /** 현재 레벨에서 쌓인 경험치 */
+  unitXp: Partial<Record<MonsterId, number>>;
+  /** 선택한 진화 분기 */
+  unitBranches: Partial<Record<MonsterId, BranchChoice>>;
+  /** 해금된 함정과 레벨 (1~12). 키가 없으면 미해금 */
   trapLevels: Partial<Record<TrapId, number>>;
-  /** Lv.10 고유 각성 패시브가 활성화된 정예 유닛 */
-  awakenedUnits: MonsterId[];
+  /** 해금된 군주와 레벨 (1~20) */
+  lordLevels: Partial<Record<AllyBossId, number>>;
+  lordXp: Partial<Record<AllyBossId, number>>;
+  deck: Deck;
   stageRecords: Partial<Record<StageKey, StageRecord>>;
-  /** 스테이지별 마지막 배치 (재도전 시 복원) */
+  /** 스테이지별 마지막 사전 배치 (재도전 시 복원) */
   lastDeployments: Partial<Record<StageKey, PlacedEntity[]>>;
   /** 이미 본 연출 카드 */
   seenStoryCards: StageKey[];
   settings: GameSettings;
-  /** 별 도전 과제로 받은 유물 (SPEC §11) */
+  /** 별로 받은 유물 (SPEC §11) */
   claimedRelics: RelicId[];
   /** 사전 착용 유물 (최대 2) */
   equippedRelics: RelicId[];
-  /** 사전 장착 스킬 (최대 2) */
-  equippedSkills: SkillId[];
   /** 심연의 눈 힌트를 이미 보여 줬는지 (1회성) */
   relicHintSeen: boolean;
+  daily: DailyState;
 }

@@ -1,43 +1,44 @@
 /**
- * 스테이지 생성기 — 일반 1~50 + 고급 1~50
- * 기준 문서: docs/SPEC_V2.md §2, §4.3, §5, §9
+ * 스테이지 생성기 — 일반 1~40 + 영웅 1~40
+ * 기준 문서: docs/SPEC_V3.md §2, §4.3, §4.4.2, §5, §9
  *
  * - 웨이브 구성은 스테이지 번호 S 로 시드한 결정적 PRNG 로 생성한다 (같은 S → 항상 같은 구성).
- * - 고급 난이도는 일반과 같은 편성에 적 배율 x2.1, 아군 보스 x1.8 을 적용한다.
+ * - 영웅 난이도(내부 ADVANCED)는 일반과 같은 편성에 적 배율 x2.1 을 적용한다.
  */
 
 import type {
   AdventurerId,
   AllyBossId,
   ChapterId,
-  DeployQuota,
   Difficulty,
+  GimmickId,
   MapVariant,
   MonsterId,
   SaveData,
   SpawnGroup,
   StageDef,
   StageKey,
+  StageMission,
   StoryCard,
   TrapId,
-  UnitTier,
   WaveDef,
 } from "../types/game";
 import {
   ADVENTURERS,
   ADVENTURER_IDS,
+  ALLY_BOSSES,
+  ALLY_BOSS_IDS,
   BOSS_FLOOR_HP_MULTIPLIER,
+  CHAPTER_ECONOMY,
+  FIRST_WAVE_DELAY_SEC,
   FLOORS_PER_CHAPTER,
   MONSTER_IDS,
   MONSTERS,
   STAGES_PER_DIFFICULTY,
   TRAP_IDS,
   TRAPS,
-  allyBossForChapter,
-  allyBossMultiplier,
   enemyMultiplier,
 } from "./balance";
-import { buildChallenges } from "./challenges";
 import { mapForStage, variantOfFloor } from "./maps";
 import { WAVE_TRAITS, traitFor } from "./waveTraits";
 
@@ -69,65 +70,80 @@ export function isBossFloor(index: number): boolean {
 }
 
 /* ------------------------------------------------------------------ */
-/* 배치 쿼터 (SPEC §5)                                                  */
+/* 기믹 (SPEC §2.6)                                                     */
 /* ------------------------------------------------------------------ */
 
-/** 챕터 기본 배치 쿼터 (1~3층) */
-const CHAPTER_QUOTA: Record<ChapterId, Omit<DeployQuota, "boss">> = {
-  1: { trap: 3, COMMON: 6, ADVANCED: 0, RARE: 0, ELITE: 0 },
-  2: { trap: 5, COMMON: 5, ADVANCED: 4, RARE: 1, ELITE: 0 },
-  3: { trap: 6, COMMON: 4, ADVANCED: 4, RARE: 4, ELITE: 1 },
-  4: { trap: 7, COMMON: 4, ADVANCED: 4, RARE: 5, ELITE: 2 },
-  5: { trap: 9, COMMON: 3, ADVANCED: 4, RARE: 6, ELITE: 3 },
+const W: GimmickId = "MANA_WELL";
+const L: GimmickId = "LAVA";
+const R: GimmickId = "ROCKFALL";
+const D: GimmickId = "DARK";
+const _ = undefined;
+
+/** 챕터 x 층(1~8) 기믹 고정표 */
+const GIMMICK_TABLE: Record<ChapterId, (GimmickId | undefined)[]> = {
+  1: [_, W, _, L, _, R, W, _],
+  2: [_, R, W, _, L, D, R, L],
+  3: [_, W, D, R, _, L, D, R],
+  4: [_, L, R, D, W, _, L, D],
+  5: [_, D, L, W, R, D, R, L],
 };
 
-/** 챕터 주력 등급 (웨이브 정비 추가분 · 층 구조 추가분) */
-export function mainTierOf(chapter: ChapterId): UnitTier {
-  return chapter === 1 ? "COMMON" : chapter === 2 ? "ADVANCED" : "RARE";
+export function gimmickFor(index: number): GimmickId | undefined {
+  return GIMMICK_TABLE[chapterOf(index)][floorOf(index) - 1];
 }
 
-/** 층 구조별 추가 쿼터 — 4~6층 함정·주력 +1, 7~10층 함정 +1·주력 +2 (Ch.1 은 7층부터 고급 1) */
-export function deployQuota(index: number): DeployQuota {
+export const GIMMICK_INFO: Record<GimmickId, { name: string; short: string; description: string }> = {
+  MANA_WELL: { name: "마력 샘", short: "샘", description: "군주가 샘 안에 서 있으면 마력 재생 2배" },
+  LAVA: { name: "용암 분출구", short: "용암", description: "8초마다 분출구 2곳이 터진다 — 적·아군 모두 피해 + 화상" },
+  ROCKFALL: { name: "낙석 지대", short: "낙석", description: "10초마다 모험가 1명 위치에 낙석 — 피해 + 1초 기절 (아군도 맞는다)" },
+  DARK: { name: "어둠", short: "어둠", description: "원거리 개체의 감지·사거리 -25% (아군·적 모두)" },
+};
+
+/* ------------------------------------------------------------------ */
+/* 스테이지 임무 (SPEC §4.4.2)                                           */
+/* ------------------------------------------------------------------ */
+
+const MISSION_ROTATION = ["EARLY_CALLS", "SKILL_CASTS", "USE_UNIT", "TRAP_KILLS", "LORD_KILLS", "NO_TRAP"] as const;
+const MISSION_UNITS: MonsterId[] = ["goblin", "mud-golem", "skeleton", "spider", "bat"];
+
+export function missionFor(difficulty: Difficulty, index: number, totalEnemies: number): StageMission {
   const chapter = chapterOf(index);
-  const variant = variantOfFloor(floorOf(index));
-  const q = { ...CHAPTER_QUOTA[chapter] };
-  const tier = mainTierOf(chapter);
-  if (variant === "B") {
-    q.trap += 1;
-    q[tier] += 1;
-  } else if (variant === "C" || variant === "BOSS") {
-    q.trap += 1;
-    q[tier] += 2;
-    if (chapter === 1) q.ADVANCED += 1;
+  if (isBossFloor(index)) return { kind: "LORD_ALIVE" };
+  if (difficulty === "NORMAL" && index === 1) return { kind: "SKILL_CASTS", count: 1 };
+  const kind = MISSION_ROTATION[(index - 1 + (difficulty === "ADVANCED" ? 3 : 0)) % MISSION_ROTATION.length];
+  switch (kind) {
+    case "EARLY_CALLS":
+      return { kind, count: 1 + Math.floor(chapter / 2) };
+    case "SKILL_CASTS":
+      return { kind, count: 2 + chapter };
+    case "USE_UNIT":
+      return { kind, id: MISSION_UNITS[index % MISSION_UNITS.length], count: 3 };
+    case "TRAP_KILLS":
+      return { kind, count: Math.max(3, Math.round(totalEnemies * 0.15)) };
+    case "LORD_KILLS":
+      return { kind, count: Math.max(3, Math.round(totalEnemies * 0.12)) };
+    case "NO_TRAP":
+      return { kind };
   }
-  return { ...q, boss: isBossFloor(index) ? 1 : 0 };
 }
 
-/**
- * 웨이브 정비 추가 쿼터 — 웨이브 1개를 막아 낼 때마다 함정 1 + 챕터 주력 등급 몬스터 1 슬롯이 늘어난다.
- * (§5 표는 전투 시작 시 쿼터, 추가분은 정비 단계에서만 사용)
- */
-export function waveBonusQuota(index: number): DeployQuota {
-  const tier = mainTierOf(chapterOf(index));
-  return { trap: 1, COMMON: 0, ADVANCED: 0, RARE: 0, ELITE: 0, boss: 0, [tier]: 1 };
-}
-
-/** 웨이브 cleared 개를 막아 낸 시점의 누적 배치 쿼터 */
-export function quotaAfterWaves(stage: Pick<StageDef, "quota" | "waveBonus">, cleared: number, warHorn = false): DeployQuota {
-  const q = { ...stage.quota };
-  const n = Math.max(0, cleared);
-  for (const k of Object.keys(q) as (keyof DeployQuota)[]) q[k] += stage.waveBonus[k] * n;
-  // 유물 '증원의 뿔피리': 정비 보너스마다 주력 등급 몬스터 칸 +1
-  if (warHorn) q[mainTier(stage)] += n;
-  return q;
-}
-
-/** 챕터 주력 등급 = 기본 쿼터가 가장 많은 몬스터 등급 (같으면 상위 등급) */
-export function mainTier(stage: Pick<StageDef, "quota">): "COMMON" | "ADVANCED" | "RARE" | "ELITE" {
-  const tiers = ["ELITE", "RARE", "ADVANCED", "COMMON"] as const;
-  let best: (typeof tiers)[number] = "COMMON";
-  for (const t of tiers) if (stage.quota[t] > stage.quota[best]) best = t;
-  return best;
+export function missionText(m: StageMission): string {
+  switch (m.kind) {
+    case "LORD_ALIVE":
+      return "군주가 쓰러지지 않고 클리어";
+    case "EARLY_CALLS":
+      return `웨이브 조기 호출 ${m.count}회`;
+    case "SKILL_CASTS":
+      return `군주 스킬 ${m.count}회 사용`;
+    case "USE_UNIT":
+      return `${MONSTERS[m.id].name} ${m.count}기 소환`;
+    case "TRAP_KILLS":
+      return `함정으로 ${m.count}명 처치`;
+    case "LORD_KILLS":
+      return `군주로 ${m.count}명 처치`;
+    case "NO_TRAP":
+      return "함정 없이 클리어";
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -174,29 +190,29 @@ const CHAPTER_INTRO: Record<Difficulty, Record<ChapterId, StoryCard>> = {
   },
   ADVANCED: {
     1: {
-      title: "고급 제1장 · 재침공",
+      title: "영웅 제1장 · 재침공",
       lines: ["패배를 잊지 않은 왕국이 정예 토벌대를 다시 보냈다.", "외곽 동굴부터 다시 증명하라."],
     },
     2: {
-      title: "고급 제2장 · 피의 협곡",
+      title: "영웅 제2장 · 피의 협곡",
       lines: ["정예 궁병대가 협곡 절벽을 장악했다.", "좁은 길목의 주인이 누구인지 일깨워 주어라."],
     },
     3: {
-      title: "고급 제3장 · 이중 진격",
+      title: "영웅 제3장 · 이중 진격",
       lines: ["두 입구로 동시에 정예가 쏟아진다.", "합류 지점을 내주면 끝이다."],
     },
     4: {
-      title: "고급 제4장 · 성전",
+      title: "영웅 제4장 · 성전",
       lines: ["대전당에 성가가 울려 퍼진다.", "축복받은 토벌대를 그 노래째 묻어 버려라."],
     },
     5: {
-      title: "고급 제5장 · 최후의 심판",
+      title: "영웅 제5장 · 최후의 심판",
       lines: ["왕국의 모든 전력이 코어를 노린다.", "이번에야말로 그들의 원정을 끝낸다."],
     },
   },
 };
 
-/** 보스전(X-10) 연출 카드 */
+/** 보스전(X-8) 연출 카드 */
 const BOSS_INTRO: Record<Difficulty, Record<ChapterId, StoryCard>> = {
   NORMAL: {
     1: {
@@ -229,29 +245,29 @@ const BOSS_INTRO: Record<Difficulty, Record<ChapterId, StoryCard>> = {
   },
   ADVANCED: {
     1: {
-      title: "고급 보스전 · 강철 의지의 팔라딘",
+      title: "영웅 보스전 · 강철 의지의 팔라딘",
       lines: ["한층 단단해진 팔라딘이 돌아왔다.", "펜리르의 송곳니도 더 날카로워졌다."],
     },
     2: {
-      title: "고급 보스전 · 백발백중 레인저",
+      title: "영웅 보스전 · 백발백중 레인저",
       lines: ["레인저의 화살은 이제 빗나가지 않는다.", "키메라여, 협곡을 불태워라."],
     },
     3: {
-      title: "고급 보스전 · 금단의 대마법사",
+      title: "영웅 보스전 · 금단의 대마법사",
       lines: ["금단의 주문을 손에 넣은 대마법사.", "마도 병기의 출력을 한계까지 끌어올려라."],
     },
     4: {
-      title: "고급 보스전 · 성흔의 성녀",
+      title: "영웅 보스전 · 성흔의 성녀",
       lines: ["성흔을 새긴 성녀는 쓰러지지 않는다.", "세계수의 뿌리로 그 기도를 끊어라."],
     },
     5: {
-      title: "고급 최종전 · 전설이 된 영웅들",
+      title: "영웅 최종전 · 전설이 된 영웅들",
       lines: ["전설로 불리는 4대 영웅이 최후의 원정에 나섰다.", "드래곤과 함께 그 전설을 끝내라."],
     },
   },
 };
 
-/** 1~9층 RESULT 상단 전황 보고 문구 풀 (전략적 후퇴 · 심층 유인) */
+/** 1~7층 RESULT 상단 전황 보고 문구 풀 (전략적 후퇴 · 심층 유인) */
 export const BATTLE_REPORT_POOL: Record<ChapterId, string[]> = {
   1: [
     "선발대 격퇴. 외곽 굴길이 무너져 한 구간 안쪽으로 재편성합니다.",
@@ -303,7 +319,7 @@ export function storyCardFor(difficulty: Difficulty, index: number): StoryCard |
   return undefined;
 }
 
-/** 1~9층 전황 보고 (결정적). 보스층은 undefined */
+/** 1~7층 전황 보고 (결정적). 보스층은 undefined */
 export function battleReportFor(index: number): string | undefined {
   const floor = floorOf(index);
   if (floor === FLOORS_PER_CHAPTER) return undefined;
@@ -362,11 +378,7 @@ const SPAWN_INTERVAL: Record<AdventurerId, number> = {
   saint: 2,
 };
 
-const FIRST_WAVE_DELAY_SEC = 3;
-/** 정비 후 [웨이브 시작] → 첫 출현까지 */
-const WAVE_LEAD_SEC = 2;
-
-/** 층 구조별 직업 비율 — 1~3층 기사 위주 · 4~6층 원거리 증가 · 7~9층 힐러·마법사 증가 */
+/** 층 구조별 직업 비율 — 1~3층 기사 위주 · 4~5층 원거리 증가 · 6~7층 힐러·마법사 증가 */
 const VARIANT_WEIGHTS: Record<MapVariant, Record<keyof typeof BASIC_WEIGHTS, number>> = {
   A: { knight: 0.46, archer: 0.28, mage: 0.16, healer: 0.1 },
   B: { knight: 0.36, archer: 0.28, mage: 0.22, healer: 0.14 },
@@ -376,12 +388,10 @@ const VARIANT_WEIGHTS: Record<MapVariant, Record<keyof typeof BASIC_WEIGHTS, num
 
 /**
  * 챕터별 웨이브 편성 튜닝 — scripts/simulateBalance.ts 로 검증
- * (가로형 리부트: 같은 성장 프로필에서 기존 세로형 편성과 비슷한 진행률이 나오도록 맞추고,
- *  층 구조가 깊어질수록 인원·웨이브·영웅 비중이 늘어나도록 배분한 값)
  *
- * - waves: 층 구조(A 1~3층 / B 4~6층 / C 7~9층 / BOSS 10층)별 웨이브 수
+ * - waves: 층 구조(A 1~3층 / B 4~5층 / C 6~7층 / BOSS 8층)별 웨이브 수 (SPEC §2.5: 5 / 6 / 7 / 6)
  * - density: 층 구조별 웨이브당 기본 인원 배율 (기본 인원 = 3 + S x 0.22 + 웨이브 순번 x 1.2)
- * - bossEscorts: 10층 마지막 웨이브에 합류하는 이전 챕터 영웅 호위 수 (데뷔 영웅 제외, 순환)
+ * - bossEscorts: 8층 마지막 웨이브에 합류하는 이전 챕터 영웅 호위 수 (데뷔 영웅 제외, 순환)
  */
 export interface WaveTuning {
   waves: Record<MapVariant, number>;
@@ -389,12 +399,14 @@ export interface WaveTuning {
   bossEscorts: number;
 }
 
+const V3_WAVES: Record<MapVariant, number> = { A: 5, B: 6, C: 7, BOSS: 6 };
+
 export const WAVE_TUNING: Record<ChapterId, WaveTuning> = {
-  1: { waves: { A: 4, B: 5, C: 6, BOSS: 5 }, density: { A: 1.2, B: 1.3, C: 1.3, BOSS: 1.5 }, bossEscorts: 0 },
-  2: { waves: { A: 5, B: 5, C: 6, BOSS: 5 }, density: { A: 1.6, B: 1.35, C: 1.0, BOSS: 1.45 }, bossEscorts: 0 },
-  3: { waves: { A: 5, B: 6, C: 6, BOSS: 5 }, density: { A: 0.85, B: 0.75, C: 0.55, BOSS: 1.1 }, bossEscorts: 0 },
-  4: { waves: { A: 5, B: 6, C: 6, BOSS: 6 }, density: { A: 0.8, B: 0.6, C: 0.46, BOSS: 1.0 }, bossEscorts: 3 },
-  5: { waves: { A: 6, B: 6, C: 7, BOSS: 3 }, density: { A: 0.5, B: 0.5, C: 0.31, BOSS: 0.6 }, bossEscorts: 0 },
+  1: { waves: V3_WAVES, density: { A: 1.1, B: 1.5, C: 1.5, BOSS: 1.5 }, bossEscorts: 0 },
+  2: { waves: V3_WAVES, density: { A: 2.0, B: 2.0, C: 1.9, BOSS: 2.0 }, bossEscorts: 0 },
+  3: { waves: V3_WAVES, density: { A: 2.0, B: 2.0, C: 1.9, BOSS: 2.0 }, bossEscorts: 1 },
+  4: { waves: V3_WAVES, density: { A: 2.25, B: 2.1, C: 1.9, BOSS: 2.0 }, bossEscorts: 2 },
+  5: { waves: V3_WAVES, density: { A: 0.85, B: 0.8, C: 0.75, BOSS: 0.6 }, bossEscorts: 0 },
 };
 
 export function waveCount(index: number): number {
@@ -419,7 +431,7 @@ function heroesAt(index: number): AdventurerId[] {
   return ADVENTURER_IDS.filter((id) => ADVENTURERS[id].class === "HERO" && ADVENTURERS[id].firstStage <= index);
 }
 
-/** X-10 보스 개체: 1~4장은 해당 챕터 데뷔 영웅, 5장은 4대 영웅 연합 */
+/** X-8 보스 개체: 1~4장은 해당 챕터 데뷔 영웅, 5장은 4대 영웅 연합 */
 export function bossAdventurers(index: number): AdventurerId[] {
   if (!isBossFloor(index)) return [];
   const chapter = chapterOf(index);
@@ -489,7 +501,7 @@ export function generateWaves(index: number): WaveDef[] {
       }
     }
 
-    // 영웅 합류: 마지막 웨이브 1기, 7~9층 구조는 직전 웨이브에도 영웅 1기 추가
+    // 영웅 합류: 마지막 웨이브 1기, 6~7층 구조는 직전 웨이브에도 영웅 1기 추가
     if (heroes.length > 0 && !isBossFloor(index)) {
       if (isLast) push(heroes[(index + w) % heroes.length], 1, false);
       if (w === total - 2 && variantOfFloor(floor) === "C") {
@@ -497,7 +509,7 @@ export function generateWaves(index: number): WaveDef[] {
       }
     }
 
-    // 10층 보스 (+ 이전 챕터 영웅 호위)
+    // 8층 보스 (+ 이전 챕터 영웅 호위)
     if (isLast && isBossFloor(index)) {
       const bosses = bossAdventurers(index);
       for (const boss of bosses) push(boss, 1, true);
@@ -507,7 +519,9 @@ export function generateWaves(index: number): WaveDef[] {
     }
 
     const trait = traitFor(index, w + 1);
-    waves.push({ index: w, delaySec: w === 0 ? FIRST_WAVE_DELAY_SEC : WAVE_LEAD_SEC, groups, ...(trait ? { trait } : {}) });
+    // 특성 직업은 그 웨이브에 반드시 1명 이상 있어야 한다
+    if (trait && !groups.some((gr) => gr.adventurerId === trait.job)) push(trait.job, 1, false);
+    waves.push({ index: w, delaySec: w === 0 ? FIRST_WAVE_DELAY_SEC : 0, groups, ...(trait ? { trait } : {}) });
   }
   return waves;
 }
@@ -535,9 +549,6 @@ export function waveSummary(wave: WaveDef): WaveSummaryEntry[] {
 /* 스테이지 정의                                                        */
 /* ------------------------------------------------------------------ */
 
-/** 직전 스테이지 과제 (연속 중복 회피용) — STAGES 는 오름차순으로 생성된다 */
-const challengeCache = new Map<StageKey, StageDef["challenges"]>();
-
 export function buildStage(difficulty: Difficulty, index: number): StageDef {
   if (!Number.isInteger(index) || index < 1 || index > STAGES_PER_DIFFICULTY) {
     throw new Error(`stage index out of range: ${index}`);
@@ -545,42 +556,26 @@ export function buildStage(difficulty: Difficulty, index: number): StageDef {
   const chapter = chapterOf(index);
   const floor = floorOf(index);
   const boss = isBossFloor(index);
-  const allyBossId: AllyBossId | undefined = boss ? allyBossForChapter(chapter) : undefined;
   const waves = generateWaves(index);
-  const quota = deployQuota(index);
-  const waveBonus = waveBonusQuota(index);
-  const challenges = buildChallenges({
-    difficulty,
-    index,
-    chapter,
-    isBoss: boss,
-    quota,
-    waveBonus,
-    waveCount: waves.length,
-    totalEnemies: waves.reduce((n, w) => n + w.groups.reduce((m, g) => m + g.count, 0), 0),
-    trapSight: waves.some((w) => w.trait?.kind === "TRAP_SIGHT"),
-    avoid: index > 1 ? challengeCache.get(stageKey(difficulty, index - 1)) : undefined,
-  });
-  challengeCache.set(stageKey(difficulty, index), challenges);
+  const totalEnemies = waves.reduce((n, w) => n + w.groups.reduce((m, g) => m + g.count, 0), 0);
+  const gimmick = gimmickFor(index);
   return {
     key: stageKey(difficulty, index),
     difficulty,
     chapter,
     floor,
     index,
-    label: `${difficulty === "ADVANCED" ? "고급 " : ""}${chapter}-${floor}`,
+    label: `${difficulty === "ADVANCED" ? "영웅 " : ""}${chapter}-${floor}`,
     mapId: mapForStage(chapter, floor).id,
     isBossStage: boss,
     enemyMultiplier: enemyMultiplier(index, difficulty),
     bossHpMultiplier: boss ? BOSS_FLOOR_HP_MULTIPLIER : 1,
     waves,
-    quota,
-    waveBonus,
-    allyBossId,
-    allyBossMultiplier: allyBossMultiplier(difficulty),
+    economy: CHAPTER_ECONOMY[chapter],
+    ...(gimmick ? { gimmick } : {}),
+    mission: missionFor(difficulty, index, totalEnemies),
     storyCard: storyCardFor(difficulty, index),
     battleReport: battleReportFor(index),
-    challenges,
   };
 }
 
@@ -606,8 +601,8 @@ export function isStageCleared(save: Pick<SaveData, "stageRecords">, difficulty:
 }
 
 /**
- * - 일반 S: S=1 이거나 일반 S-1 클리어 (X-10 클리어 → 다음 챕터 X+1-1 개방)
- * - 고급 S: 해당 챕터 일반 X-10 클리어 + (X-1 이거나 고급 S-1 클리어)
+ * - 일반 S: S=1 이거나 일반 S-1 클리어 (X-8 클리어 → 다음 챕터 X+1-1 개방)
+ * - 영웅 S: 해당 챕터 일반 X-8 클리어 + (X-1 이거나 고급 S-1 클리어)
  */
 export function isStageUnlocked(save: Pick<SaveData, "stageRecords">, difficulty: Difficulty, index: number): boolean {
   if (index < 1 || index > STAGES_PER_DIFFICULTY) return false;
@@ -621,6 +616,7 @@ export interface ClearUnlocks {
   stages: StageKey[];
   traps: TrapId[];
   monsters: MonsterId[];
+  lords: AllyBossId[];
 }
 
 /** 해당 스테이지 '최초' 클리어 시 새로 열리는 것 (RESULT 해금 알림용) */
@@ -643,7 +639,11 @@ export function unlocksOnFirstClear(difficulty: Difficulty, index: number): Clea
     const u = MONSTERS[m].unlock;
     return u.kind === "STAGE_CLEAR" && u.difficulty === difficulty && u.stage === index;
   });
-  return { stages, traps, monsters };
+  const lords = ALLY_BOSS_IDS.filter((l) => {
+    const u = ALLY_BOSSES[l].unlock;
+    return u.kind === "STAGE_CLEAR" && u.difficulty === difficulty && u.stage === index;
+  });
+  return { stages, traps, monsters, lords };
 }
 
 /** 함정 사용 가능 여부 (레벨 보유와 별개로 해금 조건만 판정) */
@@ -652,6 +652,15 @@ export function isTrapConditionMet(save: Pick<SaveData, "stageRecords">, trapId:
   if (u.kind === "INITIAL") return true;
   if (u.kind === "STAGE_REACHED") return isStageUnlocked(save, "NORMAL", u.stage);
   if (u.kind === "STAGE_CLEAR") return isStageCleared(save, u.difficulty, u.stage);
+  return false;
+}
+
+/** 군주 해금 조건 충족 여부 */
+export function isLordConditionMet(save: Pick<SaveData, "stageRecords">, id: AllyBossId): boolean {
+  const u = ALLY_BOSSES[id].unlock;
+  if (u.kind === "INITIAL") return true;
+  if (u.kind === "STAGE_CLEAR") return isStageCleared(save, u.difficulty, u.stage);
+  if (u.kind === "STAGE_REACHED") return isStageUnlocked(save, "NORMAL", u.stage);
   return false;
 }
 
@@ -676,16 +685,16 @@ export function isMonsterConditionMet(save: Pick<SaveData, "stageRecords" | "uni
 
 export function validateStages(): string[] {
   const errors: string[] = [];
-  // 웨이브 특성: 챕터당 4개 (보스층 포함) · 스테이지당 최대 1개 · 1-1~1-3 없음
+  // 웨이브 특성: 챕터당 4개 (보스층 포함) · 스테이지당 최대 1개 · 1-1~1-2 없음
   for (let ch = 1; ch <= 5; ch++) {
     const list = WAVE_TRAITS.filter((e) => chapterOf(e.stage) === ch);
     if (list.length !== 4) errors.push(`chapter ${ch}: expected 4 wave traits, got ${list.length}`);
     if (!list.some((e) => isBossFloor(e.stage))) errors.push(`chapter ${ch}: boss floor has no wave trait`);
   }
   if (new Set(WAVE_TRAITS.map((e) => e.stage)).size !== WAVE_TRAITS.length) errors.push("wave traits: more than one per stage");
-  if (WAVE_TRAITS.some((e) => e.stage <= 3)) errors.push("wave traits: 1-1~1-3 must not have traits");
+  if (WAVE_TRAITS.some((e) => e.stage <= 2)) errors.push("wave traits: 1-1~1-2 must not have traits");
   const keys = Object.keys(STAGES);
-  if (keys.length !== STAGES_PER_DIFFICULTY * 2) errors.push(`expected 100 stages, got ${keys.length}`);
+  if (keys.length !== STAGES_PER_DIFFICULTY * 2) errors.push(`expected 80 stages, got ${keys.length}`);
   for (const s of Object.values(STAGES)) {
     const ids = new Set(mapForStage(s.chapter, s.floor).spawnPoints.map((p) => p.id));
     for (const w of s.waves) {
@@ -697,16 +706,14 @@ export function validateStages(): string[] {
     }
     const bosses = s.waves.flatMap((w) => w.groups.filter((g) => g.isBoss));
     if (s.isBossStage !== bosses.length > 0) errors.push(`${s.key}: boss flag mismatch`);
-    if (s.isBossStage !== (s.quota.boss === 1)) errors.push(`${s.key}: boss slot mismatch`);
-    if (s.isBossStage !== !!s.allyBossId) errors.push(`${s.key}: ally boss mismatch`);
+    if (s.isBossStage && s.mission.kind !== "LORD_ALIVE") errors.push(`${s.key}: boss mission must be LORD_ALIVE`);
+    if (s.waves.length !== V3_WAVES[variantOfFloor(s.floor)]) errors.push(`${s.key}: wave count mismatch`);
     const needsCard = s.floor === 1 || s.floor === FLOORS_PER_CHAPTER;
     if (needsCard !== !!s.storyCard) errors.push(`${s.key}: story card mismatch`);
     if (s.storyCard && (s.storyCard.lines.length < 2 || s.storyCard.lines.length > 3)) {
       errors.push(`${s.key}: story card must be 2~3 lines`);
     }
     if ((s.floor < FLOORS_PER_CHAPTER) !== !!s.battleReport) errors.push(`${s.key}: battle report mismatch`);
-    const wantChallenges = s.difficulty === "ADVANCED" ? 2 : 1;
-    if (s.challenges.length !== wantChallenges) errors.push(`${s.key}: expected ${wantChallenges} challenges, got ${s.challenges.length}`);
     // 웨이브 특성: 해당 직업이 그 웨이브에 실제로 등장해야 한다
     for (const w of s.waves) {
       if (w.trait && !w.groups.some((g) => g.adventurerId === w.trait!.job)) errors.push(`${s.key}: trait job ${w.trait.job} missing in wave ${w.index + 1}`);

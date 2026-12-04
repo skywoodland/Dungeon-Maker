@@ -1,7 +1,7 @@
 /**
- * 1-1 튜토리얼 추천 배치 (SPEC §2.4) — 최초 클리어 전 1-1 에서 맵 위 마커로 안내한다.
- * 좌표는 드롭 지점(가로형 맵 월드 1000x400)이며 실제 위치는 배치 규칙(바닥 클램핑 / 벽 스냅)으로 다시 판정한다.
- * 헤드리스 시뮬레이션(Lv.1, 정비 추가 배치 포함) 20회 전승·무통과를 확인한 배치 — 두 번째 굽이(아래쪽 굴길 입구)에 화력을 모은다.
+ * 1-1 튜토리얼 (SPEC_V3 §2.4) — 최초 클리어 전 1-1 에서 단계 배너와 추천 배치 마커로 안내한다.
+ * 추천 배치는 시작 마력 14 안에서만 (화살 포탑 5 + 머드 골렘 4 + 고블린 4 = 13).
+ * 좌표는 드롭 지점(가로형 맵 월드 1000x400)이며 실제 위치는 배치 규칙으로 다시 판정한다.
  */
 import type { PlaceableRef } from "../engine/placement";
 import type { Vec2 } from "../types/game";
@@ -11,33 +11,19 @@ export interface TutorialSpot {
   at: Vec2;
 }
 
-/** 전투 시작 전 배치 (함정 3 + 일반 6 — 1-1 쿼터 전부) */
 export const TUTORIAL_SPOTS: TutorialSpot[] = [
-  { ref: { kind: "TRAP", id: "arrow-turret" }, at: { x: 250, y: 300 } },
   { ref: { kind: "TRAP", id: "arrow-turret" }, at: { x: 420, y: 250 } },
-  { ref: { kind: "TRAP", id: "mine" }, at: { x: 300, y: 200 } },
   { ref: { kind: "MONSTER", id: "mud-golem" }, at: { x: 420, y: 310 } },
-  { ref: { kind: "MONSTER", id: "skeleton" }, at: { x: 385, y: 290 } },
-  { ref: { kind: "MONSTER", id: "goblin" }, at: { x: 380, y: 335 } },
-  { ref: { kind: "MONSTER", id: "spider" }, at: { x: 470, y: 365 } },
-  { ref: { kind: "MONSTER", id: "bat" }, at: { x: 400, y: 320 } },
-  { ref: { kind: "MONSTER", id: "skeleton" }, at: { x: 455, y: 300 } },
-];
-
-/** 정비 단계(웨이브 1·2·3 이후) 추가 배치 추천 */
-export const TUTORIAL_WAVE_SPOTS: TutorialSpot[][] = [
-  [
-    { ref: { kind: "TRAP", id: "arrow-turret" }, at: { x: 330, y: 365 } },
-    { ref: { kind: "MONSTER", id: "goblin" }, at: { x: 495, y: 320 } },
-  ],
-  [
-    { ref: { kind: "TRAP", id: "mine" }, at: { x: 300, y: 150 } },
-    { ref: { kind: "MONSTER", id: "mud-golem" }, at: { x: 530, y: 300 } },
-  ],
-  [
-    { ref: { kind: "TRAP", id: "mine" }, at: { x: 230, y: 90 } },
-    { ref: { kind: "MONSTER", id: "spider" }, at: { x: 560, y: 260 } },
-  ],
+  { ref: { kind: "MONSTER", id: "goblin" }, at: { x: 385, y: 330 } },
 ];
 
 export const TUTORIAL_STAGE_KEY = "NORMAL-1";
+
+/** 단계 배너 문구 */
+export const TUTORIAL_STEPS = [
+  "카드를 끌어 몬스터를 배치하세요",
+  "[전투 시작]을 누르세요",
+  "마력이 차면 카드를 끌어 실시간으로 소환하세요",
+  "빈 바닥을 탭하면 군주가 그곳으로 이동합니다",
+  "[다음 웨이브]로 일찍 부르면 보너스 마력!",
+] as const;

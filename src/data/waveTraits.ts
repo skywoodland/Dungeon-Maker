@@ -1,15 +1,15 @@
 /**
- * 웨이브 특성 고정표 (SPEC §9.3)
+ * 웨이브 특성 고정표 (SPEC_V3 §9.3)
  *
- * - 랜덤이 아닌 고정값. 챕터당 4스테이지(보스층 X-10 포함) × 1웨이브.
- * - 한 스테이지에는 특성이 최대 1개. 1-1 ~ 1-3(입문)에는 없음.
- * - 고급 난이도도 같은 편성이므로 같은 특성이 붙는다.
+ * - 랜덤이 아닌 고정값. 챕터당 4스테이지(3·5·7·8층) × 1웨이브.
+ * - 한 스테이지에는 특성이 최대 1개. 1-1 ~ 1-2에는 없음.
+ * - 영웅 난이도도 같은 편성이므로 같은 특성이 붙는다.
  */
 
 import type { AdventurerId, WaveTrait, WaveTraitKind } from "../types/game";
 
 export interface WaveTraitEntry {
-  /** 스테이지 번호 S (1~50) */
+  /** 스테이지 번호 S (1~40) */
   stage: number;
   /** 웨이브 (1부터) */
   wave: number;
@@ -20,30 +20,30 @@ const t = (stage: number, wave: number, job: AdventurerId, kind: WaveTraitKind):
 
 export const WAVE_TRAITS: WaveTraitEntry[] = [
   // Ch.1
-  t(4, 5, "mage", "TRAP_SIGHT"),
-  t(6, 4, "archer", "TURRET_HUNT"),
-  t(9, 6, "knight", "HASTE"),
-  t(10, 5, "paladin", "TURRET_HUNT"),
+  t(3, 4, "mage", "TRAP_SIGHT"),
+  t(5, 5, "archer", "TURRET_HUNT"),
+  t(7, 6, "knight", "HASTE"),
+  t(8, 6, "paladin", "TURRET_HUNT"),
   // Ch.2
-  t(12, 4, "archer", "TRAP_SIGHT"),
-  t(15, 3, "mage", "TARGET_RANGED"),
-  t(18, 6, "paladin", "TARGET_RANGED"),
-  t(20, 5, "ranger", "TRAP_SIGHT"),
+  t(11, 4, "archer", "TRAP_SIGHT"),
+  t(13, 5, "mage", "TARGET_RANGED"),
+  t(15, 6, "paladin", "TARGET_RANGED"),
+  t(16, 6, "ranger", "TRAP_SIGHT"),
   // Ch.3
-  t(23, 4, "knight", "HASTE"),
-  t(26, 5, "mage", "TRAP_SIGHT"),
-  t(27, 6, "paladin", "TARGET_RANGED"),
-  t(30, 5, "archmage", "TURRET_HUNT"),
+  t(19, 4, "knight", "HASTE"),
+  t(21, 5, "mage", "TRAP_SIGHT"),
+  t(23, 6, "paladin", "TARGET_RANGED"),
+  t(24, 6, "archmage", "TURRET_HUNT"),
   // Ch.4
-  t(32, 5, "paladin", "TURRET_HUNT"),
-  t(35, 6, "ranger", "TARGET_RANGED"),
-  t(38, 4, "archer", "TRAP_SIGHT"),
-  t(40, 6, "knight", "HASTE"),
+  t(27, 4, "paladin", "TURRET_HUNT"),
+  t(29, 5, "ranger", "TARGET_RANGED"),
+  t(31, 6, "archer", "TRAP_SIGHT"),
+  t(32, 6, "knight", "HASTE"),
   // Ch.5
-  t(42, 5, "mage", "TRAP_SIGHT"),
-  t(44, 6, "ranger", "TURRET_HUNT"),
-  t(48, 7, "archmage", "TARGET_RANGED"),
-  t(50, 3, "paladin", "TARGET_RANGED"),
+  t(35, 4, "mage", "TRAP_SIGHT"),
+  t(37, 5, "ranger", "TURRET_HUNT"),
+  t(39, 6, "archmage", "TARGET_RANGED"),
+  t(40, 6, "paladin", "TARGET_RANGED"),
 ];
 
 /** 이동속도 배율 (HASTE) */
@@ -59,7 +59,7 @@ export function hasTrait(stage: number): boolean {
   return WAVE_TRAITS.some((e) => e.stage === stage);
 }
 
-const JOB_NAME: Record<AdventurerId, string> = {
+export const JOB_NAME: Record<AdventurerId, string> = {
   knight: "기사",
   archer: "궁수",
   mage: "마법사",

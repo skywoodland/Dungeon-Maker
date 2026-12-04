@@ -170,8 +170,8 @@ function buildMap(spec: MapSpec): MapDef {
 
 /** 층 → 맵 구조 */
 export function variantOfFloor(floor: number): MapVariant {
-  if (floor >= 10) return "BOSS";
-  if (floor >= 7) return "C";
+  if (floor >= 8) return "BOSS";
+  if (floor >= 6) return "C";
   if (floor >= 4) return "B";
   return "A";
 }
