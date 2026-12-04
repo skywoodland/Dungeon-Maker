@@ -18,6 +18,7 @@ import { computeReward, type RewardBreakdown } from "../data/rewards";
 import { chapterOf, getStage, stageKey } from "../data/stages";
 import { TALENT_MAP, talentAvailable, talentCost, talentSpent } from "../data/talents";
 import {
+  BATTLE_SPEEDS,
   cardKey,
   type Branch,
   type CardRef,
@@ -234,7 +235,7 @@ function sanitizeDeck(deck: Partial<Deck> | undefined, save: Pick<SaveData, "unl
 function sanitizeSettings(s: GameSettings): GameSettings {
   const clamp = (v: number) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0.7);
   return {
-    battleSpeed: s.battleSpeed === 1.5 || s.battleSpeed === 2 ? s.battleSpeed : 1,
+    battleSpeed: BATTLE_SPEEDS.includes(s.battleSpeed) ? s.battleSpeed : 1,
     muted: !!s.muted,
     bgmVolume: clamp(s.bgmVolume),
     sfxVolume: clamp(s.sfxVolume),
