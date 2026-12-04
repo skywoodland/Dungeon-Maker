@@ -2068,10 +2068,11 @@ function fireTrap(s: BattleState, t: BattleTrap, enemies: BattleUnit[]) {
   const def = TRAPS[t.defId];
   const aoe = t.aoe;
   const src = `t${t.id}`;
-  const applyAll = (e: BattleUnit) => {
+  const applyAll = (e: BattleUnit, withStatus = true) => {
     for (const a of def.abilities) {
-      if (a.kind === "APPLY_STATUS") applyStatus(s, e, a.status, t.atk, src, a.durationSec);
-      else if (a.kind === "LINGER_DOT") applyLingerDot(s, e, t.defId, a, t.atk, src);
+      if (a.kind === "APPLY_STATUS") {
+        if (withStatus) applyStatus(s, e, a.status, t.atk, src, a.durationSec);
+      } else if (a.kind === "LINGER_DOT") applyLingerDot(s, e, t.defId, a, t.atk, src);
     }
   };
   switch (t.defId) {
@@ -2139,6 +2140,8 @@ function fireTrap(s: BattleState, t: BattleTrap, enemies: BattleUnit[]) {
       }
       const hitSet = new Set<number>();
       const queue: BattleUnit[] = [];
+      /** 연쇄 순번 (직접 맞은 적은 0) */
+      const jumpNo = new Map<number, number>();
       for (const e of enemies) {
         if (distance(e.pos, t.pos) > aoe + e.radii.footprint * 0.5) continue;
         hitSet.add(e.id);
@@ -2153,15 +2156,18 @@ function fireTrap(s: BattleState, t: BattleTrap, enemies: BattleUnit[]) {
             if (hitSet.has(e.id) || distance(e.pos, from.pos) > chain.jumpRange + e.radii.footprint * 0.5) continue;
             hitSet.add(e.id);
             queue.push(e);
+            jumpNo.set(e.id, jumpNo.size + 1);
             const delay = Math.min(0.4, i * 0.04);
             pushFx(s, { kind: "BEAM", from: visualPos(from), to: visualPos(e), color: "253,224,71", t0: s.time + delay, life: 0.3, width: 3 });
             pushFx(s, { kind: "RING", pos: { ...e.pos }, r: 14, color: "253,224,71", t0: s.time + delay, life: 0.3, fill: true });
           }
         }
       }
+      const maxJumps = chain && chain.kind === "CHAIN" ? (chain.statusMaxJumps ?? Infinity) : Infinity;
       for (const e of queue) {
         dealDamage(s, null, e, t.atk, def.damageNature, { srcKey: src });
-        applyAll(e);
+        // 벼락: 연쇄 statusMaxJumps 번째까지만 기절
+        applyAll(e, (jumpNo.get(e.id) ?? 0) <= maxJumps);
       }
     }
   }

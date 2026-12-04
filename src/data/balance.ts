@@ -149,9 +149,9 @@ export function unitLevelMultiplier(lv: number): number {
   return 1 + (clampLevel(lv, ELITE_MAX_LEVEL) - 1) * 0.22;
 }
 
-/** 함정 Lv.1~12: base * 1.3^(lv - 1) */
+/** 함정 Lv.1~12: base * 1.35^(lv - 1) */
 export function trapLevelMultiplier(lv: number): number {
-  return Math.pow(1.3, clampLevel(lv, TRAP_MAX_LEVEL) - 1);
+  return Math.pow(1.35, clampLevel(lv, TRAP_MAX_LEVEL) - 1);
 }
 
 /** 일반 스테이지 S(1~50) 적 배율: 1.068^(S - 1) */
@@ -910,10 +910,10 @@ export const TRAPS: Record<TrapId, TrapDef> = {
     canHitAir: false,
     damageNature: "MAGIC",
     singleUse: true,
-    description: "벼락으로 피해 + 1.8초 기절. 맞은 적에서 가까운 적에게 연쇄 (적마다 1회만).",
+    description: "벼락으로 피해 + 1.5초 기절. 맞은 적에서 가까운 적에게 연쇄 (적마다 1회만, 6번째 연쇄부터 기절 없음).",
     abilities: [
-      { kind: "APPLY_STATUS", status: "STUN", durationSec: 1.8 },
-      { kind: "CHAIN", jumpRange: 60 },
+      { kind: "APPLY_STATUS", status: "STUN", durationSec: 1.5 },
+      { kind: "CHAIN", jumpRange: 60, statusMaxJumps: 5 },
     ],
     unlock: { kind: "STAGE_REACHED", stage: 18 },
   },
@@ -931,8 +931,8 @@ export const TRAPS: Record<TrapId, TrapDef> = {
     canHitAir: false,
     damageNature: "MAGIC",
     singleUse: true,
-    description: "벽에 스냅하면 반대편 벽까지 자동 연결. 접촉 시 선 전체가 일렬 폭발하고 2초간 초당 ATK의 50% 화상.",
-    abilities: [{ kind: "LINGER_DOT", status: "BURN", dpsAtkRatio: 0.5, durationSec: 2 }],
+    description: "벽에 스냅하면 반대편 벽까지 자동 연결. 접촉 시 선 전체가 일렬 폭발하고 3초간 초당 ATK의 100% 화상.",
+    abilities: [{ kind: "LINGER_DOT", status: "BURN", dpsAtkRatio: 1, durationSec: 3 }],
     unlock: { kind: "STAGE_REACHED", stage: 25 },
   },
   "crusher-wall": {

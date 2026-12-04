@@ -220,7 +220,7 @@ LOADING -> TITLE -> STAGE_SELECT -> BARRACKS <-> DEPLOY -> BATTLE -> RESULT
 unitStat = base * (1 + (lv - 1) * 0.22)
 
 // 함정 스탯 (Lv.1 ~ 12)
-trapStat = base * Math.pow(1.3, lv - 1)
+trapStat = base * Math.pow(1.35, lv - 1)
 
 // 일반 스테이지 S (1 ~ 50) 적 배율
 enemyMult = Math.pow(1.068, S - 1)
@@ -443,7 +443,7 @@ trapMana = 7.2 * Math.pow(1.62, lv - 1)
 | 3 | 지뢰 | FLOOR | 초기 | 80 | fp12 · trig24 · aoe58 | 광역 폭발 |
 | 4 | 가시 바닥 | FLOOR | 3층 | 60 | fp14 · trig28 · aoe50 | 피해 + 출혈 + 둔화 60% 3초 |
 | 5 | 독가스 폭탄 | FLOOR | 7층 | 32/s x 5초 | fp12 · trig26 · aoe64 | 폭발 범위 안의 적 중독 — 5초간 초당 ATK 지속 피해 + 받는 회복량 50% 감소 (장판 아님) |
-| 6 | 벼락 함정 | WALL / FLOOR | 18층 | 65 | fp12 · trig32 · aoe38 · chain60 | 피해 + 1.8초 기절. 맞은 적에서 60px 안의 적에게 연쇄로 번짐 (같은 적은 한 함정에 1회만) |
+| 6 | 벼락 함정 | WALL / FLOOR | 18층 | 65 | fp12 · trig32 · aoe38 · chain60 | 피해 + 1.5초 기절. 맞은 적에서 60px 안의 적에게 연쇄로 번짐 (같은 적은 한 함정에 1회만). 연쇄 5번째 대상까지만 기절, 6번째부터는 피해만 |
 
 ### 8.2.1 매복 함정 발동 시점 (함정별 지연)
 
@@ -462,7 +462,7 @@ trapMana = 7.2 * Math.pow(1.62, lv - 1)
 
 | # | 이름 | 구역 | 해금 | ATK | R | 특성 |
 |---|---|---|---|---|---|---|
-| 7 | 화염 인계철선 | WALL_SPAN | 25층 | 70 | fp10 · trig18 · aoe28 | 벽 스냅 시 반대편 벽까지 자동 직선 연결, 접촉 시 선 전체 일렬 폭발 + 2초간 초당 ATK의 50% 화상 |
+| 7 | 화염 인계철선 | WALL_SPAN | 25층 | 70 | fp10 · trig18 · aoe28 | 벽 스냅 시 반대편 벽까지 자동 직선 연결, 접촉 시 선 전체 일렬 폭발 + 3초간 초당 ATK의 100% 화상 |
 | 8 | 압착 벽면 | WALL | 32층 | 120 | fp14 · trig38 · aoe48 | 통로 방향 직사각형 미리보기, 돌출 시 넉백 40px + 극딜 |
 
 ---
