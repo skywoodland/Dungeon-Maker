@@ -1,10 +1,11 @@
 /**
  * 실시간 범위 전투 엔진 (BATTLE)
- * 기준 문서: docs/SPEC_V2.md §4(전투 규칙·상태이상·성장), §6(몬스터), §7(아군 보스), §8(함정), §9(모험가)
+ * 기준 문서: docs/SPEC_V3.md §2.6(기믹), §4(전투 규칙), §5(마력 경제), §6(몬스터), §7(군주), §8(함정), §9(모험가), §10(군주 스킬)
  *
  * - DOM 비의존 순수 시뮬레이션 + requestAnimationFrame 고정 타임스텝 루프(createBattleLoop).
  * - 좌표는 가상 좌표계(360 x 640) 픽셀, 시간은 초. 판정은 모두 반경(R) 기반 — 타일 없음.
  * - DEPLOY 의 Placement 를 그대로 받아 전투 개체로 변환한다 (Canvas 유지 심리스 전환).
+ * - 전투 중에도 마력·지휘력 안에서 언제든 소환(summon)·회수(recall)할 수 있다.
  *
  * 저지 규칙: blocksGround 가 true 인 지상 유닛만 지상 모험가를 멈춘다. 공중 유닛은 절대 저지하지 못한다.
  */
@@ -16,24 +17,41 @@ import {
   BASE_CRIT_MULTIPLIER,
   CORE_LEAK_DAMAGE,
   DUNGEON_CORE_HP,
+  EARLY_CALL_MANA_PER_SEC,
+  KILL_MANA,
+  LORD_RESPAWN_SEC,
+  MAX_MANA,
   MONSTERS,
+  RECALL_REFUND_RATIO,
+  WAVE_CLEARED_GAP_SEC,
+  WAVE_GAP_SEC,
   STATUS_EFFECTS,
   TRAPS,
   adventurerStatsAt,
-  allyBossStatsAt,
   atkDotDps,
   bleedDps,
+  branchDef,
+  lordStatsAt,
+  monsterDisplayName,
   monsterStatsAt,
+  summonCost,
   trapStatsAt,
+  type SummonCost,
 } from "../data/balance";
+import { emptyBattleStats, type BattleStats } from "../data/missions";
 import { isOnFloor } from "../data/maps";
 import { RELIC_FX } from "../data/relics";
 import {
   CHAIN_DECAY,
   CHAIN_JUMP_RANGE,
   CHAIN_MAX_TARGETS,
+  ENTANGLE_ROOT_SEC,
   FROST_SLOW_SEC,
+  LORD_LV10_COOLDOWN,
+  LORD_LV20_POWER,
   METEOR_DELAY_SEC,
+  ROAR_ATK_BONUS,
+  ROAR_SEC,
   SKILLS,
   TORNADO_PUSH_PER_SEC,
   TORNADO_SEC,
@@ -47,8 +65,9 @@ import type {
   AdventurerId,
   AllyBossId,
   AttackShape,
+  BranchChoice,
   DamageNature,
-  Difficulty,
+  GimmickId,
   MapDef,
   MonsterId,
   Radii,
@@ -88,6 +107,16 @@ const LEAP_SEC = 0.32;
 /** 펜리르 고속 도약 쿨타임 (초) */
 const FENRIR_LEAP_COOLDOWN = 4;
 const FX_CAP = 260;
+/** 어둠 기믹 원거리 사거리 배율 */
+const DARK_RANGE_MULT = 0.75;
+/** 기믹 수치 (SPEC §2.6) */
+const WELL_RADIUS = 55;
+const LAVA_RADIUS = 46;
+const LAVA_INTERVAL = 8;
+const LAVA_WARN = 1;
+const ROCK_RADIUS = 40;
+const ROCK_INTERVAL = 10;
+const ROCK_WARN = 1.2;
 
 /* ------------------------------------------------------------------ */
 /* 타입                                                                 */
@@ -189,6 +218,12 @@ export interface BattleUnit {
   trait: WaveTrait | null;
   /** 지속 스킬(토네이도) 피해 누적 — 묶음 표시용 */
   skillAcc: number;
+  /** 사냥의 포효 공격력 강화 종료 시각 */
+  atkBuffUntil: number;
+  /** 피해 집계 키 고정값 (군주는 부활해도 같은 기록) */
+  recordKey?: string;
+  /** 소환 연출 시작 시각 */
+  spawnedAt: number;
 }
 
 export interface LingerDot {
@@ -225,6 +260,8 @@ export interface BattleTrap {
   armedAt: number | null;
   /** 함정 감지 특성 모험가에게 발각됨 (렌더 표시) */
   spotted: boolean;
+  /** 재조립 톱니로 재설치됨 (지휘력 미사용) */
+  free?: boolean;
 }
 
 export interface GroundZone {
@@ -322,18 +359,55 @@ export const HIT_FLASH_SEC = 0.08;
 
 export type BattleOutcome = "VICTORY" | "DEFEAT";
 
-/**
- * 웨이브 진행 단계
- * - WAVE: 웨이브 진행 중 (출현 대기 포함)
- * - INTERMISSION: 웨이브 클리어 후 정비 — [웨이브 시작](startNextWave) 전까지 다음 웨이브가 오지 않는다
- */
-export type BattlePhase = "WAVE" | "INTERMISSION";
+/** 군주 (SPEC §7) */
+export interface LordState {
+  defId: AllyBossId;
+  level: number;
+  /** 살아 있는 군주 개체 id (쓰러져 있으면 null) */
+  unitId: number | null;
+  respawnAt: number | null;
+  /** 코어 앞 등장 지점 */
+  spawnPoint: Vec2;
+  /** 집결 지점 (탭으로 지정) */
+  rally: Vec2;
+  /** 이동 중 남은 경로점 */
+  path: Vec2[];
+  skills: LordSkillState[];
+}
+
+export interface LordSkillState {
+  id: SkillId;
+  /** 실제 재사용 대기 (Lv.10 · 마나 결정 반영) */
+  cooldown: number;
+  /** 남은 대기 (0 = 사용 가능) */
+  remaining: number;
+}
+
+export interface GimmickStrike {
+  kind: "LAVA" | "ROCK";
+  pos: Vec2;
+  r: number;
+  at: number;
+  t0: number;
+}
+
+export interface GimmickState {
+  kind: GimmickId;
+  well?: { pos: Vec2; r: number };
+  vents: Vec2[];
+  nextLava: number;
+  nextRock: number;
+  strikes: GimmickStrike[];
+}
 
 /** 엔진 → UI 이벤트 (UI 가 매 프레임 비운다) */
 export type BattleEvent =
   | { kind: "WARN"; title: string; sub: string; boss: boolean }
   | { kind: "CORE_HIT"; sealed: boolean }
-  | { kind: "TRAIT"; text: string };
+  | { kind: "TRAIT"; text: string }
+  | { kind: "WAVE"; wave: number; early: boolean; bonus: number }
+  | { kind: "LORD_DOWN" }
+  | { kind: "LORD_UP" };
 
 /** 진행 중인 스킬 효과 (지연 낙하 · 지속 회오리) */
 export interface ActiveSkill {
@@ -373,13 +447,22 @@ export interface BattleState {
   /** 웨이브별 코어 통과 수 (보상: 통과 0 + 전원 처리된 웨이브만 쌓인다) */
   waveLeaks: number[];
   totalWaves: number;
-  phase: BattlePhase;
   /** 마지막으로 시작한 웨이브 (0-base, 시작 전 -1) */
   activeWave: number;
-  /** 정비 단계에 들어가면 즉시 다음 웨이브를 자동 시작 (헤드리스 검증용) */
-  autoStartWaves: boolean;
-  /** 중간 배치에 쓰는 레벨 정보 */
-  levels: Pick<BattleInput, "unitLevels" | "trapLevels" | "awakenedUnits">;
+  /** 다음 웨이브 자동 시작 시각 (마지막 웨이브면 null) */
+  nextWaveAt: number | null;
+  /** 중간 소환에 쓰는 레벨 정보 */
+  levels: Pick<BattleInput, "unitLevels" | "unitBranches" | "trapLevels">;
+  /* 마력 경제 (SPEC §5) */
+  mana: number;
+  manaRegen: number;
+  commandCap: number;
+  factor: number;
+  /** placementUid → 소환 비용 */
+  costs: Record<string, SummonCost>;
+  lord: LordState | null;
+  gimmick: GimmickState | null;
+  stats: BattleStats;
   kills: number;
   leaks: number;
   outcome: BattleOutcome | null;
@@ -393,11 +476,6 @@ export interface BattleState {
   shake: { amp: number; until: number; dur: number };
   /** 착용 유물 */
   relics: ReadonlySet<RelicId>;
-  /** 장착 스킬 (사용 여부) */
-  skills: { id: SkillId; used: boolean }[];
-  skillsUsed: number;
-  /** 웨이브 진행 누적 시간 (정비 단계 제외) — 스킬 준비 */
-  waveTime: number;
   activeSkills: ActiveSkill[];
   /** UI 이벤트 큐 */
   events: BattleEvent[];
@@ -415,15 +493,13 @@ export interface BattleInput {
   stage: StageDef;
   placements: readonly Placement[];
   unitLevels: Partial<Record<MonsterId, number>>;
+  unitBranches?: Partial<Record<MonsterId, BranchChoice>>;
   trapLevels: Partial<Record<TrapId, number>>;
-  awakenedUnits: readonly MonsterId[];
+  /** 덱의 군주 (없으면 군주 없이 진행 — 검증용) */
+  lord?: { id: AllyBossId; level: number };
   seed?: number;
-  /** true 면 웨이브 사이 정비 없이 바로 다음 웨이브를 시작 (헤드리스 검증용) */
-  autoStartWaves?: boolean;
   /** 착용 유물 (최대 2) */
   relics?: readonly RelicId[];
-  /** 장착 스킬 (최대 2) */
-  skills?: readonly SkillId[];
   /** 화면 연출 (정지 연출) */
   screenFx?: boolean;
 }
@@ -483,7 +559,15 @@ function baseUnit(id: number, side: Side, kind: UnitKind): Omit<BattleUnit, "def
     critMult: BASE_CRIT_MULTIPLIER,
     trait: null,
     skillAcc: 0,
+    atkBuffUntil: -1,
+    spawnedAt: -10,
   };
+}
+
+/** 어둠 기믹: 원거리(사거리 60 이상) 개체의 감지·사거리 -25% */
+function darkRadii(s: BattleState, r: Radii): Radii {
+  if (s.stage.gimmick !== "DARK" || r.attack < RANGED_THRESHOLD) return r;
+  return { ...r, detect: r.detect * DARK_RANGE_MULT, attack: r.attack * DARK_RANGE_MULT };
 }
 
 /** 아군 치명타 (유물: 사냥꾼의 핏빛 조준경) */
@@ -503,15 +587,20 @@ function finishUnit(u: BattleUnit): BattleUnit {
   return u;
 }
 
-function makeMonster(s: BattleState, id: MonsterId, lv: number, awakened: boolean, p: { position: Vec2; rotation: number; mode: ResolvedMode }, kind: UnitKind = "MONSTER"): BattleUnit {
+function makeMonster(s: BattleState, id: MonsterId, lv: number, branch: BranchChoice | undefined, p: { position: Vec2; rotation: number; mode: ResolvedMode }, kind: UnitKind = "MONSTER"): BattleUnit {
   const d = MONSTERS[id];
-  const st = monsterStatsAt(id, lv);
-  const abilities = [...d.abilities, ...(awakened && d.awakening && lv >= d.awakening.level ? d.awakening.abilities : [])];
+  const st = monsterStatsAt(id, lv, branch);
+  // 정예 Lv.10 고유 각성 · 진화 분기 추가 능력
+  const abilities = [
+    ...d.abilities,
+    ...(d.awakening && lv >= d.awakening.level ? d.awakening.abilities : []),
+    ...(branchDef(id, branch)?.abilities ?? []),
+  ];
   const u: BattleUnit = {
     ...baseUnit(s.nextId++, "ALLY", kind),
     defId: id,
     ref: { kind: "MONSTER", id },
-    name: d.name,
+    name: monsterDisplayName(id, branch),
     pos: { ...p.position },
     rotation: p.rotation,
     mode: p.mode,
@@ -522,11 +611,12 @@ function makeMonster(s: BattleState, id: MonsterId, lv: number, awakened: boolea
     atk: st.atk,
     aspd: st.aspd,
     moveSpeed: st.moveSpeed,
-    radii: d.radii,
+    radii: darkRadii(s, d.radii),
     nature: d.damageNature,
     shape: d.attackShape,
     priority: d.targetPriority,
     abilities,
+    spawnedAt: s.time,
   };
   // 유물: 골렘의 심장석(지상 HP) · 박쥐 날개 망토(공중 속도) · 군단의 맹약(HP·ATK)
   if (s.relics.has("golem-heartstone") && p.mode !== "AIR") u.maxHp *= 1 + RELIC_FX.groundHp;
@@ -547,34 +637,35 @@ function makeMonster(s: BattleState, id: MonsterId, lv: number, awakened: boolea
   return finishUnit(u);
 }
 
-function makeBoss(id: AllyBossId, difficulty: Difficulty, s: BattleState, p: Placement): BattleUnit {
-  const d = ALLY_BOSSES[id];
-  const st = allyBossStatsAt(id, difficulty);
-  // 유물: 군주의 깃발 (아군 챕터 보스 공격력)
+function makeLord(s: BattleState, lord: LordState): BattleUnit {
+  const d = ALLY_BOSSES[lord.defId];
+  const st = lordStatsAt(lord.defId, lord.level);
+  // 유물: 군주의 깃발 (군주 공격력)
   if (s.relics.has("warlord-banner")) st.atk *= 1 + RELIC_FX.bossAtk;
   return finishUnit(allyCrit(s, {
     ...baseUnit(s.nextId++, "ALLY", "BOSS"),
-    defId: id,
-    ref: { kind: "BOSS", id },
+    defId: lord.defId,
+    ref: { kind: "BOSS", id: lord.defId },
     name: d.name,
-    pos: { ...p.position },
-    rotation: p.rotation,
-    mode: p.mode,
-    air: p.mode === "AIR",
-    blocksGround: d.blocksGround && p.mode !== "AIR",
+    pos: { ...lord.spawnPoint },
+    rotation: 0,
+    mode: d.flying ? "AIR" : "FLOOR",
+    air: d.flying,
+    blocksGround: d.blocksGround && !d.flying,
     canHitAir: d.canHitAir,
-    immobile: d.isImmobile,
     maxHp: st.hp,
     atk: st.atk,
     aspd: st.aspd,
     moveSpeed: st.moveSpeed,
-    radii: d.radii,
+    radii: darkRadii(s, d.radii),
     nature: d.damageNature,
     shape: d.attackShape,
     priority: d.targetPriority,
     abilities: d.abilities,
     isBoss: true,
     spriteScale: d.spriteScale,
+    recordKey: "lord",
+    spawnedAt: s.time,
   }));
 }
 
@@ -607,11 +698,12 @@ function makeTurret(id: TrapId, lv: number, s: BattleState, p: Placement): Battl
     atk: st.atk,
     aspd: st.aspd ?? 1,
     moveSpeed: 0,
-    radii: { footprint: d.radii.footprint, detect: d.radii.attack ?? 0, attack: d.radii.attack ?? 0, aoe: d.radii.aoe },
+    radii: darkRadii(s, { footprint: d.radii.footprint, detect: d.radii.attack ?? 0, attack: d.radii.attack ?? 0, aoe: d.radii.aoe }),
     nature: d.damageNature,
     shape: d.shape === "CONE" ? "CONE" : "SINGLE",
     priority: "NEAREST",
     abilities: d.abilities,
+    spawnedAt: s.time,
   }));
 }
 
@@ -636,10 +728,17 @@ export function createBattle(input: BattleInput): BattleState {
     waveResolved: [],
     waveLeaks: [],
     totalWaves: stage.waves.length,
-    phase: "WAVE",
     activeWave: -1,
-    autoStartWaves: input.autoStartWaves ?? false,
-    levels: { unitLevels: input.unitLevels, trapLevels: input.trapLevels, awakenedUnits: input.awakenedUnits },
+    nextWaveAt: null,
+    levels: { unitLevels: input.unitLevels, unitBranches: input.unitBranches ?? {}, trapLevels: input.trapLevels },
+    mana: stage.economy.startMana,
+    manaRegen: stage.economy.manaPerSec,
+    commandCap: stage.economy.commandCap + ((input.relics ?? []).includes("war-horn") ? RELIC_FX.warHornCommand : 0),
+    factor: stage.economy.factor,
+    costs: {},
+    lord: null,
+    gimmick: null,
+    stats: emptyBattleStats(),
     kills: 0,
     leaks: 0,
     outcome: null,
@@ -649,9 +748,6 @@ export function createBattle(input: BattleInput): BattleState {
     sounds: [],
     shake: { amp: 0, until: -1, dur: 0.2 },
     relics: new Set(input.relics ?? []),
-    skills: (input.skills ?? []).map((id) => ({ id, used: false })),
-    skillsUsed: 0,
-    waveTime: 0,
     activeSkills: [],
     events: [],
     hitStop: 0,
@@ -660,7 +756,15 @@ export function createBattle(input: BattleInput): BattleState {
     sealUsed: false,
   };
 
-  deployPlacements(s, input.placements);
+  // 사전 배치: 시작 마력에서 차감 (모자라는 배치는 버린다)
+  for (const p of input.placements) {
+    const c = summonCost(p.ref.kind === "MONSTER" ? "MONSTER" : "TRAP", p.ref.id as MonsterId | TrapId);
+    if (p.ref.kind === "BOSS" || c.mana > s.mana + 1e-9 || commandUsed(s) + c.command > s.commandCap) continue;
+    s.mana -= c.mana;
+    deployPlacements(s, [p]);
+  }
+  if (input.lord) setupLord(s, input.lord.id, input.lord.level);
+  setupGimmick(s);
 
   // 웨이브별 출현 목록 (상대 시각)
   stage.waves.forEach((w, wi) => {
@@ -684,27 +788,371 @@ export function createBattle(input: BattleInput): BattleState {
     s.waveLeaks.push(0);
   });
 
-  // 첫 웨이브는 [전투 시작]과 동시에 진행
+  // 첫 웨이브는 [전투 시작] 3초 뒤 출현 (웨이브 1의 delaySec)
   startWave(s);
   return s;
 }
 
+/* ------------------------------------------------------------------ */
+/* 마력 · 지휘력 · 실시간 소환 (SPEC §5)                                   */
+/* ------------------------------------------------------------------ */
+
+export function costOf(ref: PlaceableRef): SummonCost {
+  if (ref.kind === "BOSS") return { mana: 0, command: 0 };
+  return summonCost(ref.kind, ref.id);
+}
+
+/** 사용 중인 지휘력 (살아 있는 소환 개체 · 발동 전 함정) */
+export function commandUsed(s: BattleState): number {
+  let n = 0;
+  for (const u of s.units) if (u.alive && u.placementUid) n += s.costs[u.placementUid]?.command ?? 0;
+  for (const t of s.traps) if (t.alive && !t.free && t.placementUid) n += s.costs[t.placementUid]?.command ?? 0;
+  return n;
+}
+
+export type SummonFail = "ENDED" | "MANA" | "COMMAND";
+
+export function summonBlock(s: BattleState, ref: PlaceableRef): SummonFail | null {
+  if (s.outcome) return "ENDED";
+  const c = costOf(ref);
+  if (s.mana + 1e-9 < c.mana) return "MANA";
+  if (commandUsed(s) + c.command > s.commandCap) return "COMMAND";
+  return null;
+}
+
+/** 전투 중 실시간 소환 · 설치 */
+export function summon(s: BattleState, p: Placement): SummonFail | null {
+  const block = summonBlock(s, p.ref);
+  if (block) return block;
+  s.mana -= costOf(p.ref).mana;
+  deployPlacements(s, [p]);
+  // 소환 연출: 마법진 링 + 빛기둥
+  pushFx(s, { kind: "RING", pos: { ...p.position }, r: 26, color: "167,139,250", t0: s.time, life: 0.55, fill: true });
+  pushFx(s, { kind: "BEAM", from: { x: p.position.x, y: p.position.y - 70 }, to: { ...p.position }, color: "196,181,253", t0: s.time, life: 0.35, width: 6 });
+  cue(s, "MAGIC");
+  return null;
+}
+
+/** 회수 — 마력 60% 환급 + 지휘력 반환. 환급량 반환 (실패 시 null) */
+export function recall(s: BattleState, uid: string): number | null {
+  if (s.outcome) return null;
+  const c = s.costs[uid];
+  const u = s.units.find((x) => x.alive && x.placementUid === uid);
+  const t = s.traps.find((x) => x.alive && x.placementUid === uid && x.armedAt === null);
+  if (!c || (!u && !t)) return null;
+  const pos = u ? u.pos : t!.pos;
+  if (u) {
+    u.alive = false;
+    s.units = s.units.filter((x) => x !== u);
+  }
+  if (t) {
+    t.alive = false;
+    recalledUids.add(t);
+  }
+  const refund = t?.free ? 0 : c.mana * RECALL_REFUND_RATIO;
+  s.mana = Math.min(MAX_MANA, s.mana + refund);
+  pushFx(s, { kind: "RING", pos: { ...pos }, r: 20, color: "196,181,253", t0: s.time, life: 0.4 });
+  pushFx(s, { kind: "TEXT", pos: { x: pos.x, y: pos.y - 14 }, text: `+${Math.floor(refund)} 마력`, color: "#c4b5fd", t0: s.time, life: 0.9 });
+  return refund;
+}
+
+function gainMana(s: BattleState, amount: number) {
+  s.mana = Math.min(MAX_MANA, s.mana + amount);
+}
+
+/* ------------------------------------------------------------------ */
+/* 웨이브 흐름 (SPEC §4.1.2)                                             */
+/* ------------------------------------------------------------------ */
+
+/** 현재 웨이브가 모두 출현해 조기 호출할 수 있는지 */
+export function canCallWave(s: BattleState): boolean {
+  if (s.outcome || s.nextWaveAt === null || s.activeWave >= s.totalWaves - 1) return false;
+  return !s.spawnQueue.some((e) => e.wave === s.activeWave);
+}
+
+/** 조기 호출 시 받을 보너스 마력 */
+export function earlyCallBonus(s: BattleState): number {
+  if (s.nextWaveAt === null) return 0;
+  return Math.max(0, s.nextWaveAt - s.time) * EARLY_CALL_MANA_PER_SEC * s.factor;
+}
+
+/** [다음 웨이브 호출] — 보너스 마력 반환 (불가하면 null) */
+export function callNextWave(s: BattleState): number | null {
+  if (!canCallWave(s)) return null;
+  const bonus = earlyCallBonus(s);
+  gainMana(s, bonus);
+  s.stats.earlyCalls++;
+  startWave(s, true, bonus);
+  return bonus;
+}
+
+/* ------------------------------------------------------------------ */
+/* 군주 (SPEC §7, §10)                                                  */
+/* ------------------------------------------------------------------ */
+
+function setupLord(s: BattleState, id: AllyBossId, level: number) {
+  const d = ALLY_BOSSES[id];
+  // 코어 앞: 첫 경로를 코어에서 70px 거슬러 올라간 지점
+  const route = Object.values(s.map.waypoints)[0] ?? [s.map.corePoint];
+  let back = 0;
+  let spawn = route[route.length - 1];
+  for (let i = route.length - 1; i > 0; i--) {
+    back += distance(route[i], route[i - 1]);
+    spawn = route[i - 1];
+    if (back >= 70) break;
+  }
+  spawn = d.flying ? { ...spawn } : clampToFloor(s.map, spawn, d.radii.footprint);
+  const cdMult = (level >= 10 ? LORD_LV10_COOLDOWN : 1) * (s.relics.has("mana-crystal") ? 1 - RELIC_FX.skillReady : 1);
+  s.lord = {
+    defId: id,
+    level,
+    unitId: null,
+    respawnAt: null,
+    spawnPoint: spawn,
+    rally: { ...spawn },
+    path: [],
+    skills: d.skills.map((k) => ({ id: k.id, cooldown: k.cooldownSec * cdMult, remaining: (k.cooldownSec * cdMult) / 2 })),
+  };
+  s.records.lord = { key: "lord", ref: { kind: "BOSS", id }, name: d.name, dealt: 0, kills: 0 };
+  spawnLord(s);
+}
+
+function spawnLord(s: BattleState) {
+  const lord = s.lord;
+  if (!lord) return;
+  const u = makeLord(s, lord);
+  s.units.push(u);
+  lord.unitId = u.id;
+  lord.respawnAt = null;
+  lord.path = [];
+  pushFx(s, { kind: "RING", pos: { ...u.pos }, r: 34, color: "250,204,21", t0: s.time, life: 0.7, fill: true });
+  if (distance(lord.rally, lord.spawnPoint) > 4) commandLord(s, lord.rally);
+}
+
+export function lordUnit(s: BattleState): BattleUnit | null {
+  const id = s.lord?.unitId;
+  if (id === null || id === undefined) return null;
+  return s.units.find((u) => u.id === id && u.alive) ?? null;
+}
+
+/** 경로 그래프: 모든 경로점 (연속 연결 + 다른 경로의 가까운 점 연결) */
+interface NavGraph {
+  nodes: Vec2[];
+  edges: number[][];
+}
+const navCache = new WeakMap<MapDef, NavGraph>();
+
+function navGraph(map: MapDef): NavGraph {
+  const hit = navCache.get(map);
+  if (hit) return hit;
+  const nodes: Vec2[] = [];
+  const edges: number[][] = [];
+  for (const route of Object.values(map.waypoints)) {
+    route.forEach((p, i) => {
+      nodes.push(p);
+      edges.push([]);
+      if (i > 0) {
+        const a = nodes.length - 2;
+        const b = nodes.length - 1;
+        edges[a].push(b);
+        edges[b].push(a);
+      }
+    });
+  }
+  nodes.push(map.corePoint);
+  edges.push([]);
+  for (let i = 0; i < nodes.length; i++) {
+    for (let j = i + 1; j < nodes.length; j++) {
+      if (distance(nodes[i], nodes[j]) <= 36) {
+        edges[i].push(j);
+        edges[j].push(i);
+      }
+    }
+  }
+  const g = { nodes, edges };
+  navCache.set(map, g);
+  return g;
+}
+
+function wallFree(map: MapDef, a: Vec2, b: Vec2): boolean {
+  for (const w of map.wallSegments) if (segmentsIntersect(a, b, w.a, w.b)) return false;
+  return true;
+}
+
+function nearestNode(map: MapDef, g: NavGraph, p: Vec2): number {
+  let best = 0;
+  let bestD = Infinity;
+  g.nodes.forEach((n, i) => {
+    const d = distance(n, p) + (wallFree(map, n, p) ? 0 : 1000);
+    if (d < bestD) {
+      bestD = d;
+      best = i;
+    }
+  });
+  return best;
+}
+
+/** 지상 이동 경로 (경로점 그래프 최단 경로 + 시야가 트인 구간은 생략) */
+export function lordPath(map: MapDef, from: Vec2, to: Vec2): Vec2[] {
+  if (wallFree(map, from, to)) return [{ ...to }];
+  const g = navGraph(map);
+  const a = nearestNode(map, g, from);
+  const b = nearestNode(map, g, to);
+  const dist = new Array(g.nodes.length).fill(Infinity);
+  const prev = new Array<number>(g.nodes.length).fill(-1);
+  const done = new Array<boolean>(g.nodes.length).fill(false);
+  dist[a] = 0;
+  for (;;) {
+    let u = -1;
+    for (let i = 0; i < dist.length; i++) if (!done[i] && dist[i] < Infinity && (u < 0 || dist[i] < dist[u])) u = i;
+    if (u < 0 || u === b) break;
+    done[u] = true;
+    for (const v of g.edges[u]) {
+      const nd = dist[u] + distance(g.nodes[u], g.nodes[v]);
+      if (nd < dist[v]) {
+        dist[v] = nd;
+        prev[v] = u;
+      }
+    }
+  }
+  const chain: Vec2[] = [];
+  for (let v = b; v >= 0; v = prev[v]) {
+    chain.unshift({ ...g.nodes[v] });
+    if (v === a) break;
+  }
+  chain.push({ ...to });
+  // 시야가 트이면 중간 점 생략
+  const out: Vec2[] = [];
+  let cur = from;
+  let i = 0;
+  while (i < chain.length) {
+    let j = chain.length - 1;
+    while (j > i && !wallFree(map, cur, chain[j])) j--;
+    out.push(chain[j]);
+    cur = chain[j];
+    i = j + 1;
+  }
+  return out;
+}
+
+/** 군주 이동 지휘 — 빈 바닥 탭 (공중 군주는 어디든) */
+export function commandLord(s: BattleState, pos: Vec2): boolean {
+  const lord = s.lord;
+  if (!lord || s.outcome) return false;
+  const d = ALLY_BOSSES[lord.defId];
+  const goal = d.flying
+    ? { x: Math.max(10, Math.min(s.map.width - 10, pos.x)), y: Math.max(10, Math.min(s.map.height - 10, pos.y)) }
+    : clampToFloor(s.map, pos, d.radii.footprint);
+  lord.rally = goal;
+  const u = lordUnit(s);
+  if (!u) return true;
+  u.home = { ...goal };
+  u.targetId = null;
+  lord.path = d.flying ? [goal] : lordPath(s.map, u.pos, goal);
+  return true;
+}
+
+/** 스킬 위력 배율 (군주 Lv.20 x1.5) */
+function skillPower(s: BattleState): number {
+  return s.lord && s.lord.level >= 20 ? LORD_LV20_POWER : 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* 기믹 (SPEC §2.6)                                                     */
+/* ------------------------------------------------------------------ */
+
+function routeAt(route: Vec2[], ratio: number): Vec2 {
+  let total = 0;
+  for (let i = 1; i < route.length; i++) total += distance(route[i - 1], route[i]);
+  let want = total * ratio;
+  for (let i = 1; i < route.length; i++) {
+    const seg = distance(route[i - 1], route[i]);
+    if (want <= seg) {
+      const k = seg > 0 ? want / seg : 0;
+      return { x: route[i - 1].x + (route[i].x - route[i - 1].x) * k, y: route[i - 1].y + (route[i].y - route[i - 1].y) * k };
+    }
+    want -= seg;
+  }
+  return { ...route[route.length - 1] };
+}
+
+function setupGimmick(s: BattleState) {
+  const kind = s.stage.gimmick;
+  if (!kind) return;
+  const routes = Object.values(s.map.waypoints);
+  const first = routes[0];
+  const last = routes[routes.length - 1];
+  s.gimmick = {
+    kind,
+    well: kind === "MANA_WELL" ? { pos: routeAt(first, 0.5), r: WELL_RADIUS } : undefined,
+    vents: kind === "LAVA" ? [routeAt(first, 0.35), routeAt(last, 0.65)] : [],
+    nextLava: LAVA_INTERVAL,
+    nextRock: ROCK_INTERVAL,
+    strikes: [],
+  };
+}
+
+/** 군주가 마력 샘 안에 있는지 */
+export function lordInWell(s: BattleState): boolean {
+  const w = s.gimmick?.well;
+  const u = lordUnit(s);
+  return !!w && !!u && distance(u.pos, w.pos) <= w.r;
+}
+
+function updateGimmick(s: BattleState) {
+  const g = s.gimmick;
+  if (!g) return;
+  if (g.kind === "LAVA" && s.time >= g.nextLava - LAVA_WARN) {
+    for (const v of g.vents) {
+      g.strikes.push({ kind: "LAVA", pos: { ...v }, r: LAVA_RADIUS, at: g.nextLava, t0: s.time });
+      pushFx(s, { kind: "WARN", pos: { ...v }, r: LAVA_RADIUS, color: "249,115,22", t0: s.time, life: LAVA_WARN });
+    }
+    g.nextLava += LAVA_INTERVAL;
+  }
+  if (g.kind === "ROCKFALL" && s.time >= g.nextRock) {
+    g.nextRock += ROCK_INTERVAL;
+    const foes = s.units.filter((u) => u.side === "ENEMY" && u.alive && !u.air);
+    if (foes.length) {
+      const t = foes[Math.floor(s.rng() * foes.length) % foes.length];
+      g.strikes.push({ kind: "ROCK", pos: { ...t.pos }, r: ROCK_RADIUS, at: s.time + ROCK_WARN, t0: s.time });
+      pushFx(s, { kind: "WARN", pos: { ...t.pos }, r: ROCK_RADIUS, color: "168,162,158", t0: s.time, life: ROCK_WARN });
+    }
+  }
+  for (const st of g.strikes) {
+    if (s.time < st.at) continue;
+    const lava = st.kind === "LAVA";
+    pushFx(s, { kind: "BLAST", pos: { ...st.pos }, r: st.r * 1.15, color: lava ? "249,115,22" : "168,162,158", t0: s.time, life: 0.55, seed: Math.round(st.pos.x * 7) });
+    addShake(s, lava ? 1.6 : 2.2, 0.2);
+    cue(s, lava ? "FIRE" : "CRUSH");
+    for (const u of [...s.units]) {
+      if (!u.alive || u.kind === "TURRET" || u.air || distance(u.pos, st.pos) > st.r + u.radii.footprint * 0.5) continue;
+      let ratio: number;
+      if (u.side === "ENEMY") ratio = lava ? (u.isHero || u.isBoss ? 0.06 : 0.15) : u.isHero || u.isBoss ? 0.08 : 0.2;
+      else ratio = lava ? 0.08 : 0.1;
+      dealDamage(s, null, u, u.maxHp * ratio, "TRUE", { text: true, color: lava ? "#fb923c" : "#d6d3d1" });
+      if (!u.alive) continue;
+      if (lava) applyStatus(s, u, "BURN", u.maxHp * 0.05, "gimmick");
+      else applyStatus(s, u, "STUN", 0, "gimmick", 1);
+    }
+  }
+  g.strikes = g.strikes.filter((st) => s.time < st.at);
+}
+
 /** 배치 목록을 전투 개체로 생성 (전투 시작 + 정비 중 추가 배치 공용) */
 function deployPlacements(s: BattleState, placements: readonly Placement[]) {
-  const { unitLevels, trapLevels, awakenedUnits } = s.levels;
+  const { unitLevels, unitBranches, trapLevels } = s.levels;
   for (const p of placements) {
+    if (p.ref.kind === "BOSS") continue;
+    s.costs[p.uid] = costOf(p.ref);
     if (p.ref.kind === "MONSTER") {
       const id = p.ref.id;
-      const u = makeMonster(s, id, unitLevels[id] ?? 1, awakenedUnits.includes(id), p);
+      const u = makeMonster(s, id, unitLevels[id] ?? 1, unitBranches?.[id], p);
       u.placementUid = p.uid;
       s.units.push(u);
       s.records[`u${u.id}`] = { key: `u${u.id}`, ref: p.ref, name: u.name, dealt: 0, kills: 0 };
-    } else if (p.ref.kind === "BOSS") {
-      const u = makeBoss(p.ref.id, s.stage.difficulty, s, p);
-      u.placementUid = p.uid;
-      s.units.push(u);
-      s.records[`u${u.id}`] = { key: `u${u.id}`, ref: p.ref, name: u.name, dealt: 0, kills: 0 };
+      s.stats.summoned[id] = (s.stats.summoned[id] ?? 0) + 1;
     } else {
+      s.stats.trapsPlaced++;
       const id = p.ref.id;
       const def = TRAPS[id];
       const lv = trapLevels[id] ?? 1;
@@ -745,42 +1193,39 @@ function deployPlacements(s: BattleState, placements: readonly Placement[]) {
 }
 
 /** 다음 웨이브의 출현을 예약한다 (웨이브의 delaySec 뒤 첫 출현) */
-function startWave(s: BattleState) {
+function startWave(s: BattleState, early = false, bonus = 0) {
   const w = s.activeWave + 1;
   if (w >= s.totalWaves) return;
   s.activeWave = w;
-  s.phase = "WAVE";
   s.waveStarts[w] = s.time + s.stage.waves[w].delaySec;
-  for (const e of s.waveEntries[w]) s.spawnQueue.push({ ...e, time: s.time + e.time });
+  let lastSpawn = s.waveStarts[w];
+  for (const e of s.waveEntries[w]) {
+    s.spawnQueue.push({ ...e, time: s.time + e.time });
+    lastSpawn = Math.max(lastSpawn, s.time + e.time);
+  }
   s.spawnQueue.sort((a, b) => a.time - b.time);
+  // 마지막 출현 16초 뒤 다음 웨이브 (현재 웨이브를 다 처리하면 최대 5초로 단축)
+  s.nextWaveAt = w < s.totalWaves - 1 ? lastSpawn + WAVE_GAP_SEC : null;
+  if (w > 0) s.events.push({ kind: "WAVE", wave: w + 1, early, bonus });
   const trait = s.stage.waves[w].trait;
   if (trait) s.events.push({ kind: "TRAIT", text: traitShort(trait) });
+  // 유물: 재조립 톱니 — 웨이브 시작마다 사라진 매복 함정 1개를 제자리에 재설치
+  if (w > 0 && s.relics.has("rebuild-gear")) {
+    const t = s.traps.find((x) => !x.alive && x.ambush && s.costs[x.placementUid ?? ""] !== undefined && !recalledUids.has(x));
+    if (t) {
+      t.alive = true;
+      t.armedAt = null;
+      t.free = true;
+      pushFx(s, { kind: "RING", pos: { ...t.pos }, r: 20, color: "253,186,116", t0: s.time, life: 0.6, fill: true });
+      pushFx(s, { kind: "TEXT", pos: { x: t.pos.x, y: t.pos.y - 12 }, text: "재조립", color: "#fdba74", t0: s.time, life: 1 });
+    }
+  }
 }
 
-/** 정비 중 [웨이브 시작] — 정비 단계가 아니면 false */
-export function startNextWave(s: BattleState): boolean {
-  if (s.outcome || s.phase !== "INTERMISSION" || s.activeWave >= s.totalWaves - 1) return false;
-  startWave(s);
-  return true;
-}
+/** 회수된 함정 (재조립 대상에서 제외) */
+const recalledUids = new WeakSet<BattleTrap>();
 
-/** 정비 중 추가 배치 — 정비 단계가 아니면 false */
-export function addPlacements(s: BattleState, placements: readonly Placement[]): boolean {
-  if (s.outcome || s.phase !== "INTERMISSION") return false;
-  deployPlacements(s, placements);
-  return true;
-}
-
-/** 정비 중 방금 추가한 배치를 되돌린다 (해당 uid 개체 제거) */
-export function removePlacement(s: BattleState, uid: string): boolean {
-  if (s.outcome || s.phase !== "INTERMISSION") return false;
-  const before = s.units.length + s.traps.length;
-  s.units = s.units.filter((u) => u.placementUid !== uid);
-  s.traps = s.traps.filter((t) => t.placementUid !== uid);
-  return s.units.length + s.traps.length < before;
-}
-
-/** 정비 중 방금 추가한 매복 함정의 발동 지연 변경 (작동 대기 중이 아닐 때만) */
+/** 매복 함정의 발동 지연 변경 (작동 대기 중이 아닐 때만) */
 export function setTrapDelay(s: BattleState, uid: string, delay: number): boolean {
   const t = s.traps.find((x) => x.placementUid === uid && x.alive);
   if (!t || !t.ambush || t.armedAt !== null) return false;
@@ -788,7 +1233,7 @@ export function setTrapDelay(s: BattleState, uid: string, delay: number): boolea
   return true;
 }
 
-/** 아직 살아 있는(발동 전 함정 포함) 배치 uid — 정비 중 배치 겹침 판정용 */
+/** 아직 살아 있는(발동 전 함정 포함) 배치 uid — 전투 중 배치 겹침 판정용 */
 export function aliveDeployedUids(s: BattleState): Set<string> {
   const out = new Set<string>();
   for (const u of s.units) if (u.alive && u.placementUid) out.add(u.placementUid);
@@ -796,7 +1241,7 @@ export function aliveDeployedUids(s: BattleState): Set<string> {
   return out;
 }
 
-/** 정비 단계 전환까지 클리어한 웨이브 수 */
+/** 시작했고 전원 처리(처치 또는 통과)한 웨이브 수 */
 export function wavesCleared(s: BattleState): number {
   let n = 0;
   for (let i = 0; i < s.totalWaves; i++) if (s.waveStarts[i] <= s.time && s.waveResolved[i] >= s.waveTotals[i]) n++;
@@ -822,7 +1267,7 @@ function spawnAdventurer(s: BattleState, e: SpawnEntry) {
     atk: st.atk,
     aspd: st.aspd,
     moveSpeed: st.moveSpeed,
-    radii: d.radii,
+    radii: darkRadii(s, d.radii),
     nature: d.damageNature,
     shape: d.attackShape,
     priority: d.targetPriority,
@@ -875,7 +1320,7 @@ function spawnSummon(s: BattleState, owner: BattleUnit, slot: SummonSlot, index:
   const want = add(owner.pos, { x: Math.cos(ang) * 30, y: Math.sin(ang) * 30 });
   const d = MONSTERS[slot.unitId];
   const pos = clampToFloor(s.map, want, d.radii.footprint);
-  const u = makeMonster(s, slot.unitId, 1, false, { position: pos, rotation: 0, mode: "FLOOR" }, "SUMMON");
+  const u = makeMonster(s, slot.unitId, 1, undefined, { position: pos, rotation: 0, mode: "FLOOR" }, "SUMMON");
   // 소환수 스탯 = 리치 스탯의 45%
   u.maxHp = Math.max(1, Math.round(owner.maxHp * sm.statRatio));
   u.hp = u.maxHp;
@@ -945,7 +1390,7 @@ export function shakeOffset(s: BattleState): Vec2 {
 
 /** 피해 집계 키 — 소환수는 시전자(리치)에게 귀속 */
 function keyOf(u: BattleUnit): string {
-  return `u${u.ownerId ?? u.id}`;
+  return u.recordKey ?? `u${u.ownerId ?? u.id}`;
 }
 
 function credit(s: BattleState, key: string | undefined, dealt: number, killed: boolean) {
@@ -1021,7 +1466,9 @@ function inAura(s: BattleState, target: BattleUnit, kind: "AURA_DAMAGE_REDUCTION
 function effectiveAtk(s: BattleState, u: BattleUnit): number {
   // 유물: 심연의 눈 — 웨이브가 넘어갈 때마다 아군 공격력 +1% (최대 +40%)
   const abyss = u.side === "ALLY" && s.relics.has("abyss-eye") ? Math.min(RELIC_FX.abyssMax, RELIC_FX.abyssPerWave * Math.max(0, s.activeWave)) : 0;
-  return u.atk * (1 + inAura(s, u, "AURA_ATK_BUFF") + abyss);
+  // 군주 스킬: 사냥의 포효 (+35%)
+  const roar = u.side === "ALLY" && s.time < u.atkBuffUntil ? ROAR_ATK_BONUS : 0;
+  return u.atk * (1 + inAura(s, u, "AURA_ATK_BUFF") + abyss + roar);
 }
 
 /** 치명타 판정 (SPEC §4.2.1) */
@@ -1249,7 +1696,14 @@ export function dealDamage(
     if (crit && target.side === "ENEMY" && ratio >= 0.12) addShake(s, 1.1, 0.1);
   }
   const killed = target.hp <= 0;
-  if (target.side === "ENEMY") credit(s, opts?.srcKey ?? (src ? keyOf(src) : undefined), dealt, killed);
+  if (target.side === "ENEMY") {
+    const key = opts?.srcKey ?? (src ? keyOf(src) : undefined);
+    credit(s, key, dealt, killed);
+    if (killed && key) {
+      if (key === "lord") s.stats.lordKills++;
+      else if (s.records[key]?.ref.kind === "TRAP") s.stats.trapKills++;
+    }
+  }
   if (killed) kill(s, target, src);
   return dealt;
 }
@@ -1293,7 +1747,18 @@ function kill(s: BattleState, target: BattleUnit, src: BattleUnit | null) {
   }
   if (target.side === "ENEMY") {
     s.kills++;
+    s.stats.kills++;
     if (target.waveIndex >= 0) s.waveResolved[target.waveIndex]++;
+    // 처치 마력: 기본 1 · 영웅(층 보스) 4 x 챕터 배율
+    gainMana(s, (target.isHero || target.isBoss ? KILL_MANA.HERO : KILL_MANA.BASIC) * s.factor);
+  } else if (target.kind === "BOSS" && s.lord && s.lord.unitId === target.id) {
+    // 군주 사망: 15초 뒤 코어 앞에서 부활 (패배 아님)
+    s.lord.unitId = null;
+    s.lord.respawnAt = s.time + LORD_RESPAWN_SEC;
+    s.lord.path = [];
+    s.stats.lordDeaths++;
+    s.events.push({ kind: "LORD_DOWN" });
+    pushFx(s, { kind: "TEXT", pos: { x: target.pos.x, y: target.pos.y - 24 }, text: "군주 쓰러짐", color: "#fca5a5", t0: s.time, life: 1.3, big: true });
   } else if (target.ownerId !== null) {
     const owner = s.units.find((o) => o.id === target.ownerId);
     const slot = owner?.summonSlots.find((sl) => sl.aliveId === target.id);
@@ -1619,6 +2084,17 @@ function updateAlly(s: BattleState, u: BattleUnit, dt: number) {
   if (regen && u.hp < u.maxHp) heal(s, u, u.maxHp * regen.maxHpRatioPerSec * dt, false);
 
   if (status(u, "STUN")) return;
+
+  // 군주 이동 지휘: 경로를 따라가는 동안은 교전하지 않는다
+  if (u.kind === "BOSS" && s.lord && s.lord.unitId === u.id && s.lord.path.length) {
+    if (status(u, "ROOT")) return;
+    const next = s.lord.path[0];
+    u.state = "RETURN";
+    u.targetId = null;
+    if (moveToward(u, next, moveSpeedOf(u) * dt)) s.lord.path.shift();
+    if (!u.air) u.pos = clampToFloor(s.map, u.pos, u.radii.footprint);
+    return;
+  }
 
   const ambush = has(u, "AMBUSH_LEAP");
   const dive = has(u, "DIVE");
@@ -2194,35 +2670,32 @@ function updateZones(s: BattleState, dt: number) {
 /* 스킬 (SPEC §10)                                                      */
 /* ------------------------------------------------------------------ */
 
-/** 준비 시간 (유물: 마나 결정 -25%) */
-export function skillReadySec(s: BattleState, id: SkillId): number {
-  return SKILLS[id].readySec * (s.relics.has("mana-crystal") ? 1 - RELIC_FX.skillReady : 1);
+/** 군주 스킬 슬롯 상태 */
+export function lordSkill(s: BattleState, id: SkillId): LordSkillState | undefined {
+  return s.lord?.skills.find((k) => k.id === id);
 }
 
-/** 남은 준비 시간 (0 = 준비 완료) */
-export function skillReadyIn(s: BattleState, id: SkillId): number {
-  return Math.max(0, skillReadySec(s, id) - s.waveTime);
-}
-
-export type CastFail = "USED" | "NOT_READY" | "NOT_WAVE" | "NO_TARGET";
+export type CastFail = "NO_SKILL" | "NOT_READY" | "ENDED" | "LORD_DOWN" | "NO_TARGET";
 
 /** 대상 최대 HP 비율 피해 — 일반 모험가 / 영웅·층 보스 비율이 다르다 */
 function skillHit(s: BattleState, e: BattleUnit, id: SkillId, k: number, color: string) {
   const def = SKILLS[id];
-  const ratio = (e.isHero || e.isBoss ? def.heroRatio : def.basicRatio) * k;
-  dealDamage(s, null, e, e.maxHp * ratio, "TRUE", { text: true, color, skill: true });
+  const ratio = (e.isHero || e.isBoss ? def.heroRatio : def.basicRatio) * k * skillPower(s);
+  dealDamage(s, null, e, e.maxHp * ratio, "TRUE", { text: true, color, skill: true, srcKey: s.lord ? "lord" : undefined });
 }
 
 function enemiesNear(s: BattleState, pos: Vec2, r: number): BattleUnit[] {
   return s.units.filter((e) => e.side === "ENEMY" && e.alive && distance(e.pos, pos) <= r + e.radii.footprint * 0.5);
 }
 
-/** 스킬 시전 — 전투(웨이브 진행)당 스킬마다 1회 */
+/** 군주 스킬 시전 — 재사용 대기마다 반복 사용. 군주가 쓰러져 있으면 불가 */
 export function castSkill(s: BattleState, id: SkillId, pos: Vec2): CastFail | null {
-  const slot = s.skills.find((x) => x.id === id);
-  if (!slot || slot.used) return "USED";
-  if (s.outcome || s.phase !== "WAVE") return "NOT_WAVE";
-  if (skillReadyIn(s, id) > 0) return "NOT_READY";
+  const slot = lordSkill(s, id);
+  if (!slot) return "NO_SKILL";
+  if (s.outcome) return "ENDED";
+  if (slot.remaining > 0) return "NOT_READY";
+  const lordU = lordUnit(s);
+  if (!lordU) return "LORD_DOWN";
   const def = SKILLS[id];
   switch (id) {
     case "meteor": {
@@ -2270,9 +2743,32 @@ export function castSkill(s: BattleState, id: SkillId, pos: Vec2): CastFail | nu
       cue(s, "ROAR");
       break;
     }
+    case "roar": {
+      for (const a of s.units) {
+        if (a.side !== "ALLY" || !a.alive || distance(a.pos, lordU.pos) > def.radius) continue;
+        a.atkBuffUntil = s.time + ROAR_SEC;
+      }
+      pushFx(s, { kind: "RING", pos: { ...lordU.pos }, r: def.radius, color: "250,204,21", t0: s.time, life: 0.8 });
+      pushFx(s, { kind: "RING", pos: { ...lordU.pos }, r: def.radius * 0.6, color: "253,224,71", t0: s.time, life: 0.6, fill: true });
+      pushFx(s, { kind: "TEXT", pos: { x: lordU.pos.x, y: lordU.pos.y - 34 }, text: "사냥의 포효!", color: "#fde047", t0: s.time, life: 1.1, big: true });
+      addShake(s, 1.6, 0.2);
+      cue(s, "ROAR");
+      break;
+    }
+    case "entangle": {
+      pushFx(s, { kind: "RING", pos: { ...pos }, r: def.radius, color: "132,204,22", t0: s.time, life: 0.9, fill: true });
+      pushFx(s, { kind: "SPIKES", pos: { ...pos }, r: def.radius * 0.8, t0: s.time, life: 0.7, seed: Math.round(pos.y * 3) });
+      for (const e of enemiesNear(s, pos, def.radius)) {
+        skillHit(s, e, id, 1, "#a3e635");
+        if (e.alive && !e.air) applyStatus(s, e, "ROOT", 0, "skill", ENTANGLE_ROOT_SEC);
+      }
+      addShake(s, 1.2, 0.16);
+      cue(s, "POISON");
+      break;
+    }
   }
-  slot.used = true;
-  s.skillsUsed++;
+  slot.remaining = slot.cooldown;
+  s.stats.skillCasts++;
   return null;
 }
 
@@ -2289,8 +2785,8 @@ function updateSkills(s: BattleState, dt: number) {
       // 2초에 걸쳐 피해를 나눠 주고 경로 뒤로 밀어낸다
       const k = dt / TORNADO_SEC;
       for (const e of enemiesNear(s, a.pos, def.radius)) {
-        const ratio = (e.isHero || e.isBoss ? def.heroRatio : def.basicRatio) * k;
-        e.skillAcc += dealDamage(s, null, e, e.maxHp * ratio, "TRUE", { text: false, skill: true });
+        const ratio = (e.isHero || e.isBoss ? def.heroRatio : def.basicRatio) * k * skillPower(s);
+        e.skillAcc += dealDamage(s, null, e, e.maxHp * ratio, "TRUE", { text: false, skill: true, srcKey: s.lord ? "lord" : undefined });
         if (e.alive && !e.air) knockBack(s, e, TORNADO_PUSH_PER_SEC * dt);
       }
     }
@@ -2323,29 +2819,33 @@ function resolveSeparation(s: BattleState) {
 
 function updateWaves(s: BattleState) {
   while (s.spawnQueue.length && s.spawnQueue[0].time <= s.time) spawnAdventurer(s, s.spawnQueue.shift()!);
-  // 현재 웨이브를 모두 처리하면 정비 단계 — 다음 웨이브는 [웨이브 시작]을 눌러야 온다
-  if (s.phase !== "WAVE" || s.spawnQueue.length || s.activeWave >= s.totalWaves - 1) return;
-  if (s.units.some((u) => u.side === "ENEMY" && u.alive)) return;
-  s.phase = "INTERMISSION";
-  // 유물: 재조립 톱니 — 사라진 매복 함정 1개를 제자리에 재설치
-  if (s.relics.has("rebuild-gear")) {
-    const t = s.traps.find((x) => !x.alive && x.ambush);
-    if (t) {
-      t.alive = true;
-      t.armedAt = null;
-      pushFx(s, { kind: "RING", pos: { ...t.pos }, r: 20, color: "253,186,116", t0: s.time, life: 0.6, fill: true });
-      pushFx(s, { kind: "TEXT", pos: { x: t.pos.x, y: t.pos.y - 12 }, text: "재조립", color: "#fdba74", t0: s.time, life: 1 });
-    }
+  if (s.nextWaveAt === null) return;
+  const w = s.activeWave;
+  const allOut = !s.spawnQueue.some((e) => e.wave === w);
+  // 현재 웨이브를 모두 처리하면 남은 대기 시간이 최대 5초로 줄어든다
+  if (allOut && s.waveResolved[w] >= s.waveTotals[w]) s.nextWaveAt = Math.min(s.nextWaveAt, s.time + WAVE_CLEARED_GAP_SEC);
+  if (s.time >= s.nextWaveAt) startWave(s);
+}
+
+function updateLord(s: BattleState, dt: number) {
+  const lord = s.lord;
+  if (!lord) return;
+  for (const k of lord.skills) k.remaining = Math.max(0, k.remaining - dt);
+  if (lord.unitId === null && lord.respawnAt !== null && s.time >= lord.respawnAt) {
+    spawnLord(s);
+    s.events.push({ kind: "LORD_UP" });
   }
-  if (s.autoStartWaves) startWave(s);
 }
 
 /** 고정 스텝 1회 */
 export function stepBattle(s: BattleState, dt: number) {
   if (s.outcome) return;
   s.time += dt;
-  if (s.phase === "WAVE") s.waveTime += dt;
+  // 마력 재생 (마력 샘 안의 군주: 2배)
+  gainMana(s, s.manaRegen * (lordInWell(s) ? 2 : 1) * dt);
   updateWaves(s);
+  updateLord(s, dt);
+  updateGimmick(s);
   updateSkills(s, dt);
 
   for (const u of s.units) {
@@ -2407,22 +2907,19 @@ export function currentWave(s: BattleState): number {
 /** 다음 웨이브 시작까지 남은 초 (없으면 null) */
 export function nextWaveIn(s: BattleState): number | null {
   const ws = s.waveStarts.find((w) => w > s.time);
-  return ws === undefined ? null : ws - s.time;
+  if (ws !== undefined) return ws - s.time;
+  return s.nextWaveAt === null ? null : Math.max(0, s.nextWaveAt - s.time);
 }
 
-/** 모험가를 하나도 통과시키지 않고 전원 처치한 웨이브 수 (보상이 쌓이는 웨이브) */
-export function wavesKilled(s: BattleState): number {
-  let n = 0;
-  for (let i = 0; i < s.totalWaves; i++) {
-    if (s.waveStarts[i] <= s.time && s.waveResolved[i] >= s.waveTotals[i] && (s.waveLeaks[i] ?? 0) === 0) n++;
-  }
-  return n;
-}
-
-/** 패배 보상용: 전원 처치한 웨이브 비율 (코어를 통과한 적이 있는 웨이브는 제외) */
+/** 패배 보상용: 처리한 웨이브 / 전체 웨이브 */
 export function waveClearRatio(s: BattleState): number {
   if (!s.totalWaves) return 0;
-  return wavesKilled(s) / s.totalWaves;
+  return wavesCleared(s) / s.totalWaves;
+}
+
+/** 결과 판정용 전투 통계 */
+export function battleStats(s: BattleState): BattleStats {
+  return { ...s.stats, leaks: s.leaks, summoned: { ...s.stats.summoned } };
 }
 
 export function enemiesRemaining(s: BattleState): number {

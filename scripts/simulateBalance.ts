@@ -1,222 +1,139 @@
 /**
- * 밸런스 검증 시뮬레이션 (헤드리스) — 기준 문서: docs/SPEC_V2.md §4.3, §5, §6~§9
+ * 밸런스 검증 시뮬레이션 (헤드리스 봇) — 기준 문서: docs/SPEC_V3.md §4.3, §5, §6~§10
  *
- * 각 검증 구간마다
- *   1) 그 시점의 "적정 레벨" 플레이어 프로필로 덱을 꾸리고
- *   2) 스테이지 배치 쿼터(§5, X-10 은 보스 무료 슬롯 +1)를 꽉 채워 휴리스틱 자동 배치한 뒤
- *   3) 배치 지터 + 전투 시드를 바꿔 N회(기본 10회) 자동 전투를 돌려
- * 승률과 평균 남은 코어 HP 를 리포트한다.
+ * 각 검증 구간마다 그 시점의 "적정 성장" 프로필로 덱(몬스터 6 + 함정 2 + 군주)을 꾸리고
+ * 봇이 실제 플레이처럼 전투한다:
+ *   - 시작 마력으로 사전 배치 → 전투 중 마력이 차면 덱을 순환하며 실시간 소환
+ *   - 군주는 코어 앞 저지선(경로 70%)에 세우고, 마력 샘이 있으면 샘에 세운다
+ *   - 스킬은 대기가 끝나면 적이 가장 많이 몰린 곳에 사용 (포효는 군주 주변에 적이 있을 때)
+ *   - 살아 있는 적이 없으면 다음 웨이브를 조기 호출
+ * 전투 시드를 바꿔 N회 돌려 승률 · 평균 코어 · 별 조건을 리포트한다.
  *
- * 목표: 모든 구간 40~80% 클리어(긴장감 있는 밸런스). 요청 구간이 범위를 벗어나면 종료 코드 1.
- * 보조 점검(X-5, X-9 중간층)은 진행 막힘 여부를 보기 위한 참고 행이다.
+ * 목표: 요청 구간 승률 40~85%. 범위를 벗어나면 종료 코드 1.
  *
- * 가정: 휴리스틱 자동 배치 + 수작업 성장 프로필. 실제 플레이어의 배치 숙련도에 따라 체감 난이도는 달라진다.
- *
- *   npx tsx scripts/simulateBalance.ts            # 기본 10회
- *   npx tsx scripts/simulateBalance.ts --runs 30  # 반복 횟수 지정
- *   npx tsx scripts/simulateBalance.ts --verbose  # 판별 코어 · 누수 · 아군 손실 상세
- *   npx tsx scripts/simulateBalance.ts --only 1-10,A3-10  # 지정 구간만
+ *   npx tsx scripts/simulateBalance.ts            # 기본 8회
+ *   npx tsx scripts/simulateBalance.ts --runs 20
+ *   npx tsx scripts/simulateBalance.ts --verbose
+ *   npx tsx scripts/simulateBalance.ts --only 1-8,H2-8
  */
-import { MONSTERS, TRAPS } from "../src/data/balance";
+import { ALLY_BOSSES, MONSTERS, TRAPS, summonCost } from "../src/data/balance";
 import { MAPS } from "../src/data/maps";
-import { createRng, getStage } from "../src/data/stages";
-import { FIXED_DT, addPlacements, createBattle, startNextWave, stepBattle, waveClearRatio } from "../src/engine/battleEngine";
-import { previewPlacement, quotaLimit, specOf, type PlaceableRef, type Placement, type QuotaGroup } from "../src/engine/placement";
-import type { DeployQuota, Difficulty, MonsterId, TrapId, UnitTier, Vec2 } from "../src/types/game";
+import { SKILLS } from "../src/data/skills";
+import { chapterOf, createRng, floorOf, getStage } from "../src/data/stages";
+import {
+  FIXED_DT,
+  battleStats,
+  callNextWave,
+  castSkill,
+  commandLord,
+  createBattle,
+  lordUnit,
+  stepBattle,
+  summon,
+  summonBlock,
+  waveClearRatio,
+  type BattleState,
+} from "../src/engine/battleEngine";
+import { previewPlacement, specOf, type PlaceableRef, type Placement } from "../src/engine/placement";
+import type { AllyBossId, BranchChoice, Difficulty, MonsterId, TrapId, UnitTier, Vec2 } from "../src/types/game";
 
 /* ------------------------------------------------------------------ */
-/* 적정 레벨 프로필                                                     */
+/* 적정 성장 프로필                                                     */
 /* ------------------------------------------------------------------ */
 
 interface Profile {
   /** 티어별 대표 레벨 (0 = 미해금) */
   tier: Record<UnitTier, number>;
-  /** 함정 공통 레벨 */
-  trap: number;
-  /** 특정 함정만 다른 레벨 (주력 함정 집중 강화 등) */
-  trapOverride?: Partial<Record<TrapId, number>>;
-  /** 해금된 정예 (고급 X-10 클리어 보상) */
-  elites: MonsterId[];
-  /** 티어별 보유 종류 수 (기본: 일반 5, 그 외 레벨이 있으면 5) — Lv.10 해금이라 상위 티어는 한두 종씩 열린다 */
+  /** 티어별 보유 종류 수 */
   pool?: Partial<Record<"ADVANCED" | "RARE", number>>;
+  elites: MonsterId[];
+  trap: number;
+  lord: AllyBossId;
+  lordLv: number;
 }
 
 interface Checkpoint {
-  label: string;
   difficulty: Difficulty;
   index: number;
-  /** 이 구간에 도달한 플레이어의 기대 성장 상태 */
   profile: Profile;
   note: string;
-  /** 요청 구간 외 보조 점검 (중간층 진행 막힘 방지) */
-  supplementary?: boolean;
 }
 
+const P = (c: number, a: number, r: number, e: number, trap: number, lord: AllyBossId, lordLv: number, extra: Partial<Profile> = {}): Profile => ({
+  tier: { COMMON: c, ADVANCED: a, RARE: r, ELITE: e },
+  trap,
+  lord,
+  lordLv,
+  elites: [],
+  ...extra,
+});
+
 export const CHECKPOINTS: Checkpoint[] = [
-  {
-    label: "일반 1-1",
-    difficulty: "NORMAL",
-    index: 1,
-    profile: { tier: { COMMON: 1, ADVANCED: 0, RARE: 0, ELITE: 0 }, trap: 1, elites: [] },
-    note: "새 게임 직후, 강화 없음",
-  },
-  {
-    label: "일반 1-10 (펜리르 vs 팔라딘)",
-    difficulty: "NORMAL",
-    index: 10,
-    profile: { tier: { COMMON: 5, ADVANCED: 0, RARE: 0, ELITE: 0 }, trap: 4, elites: [] },
-    note: "일반 Lv.5 고르게 — 고급은 아직 미해금 (Lv.10 필요)",
-  },
-  {
-    label: "일반 2-10 (키메라 vs 레인저)",
-    difficulty: "NORMAL",
-    index: 20,
-    profile: { tier: { COMMON: 8, ADVANCED: 3, RARE: 0, ELITE: 0 }, trap: 5, elites: [], pool: { ADVANCED: 2 } },
-    note: "일반 2종 Lv.10 → 고급 2종 해금",
-  },
-  {
-    label: "일반 3-10 (고대 마도 병기 vs 대마법사)",
-    difficulty: "NORMAL",
-    index: 30,
-    profile: { tier: { COMMON: 9, ADVANCED: 7, RARE: 2, ELITE: 2 }, trap: 6, elites: ["dullahan"], pool: { ADVANCED: 4, RARE: 1 } },
-    note: "고급 1종 Lv.10 → 희귀 1종, 고급 1-10 클리어로 듀라한",
-  },
-  {
-    label: "일반 4-10 (타락한 세계수 vs 성녀)",
-    difficulty: "NORMAL",
-    index: 40,
-    profile: { tier: { COMMON: 10, ADVANCED: 8, RARE: 5, ELITE: 4 }, trap: 7, elites: ["dullahan", "vampire"], pool: { ADVANCED: 5, RARE: 3 } },
-    note: "희귀 3종, 정예 2종",
-  },
-  {
-    label: "일반 5-10 (드래곤 vs 4대 영웅)",
-    difficulty: "NORMAL",
-    index: 50,
-    profile: { tier: { COMMON: 10, ADVANCED: 9, RARE: 7, ELITE: 6 }, trap: 8, elites: ["dullahan", "vampire", "balrog"] },
-    note: "정예 3종 보유, 고레벨",
-  },
-  {
-    label: "고급 1-10",
-    difficulty: "ADVANCED",
-    index: 10,
-    profile: { tier: { COMMON: 10, ADVANCED: 6, RARE: 0, ELITE: 0 }, trap: 6, elites: [], pool: { ADVANCED: 3 } },
-    note: "일반 3장 진행 중 듀라한 해금 도전 (Ch.1 쿼터 제약)",
-  },
-  {
-    label: "고급 3-10",
-    difficulty: "ADVANCED",
-    index: 30,
-    profile: { tier: { COMMON: 10, ADVANCED: 10, RARE: 8, ELITE: 7 }, trap: 8, elites: ["dullahan", "vampire"] },
-    note: "일반 5장 진행 중 발록 해금 도전",
-  },
-  {
-    label: "고급 5-10",
-    difficulty: "ADVANCED",
-    index: 50,
-    profile: { tier: { COMMON: 10, ADVANCED: 10, RARE: 10, ELITE: 10 }, trap: 10, elites: ["dullahan", "vampire", "balrog"] },
-    note: "엔드게임, 전원 만렙",
-  },
-  /* ---------- 보조 점검: 중간층 (아군 보스 슬롯 없음) ---------- */
-  ...([
-    [3, { COMMON: 2, ADVANCED: 0, RARE: 0, ELITE: 0 }, 2, [], {}, "1-1 ~ 1-3 구조 끝"],
-    [6, { COMMON: 4, ADVANCED: 0, RARE: 0, ELITE: 0 }, 3, [], {}, "1-4 ~ 1-6 구조 끝"],
-    [9, { COMMON: 5, ADVANCED: 0, RARE: 0, ELITE: 0 }, 4, [], {}, "1-7 ~ 1-9 구조 끝"],
-    [13, { COMMON: 6, ADVANCED: 1, RARE: 0, ELITE: 0 }, 5, [], { ADVANCED: 1 }, "2-1 ~ 2-3 구조 끝"],
-    [16, { COMMON: 7, ADVANCED: 2, RARE: 0, ELITE: 0 }, 5, [], { ADVANCED: 1 }, "2-4 ~ 2-6 구조 끝"],
-    [19, { COMMON: 8, ADVANCED: 3, RARE: 0, ELITE: 0 }, 5, [], { ADVANCED: 2 }, "2-7 ~ 2-9 구조 끝"],
-    [23, { COMMON: 9, ADVANCED: 4, RARE: 0, ELITE: 0 }, 5, [], { ADVANCED: 3 }, "3-1 ~ 3-3 구조 끝"],
-    [26, { COMMON: 9, ADVANCED: 5, RARE: 0, ELITE: 0 }, 6, [], { ADVANCED: 3 }, "3-4 ~ 3-6 구조 끝"],
-    [29, { COMMON: 9, ADVANCED: 7, RARE: 2, ELITE: 2 }, 6, ["dullahan"], { ADVANCED: 4, RARE: 1 }, "3-7 ~ 3-9 구조 끝"],
-    [33, { COMMON: 10, ADVANCED: 8, RARE: 3, ELITE: 3 }, 7, ["dullahan"], { RARE: 2 }, "4-1 ~ 4-3 구조 끝"],
-    [36, { COMMON: 10, ADVANCED: 8, RARE: 4, ELITE: 3 }, 7, ["dullahan"], { RARE: 2 }, "4-4 ~ 4-6 구조 끝"],
-    [39, { COMMON: 10, ADVANCED: 8, RARE: 5, ELITE: 4 }, 7, ["dullahan", "vampire"], { RARE: 3 }, "4-7 ~ 4-9 구조 끝"],
-    [43, { COMMON: 10, ADVANCED: 9, RARE: 6, ELITE: 5 }, 8, ["dullahan", "vampire"], { RARE: 4 }, "5-1 ~ 5-3 구조 끝"],
-    [46, { COMMON: 10, ADVANCED: 9, RARE: 6, ELITE: 5 }, 8, ["dullahan", "vampire"], { RARE: 4 }, "5-4 ~ 5-6 구조 끝"],
-    [49, { COMMON: 10, ADVANCED: 9, RARE: 7, ELITE: 6 }, 8, ["dullahan", "vampire", "balrog"], {}, "5-7 ~ 5-9 구조 끝"],
-  ] as [number, Profile["tier"], number, MonsterId[], NonNullable<Profile["pool"]>, string][]).map(
-    ([index, tier, trap, elites, pool, note]): Checkpoint => ({
-      label: `(보조) 일반 ${Math.ceil(index / 10)}-${((index - 1) % 10) + 1}`,
-      difficulty: "NORMAL",
-      index,
-      profile: { tier, trap, elites, pool },
-      note,
-      supplementary: true,
-    }),
-  ),
+  { difficulty: "NORMAL", index: 1, profile: P(1, 0, 0, 0, 1, "fenrir", 1), note: "새 게임" },
+  { difficulty: "NORMAL", index: 4, profile: P(3, 0, 0, 0, 2, "fenrir", 3), note: "경험치 몇 판" },
+  { difficulty: "NORMAL", index: 8, profile: P(6, 0, 0, 0, 3, "fenrir", 6), note: "일반 Lv.6, 훈련 약간" },
+  { difficulty: "NORMAL", index: 12, profile: P(9, 2, 0, 0, 4, "fenrir", 9, { pool: { ADVANCED: 2 } }), note: "고급 2종 해금 직후" },
+  { difficulty: "NORMAL", index: 16, profile: P(10, 5, 0, 0, 5, "chimera", 6, { pool: { ADVANCED: 4 } }), note: "고급 4종" },
+  { difficulty: "NORMAL", index: 20, profile: P(10, 8, 0, 0, 6, "chimera", 9), note: "고급 Lv.8" },
+  { difficulty: "NORMAL", index: 24, profile: P(10, 10, 4, 0, 7, "arcane-colossus", 6, { pool: { RARE: 3 } }), note: "희귀 3종 해금" },
+  { difficulty: "NORMAL", index: 28, profile: P(10, 10, 6, 6, 8, "arcane-colossus", 9, { elites: ["dullahan"] }), note: "희귀 Lv.6 + 듀라한" },
+  { difficulty: "NORMAL", index: 32, profile: P(10, 10, 8, 9, 9, "corrupted-worldtree", 7, { elites: ["dullahan", "vampire"] }), note: "희귀 Lv.8" },
+  { difficulty: "NORMAL", index: 36, profile: P(10, 10, 10, 11, 10, "corrupted-worldtree", 10, { elites: ["dullahan", "vampire"] }), note: "희귀 만렙" },
+  { difficulty: "NORMAL", index: 40, profile: P(10, 10, 10, 14, 11, "dragon", 8, { elites: ["dullahan", "vampire", "balrog"] }), note: "최종전" },
+  { difficulty: "ADVANCED", index: 8, profile: P(10, 7, 0, 0, 6, "chimera", 9, { pool: { ADVANCED: 5 } }), note: "영웅 1-8 (2장 진행 중)" },
+  { difficulty: "ADVANCED", index: 16, profile: P(10, 10, 6, 0, 8, "arcane-colossus", 8, { pool: { RARE: 3 } }), note: "영웅 2-8" },
+  { difficulty: "ADVANCED", index: 24, profile: P(10, 10, 10, 8, 10, "corrupted-worldtree", 9, { elites: ["dullahan", "vampire"] }), note: "영웅 3-8" },
+  { difficulty: "ADVANCED", index: 40, profile: P(10, 10, 10, 20, 12, "dragon", 20, { elites: ["dullahan", "vampire", "balrog"] }), note: "영웅 5-8 (만렙)" },
 ];
 
 /* ------------------------------------------------------------------ */
-/* 덱 구성                                                              */
+/* 덱                                                                   */
 /* ------------------------------------------------------------------ */
 
-/** 티어별 선호 순서 (쿼터가 종류 수보다 많으면 순환하며 중복 배치) */
-const TIER_PREF: Record<Exclude<UnitTier, "ELITE">, MonsterId[]> = {
+const TIER_PREF: Record<"COMMON" | "ADVANCED" | "RARE", MonsterId[]> = {
   COMMON: ["skeleton", "mud-golem", "goblin", "spider", "bat"],
   ADVANCED: ["stone-golem", "hobgoblin", "skeleton-mage", "venom-spider", "vampire-bat"],
   RARE: ["iron-golem", "troll", "lich", "gargoyle", "giant-spider"],
 };
 
-const TRAP_PREF: TrapId[] = [
-  "arrow-turret",
-  "flame-turret",
-  "lightning-trap",
-  "spike-floor",
-  "mine",
-  "poison-gas",
-  "fire-tripwire",
-  "crusher-wall",
-];
+const TRAP_PREF: TrapId[] = ["lightning-trap", "flame-turret", "arrow-turret", "spike-floor", "poison-gas", "mine", "fire-tripwire", "crusher-wall"];
 
 function trapAvailable(id: TrapId, index: number, difficulty: Difficulty): boolean {
   const u = TRAPS[id].unlock;
   if (u.kind === "INITIAL") return true;
-  // 고급 난이도는 해당 챕터 일반 X-10 클리어 후에만 열리므로 그 시점까지 해금된 함정 사용 가능
-  const reached = difficulty === "ADVANCED" ? Math.max(index, Math.ceil(index / 10) * 10 + 1) : index;
+  const reached = difficulty === "ADVANCED" ? Math.max(index, chapterOf(index) * 8 + 1) : index;
   return u.kind === "STAGE_REACHED" && u.stage <= reached;
 }
 
 interface Deck {
-  refs: PlaceableRef[];
+  monsters: MonsterId[];
+  traps: TrapId[];
   unitLevels: Partial<Record<MonsterId, number>>;
+  unitBranches: Partial<Record<MonsterId, BranchChoice>>;
   trapLevels: Partial<Record<TrapId, number>>;
-  awakened: MonsterId[];
-}
-
-function tierPool(p: Profile, tier: Exclude<UnitTier, "ELITE">): MonsterId[] {
-  if (p.tier[tier] <= 0) return [];
-  const n = tier === "COMMON" ? 5 : (p.pool?.[tier] ?? 5);
-  return TIER_PREF[tier].slice(0, n);
-}
-
-/** 쿼터 q 를 채울 배치 목록. offset = 정비 보너스처럼 이어서 고를 때 순환 시작점 */
-function fillQuota(cp: Checkpoint, q: DeployQuota, offset = 0): PlaceableRef[] {
-  const stage = getStage(cp.difficulty, cp.index);
-  const p = cp.profile;
-  const refs: PlaceableRef[] = [];
-  if (q.boss && stage.allyBossId) refs.push({ kind: "BOSS", id: stage.allyBossId });
-  for (const tier of ["COMMON", "ADVANCED", "RARE"] as const) {
-    const pool = tierPool(p, tier);
-    const n = quotaLimit(q, tier as QuotaGroup);
-    for (let i = 0; i < n && pool.length; i++) refs.push({ kind: "MONSTER", id: pool[(i + offset) % pool.length] });
-  }
-  const eliteN = quotaLimit(q, "ELITE");
-  for (let i = 0; i < eliteN && p.elites.length && p.tier.ELITE > 0; i++) refs.push({ kind: "MONSTER", id: p.elites[(i + offset) % p.elites.length] });
-  const traps = TRAP_PREF.filter((t) => trapAvailable(t, cp.index, cp.difficulty));
-  for (let i = 0; i < q.trap; i++) refs.push({ kind: "TRAP", id: traps[(i + offset) % traps.length] });
-  return refs;
 }
 
 function buildDeck(cp: Checkpoint): Deck {
-  const stage = getStage(cp.difficulty, cp.index);
   const p = cp.profile;
-  const refs = fillQuota(cp, stage.quota);
+  const owned: { id: MonsterId; lv: number }[] = [];
+  for (const id of p.elites) if (p.tier.ELITE > 0) owned.push({ id, lv: p.tier.ELITE });
+  for (const tier of ["RARE", "ADVANCED", "COMMON"] as const) {
+    if (p.tier[tier] <= 0) continue;
+    const n = tier === "COMMON" ? 5 : (p.pool?.[tier] ?? 5);
+    for (const id of TIER_PREF[tier].slice(0, n)) owned.push({ id, lv: p.tier[tier] });
+  }
+  // 강한 순 (상위 등급 우선) 6종
+  const monsters = owned.slice(0, 6).map((o) => o.id);
   const unitLevels: Partial<Record<MonsterId, number>> = {};
+  const unitBranches: Partial<Record<MonsterId, BranchChoice>> = {};
+  for (const o of owned) {
+    unitLevels[o.id] = o.lv;
+    if (o.lv >= 10 && MONSTERS[o.id].tier !== "ELITE") unitBranches[o.id] = "A";
+  }
+  const traps = TRAP_PREF.filter((t) => trapAvailable(t, cp.index, cp.difficulty)).slice(0, 2);
   const trapLevels: Partial<Record<TrapId, number>> = {};
-  for (const tier of ["COMMON", "ADVANCED", "RARE"] as const) for (const id of tierPool(p, tier)) unitLevels[id] = p.tier[tier];
-  if (p.tier.ELITE > 0) for (const id of p.elites) unitLevels[id] = p.tier.ELITE;
-  for (const id of TRAP_PREF) trapLevels[id] = p.trapOverride?.[id] ?? p.trap;
-  const awakened = p.elites.filter((id) => p.tier.ELITE >= (MONSTERS[id].awakening?.level ?? 99));
-  return { refs, unitLevels, trapLevels, awakened };
+  for (const t of TRAP_PREF) trapLevels[t] = p.trap;
+  return { monsters, traps, unitLevels, unitBranches, trapLevels };
 }
 
 /* ------------------------------------------------------------------ */
@@ -275,7 +192,7 @@ function mergeFrac(routes: Vec2[][]): number {
   return 1;
 }
 
-function autoPlace(cp: Checkpoint, refs: PlaceableRef[], seed: number, existing: readonly Placement[] = [], uidPrefix = "sim"): Placement[] {
+function autoPlace(cp: Checkpoint, refs: PlaceableRef[], seed: number, existing: readonly Placement[] = [], uidPrefix = "sim", routeBase = 0): Placement[] {
   const stage = getStage(cp.difficulty, cp.index);
   const map = MAPS[stage.mapId];
   const routes = Object.values(map.waypoints);
@@ -307,7 +224,7 @@ function autoPlace(cp: Checkpoint, refs: PlaceableRef[], seed: number, existing:
       if (attempt === 20) [lo, hi] = ROLE_BAND[role];
       if (attempt === 40) [lo, hi] = [0.1, 0.92];
       // 다중 입구 맵은 역할 내 순번으로 경로를 번갈아 사용
-      const route = routes[(k + attempt) % routes.length];
+      const route = routes[(routeBase + k + attempt) % routes.length];
       // 실제 플레이어마다 배치가 다르다는 가정: 구간 안에서 무작위 진행률 선택
       const frac = lo + (hi - lo) * rng();
       const { p, dir } = pointOnRoute(route, frac);
@@ -329,7 +246,7 @@ function autoPlace(cp: Checkpoint, refs: PlaceableRef[], seed: number, existing:
 }
 
 /* ------------------------------------------------------------------ */
-/* 실행                                                                 */
+/* 봇 전투                                                              */
 /* ------------------------------------------------------------------ */
 
 interface RunResult {
@@ -338,129 +255,166 @@ interface RunResult {
   coreMax: number;
   progress: number;
   time: number;
-  placed: number;
-  planned: number;
-  /** 코어에 도달한 모험가 종류별 수 */
+  summons: number;
+  casts: number;
+  calls: number;
+  lordDeaths: number;
   leakedBy: Record<string, number>;
-  /** 전투 중 쓰러진 아군 종류별 수 */
-  lostBy: Record<string, number>;
 }
+
+/** 적이 가장 많이 몰린 지점 */
+function densest(s: BattleState, r: number): Vec2 | null {
+  const foes = s.units.filter((u) => u.side === "ENEMY" && u.alive);
+  let best: Vec2 | null = null;
+  let bestN = 0;
+  for (const f of foes) {
+    const n = foes.filter((o) => Math.hypot(o.pos.x - f.pos.x, o.pos.y - f.pos.y) <= r).length;
+    if (n > bestN) {
+      bestN = n;
+      best = f.pos;
+    }
+  }
+  return best;
+}
+
+/** 마지막 전투 상태 (디버그용) */
+export const debug: { last: BattleState | null } = { last: null };
 
 export function simulate(cp: Checkpoint, seed: number): RunResult {
   const stage = getStage(cp.difficulty, cp.index);
+  const map = MAPS[stage.mapId];
   const deck = buildDeck(cp);
-  const placements = autoPlace(cp, deck.refs, seed);
+  const rotation: PlaceableRef[] = [
+    ...deck.monsters.map((id) => ({ kind: "MONSTER" as const, id })),
+    ...deck.traps.map((id) => ({ kind: "TRAP" as const, id })),
+  ];
+  // 사전 배치: 시작 마력 안에서 덱을 순환
+  const pre: PlaceableRef[] = [];
+  let budget = stage.economy.startMana;
+  let cmd = 0;
+  for (let i = 0; i < 40; i++) {
+    const ref = rotation[i % rotation.length];
+    const c = summonCost(ref.kind === "MONSTER" ? "MONSTER" : "TRAP", ref.id as MonsterId | TrapId);
+    if (c.mana > budget || cmd + c.command > stage.economy.commandCap) continue;
+    budget -= c.mana;
+    cmd += c.command;
+    pre.push(ref);
+  }
+  const placements = autoPlace(cp, pre, seed);
   const s = createBattle({
-    map: MAPS[stage.mapId],
+    map,
     stage,
     placements,
     unitLevels: deck.unitLevels,
+    unitBranches: deck.unitBranches,
     trapLevels: deck.trapLevels,
-    awakenedUnits: deck.awakened,
+    lord: { id: cp.profile.lord, level: cp.profile.lordLv },
     seed: seed * 7919 + cp.index * 31 + (cp.difficulty === "ADVANCED" ? 1 : 0),
   });
-  const maxSteps = Math.ceil(900 / FIXED_DT);
-  const leakedBy: Record<string, number> = {};
-  const lostBy: Record<string, number> = {};
-  // 죽은 개체는 스텝 끝에 목록에서 제거되므로 직전 스텝의 참조로 판정한다
-  let prev = [...s.units];
+  debug.last = s;
+  // 군주 저지선
+  const route = Object.values(map.waypoints)[0];
+  const hold = s.gimmick?.well?.pos ?? route[Math.floor(route.length * 0.7)];
+  commandLord(s, hold);
+
   const all = [...placements];
+  let next = pre.length;
+  let uid = 0;
+  const leakedBy: Record<string, number> = {};
+  let prev = [...s.units];
+  const maxSteps = Math.ceil(1200 / FIXED_DT);
   for (let i = 0; i < maxSteps && !s.outcome; i++) {
-    if (s.phase === "INTERMISSION") {
-      // 정비 단계: 웨이브 보너스 슬롯만큼 추가 배치 후 [웨이브 시작]
-      const extra = autoPlace(cp, fillQuota(cp, stage.waveBonus, s.activeWave + 1), seed * 31 + s.activeWave, all, `w${s.activeWave}-`);
-      if (extra.length && addPlacements(s, extra)) all.push(...extra);
-      startNextWave(s);
+    if (i % 30 === 0) {
+      // 실시간 소환
+      const ref = rotation[next % rotation.length];
+      const block = summonBlock(s, ref);
+      if (!block) {
+        const alive = new Set(s.units.map((u) => u.placementUid).concat(s.traps.filter((t) => t.alive).map((t) => t.placementUid)));
+        const live = all.filter((p) => alive.has(p.uid));
+        const [p] = autoPlace(cp, [ref], seed * 131 + next, live, `b${uid++}-`, next);
+        if (p && !summon(s, p)) all.push(p);
+        next++;
+      } else if (block === "COMMAND") next++;
+      // 스킬
+      const lord = lordUnit(s);
+      if (s.lord && lord) {
+        for (const k of s.lord.skills) {
+          if (k.remaining > 0) continue;
+          if (SKILLS[k.id].selfCast) {
+            const near = s.units.some((u) => u.side === "ENEMY" && u.alive && Math.hypot(u.pos.x - lord.pos.x, u.pos.y - lord.pos.y) < 150);
+            if (near) castSkill(s, k.id, lord.pos);
+          } else {
+            const at = densest(s, SKILLS[k.id].radius);
+            if (at) castSkill(s, k.id, at);
+          }
+        }
+      }
+      // 조기 호출: 살아 있는 적이 없을 때
+      if (!s.units.some((u) => u.side === "ENEMY" && u.alive)) callNextWave(s);
     }
     stepBattle(s, FIXED_DT);
     const now = new Set(s.units);
-    for (const u of prev) {
-      if (now.has(u) && u.alive) continue;
-      if (u.side === "ENEMY" && u.leaked) leakedBy[u.defId] = (leakedBy[u.defId] ?? 0) + 1;
-      if (u.side === "ALLY" && u.kind !== "SUMMON") lostBy[u.defId] = (lostBy[u.defId] ?? 0) + 1;
-    }
+    for (const u of prev) if (!now.has(u) && u.side === "ENEMY" && u.leaked) leakedBy[u.defId] = (leakedBy[u.defId] ?? 0) + 1;
     prev = [...s.units];
   }
+  const st = battleStats(s);
   return {
     win: s.outcome === "VICTORY",
     coreHp: Math.max(0, s.coreHp),
     coreMax: s.coreMaxHp,
     progress: waveClearRatio(s),
     time: s.time,
-    placed: placements.length,
-    planned: deck.refs.length,
+    summons: Object.values(st.summoned).reduce((a, b) => a + (b ?? 0), 0) + st.trapsPlaced,
+    casts: st.skillCasts,
+    calls: st.earlyCalls,
+    lordDeaths: st.lordDeaths,
     leakedBy,
-    lostBy,
   };
 }
+
+const code = (cp: Checkpoint) => `${cp.difficulty === "ADVANCED" ? "H" : ""}${chapterOf(cp.index)}-${floorOf(cp.index)}`;
 
 function main() {
   const runsArg = process.argv.indexOf("--runs");
-  const RUNS = runsArg >= 0 ? Math.max(1, Number(process.argv[runsArg + 1]) || 10) : 10;
+  const RUNS = runsArg >= 0 ? Math.max(1, Number(process.argv[runsArg + 1]) || 8) : 8;
   const TARGET_MIN = 0.4;
-  const TARGET_MAX = 0.8;
-
+  const TARGET_MAX = 0.85;
   const pad = (s: string, n: number) => {
-    // 한글 폭 2 보정
     const w = [...s].reduce((a, c) => a + (c.charCodeAt(0) > 0x2e80 ? 2 : 1), 0);
     return s + " ".repeat(Math.max(0, n - w));
   };
-
-  console.log(`\nDungeon Maker v2 — 밸런스 시뮬레이션 (구간당 ${RUNS}회, 목표 승률 ${TARGET_MIN * 100}~${TARGET_MAX * 100}%)\n`);
-  console.log(
-    pad("구간", 40) + pad("적배율", 8) + pad("쿼터(함/일/고/희/정/보)", 26) + pad("배치", 8) + pad("승률", 8) + pad("평균코어", 11) + pad("평균진행", 10) + "판정",
-  );
-  console.log("-".repeat(124));
-
-  let outliers = 0;
-  const t0 = performance.now();
-  // --only 1-1,A3-10 : 지정 구간만 (튜닝용)
+  console.log(`\nDungeon Maker v3 — 봇 밸런스 시뮬레이션 (구간당 ${RUNS}회, 목표 승률 ${TARGET_MIN * 100}~${TARGET_MAX * 100}%)\n`);
+  console.log(pad("구간", 8) + pad("적배율", 8) + pad("적수", 6) + pad("승률", 7) + pad("코어", 9) + pad("진행", 7) + pad("시간", 7) + pad("소환", 6) + pad("스킬", 6) + pad("호출", 6) + pad("군주사망", 9) + "판정");
+  console.log("-".repeat(100));
   const onlyArg = process.argv.indexOf("--only");
   const only = onlyArg >= 0 ? new Set(process.argv[onlyArg + 1].split(",")) : null;
-  const code = (cp: Checkpoint) => `${cp.difficulty === "ADVANCED" ? "A" : ""}${Math.ceil(cp.index / 10)}-${((cp.index - 1) % 10) + 1}`;
+  let outliers = 0;
+  const t0 = performance.now();
   for (const cp of CHECKPOINTS) {
     if (only && !only.has(code(cp))) continue;
-    if (cp.supplementary && !CHECKPOINTS[CHECKPOINTS.indexOf(cp) - 1]?.supplementary) console.log("· · · 보조 점검 (중간층 진행 막힘 방지)");
     const stage = getStage(cp.difficulty, cp.index);
-    const results: RunResult[] = [];
-    for (let r = 1; r <= RUNS; r++) results.push(simulate(cp, r));
-    const wins = results.filter((r) => r.win).length;
-    const rate = wins / RUNS;
-    const avgCore = results.reduce((a, r) => a + r.coreHp, 0) / RUNS;
-    const avgProg = results.reduce((a, r) => a + r.progress, 0) / RUNS;
-    const q = stage.quota;
-    const quota = `${q.trap}/${q.COMMON}/${q.ADVANCED}/${q.RARE}/${q.ELITE}/${q.boss}`;
-    const placed = `${results[0].placed}/${results[0].planned}`;
-    const verdict = rate < TARGET_MIN ? "✗ 너무 어려움" : rate > TARGET_MAX ? "✗ 너무 쉬움" : "✓ 적정";
-    if ((rate < TARGET_MIN || rate > TARGET_MAX) && !cp.supplementary) outliers++;
+    const enemies = stage.waves.reduce((n, w) => n + w.groups.reduce((m, g) => m + g.count, 0), 0);
+    const rs: RunResult[] = [];
+    for (let r = 1; r <= RUNS; r++) rs.push(simulate(cp, r));
+    const avg = (f: (r: RunResult) => number) => rs.reduce((a, r) => a + f(r), 0) / RUNS;
+    const rate = rs.filter((r) => r.win).length / RUNS;
+    const verdict = rate < TARGET_MIN ? "✗ 어려움" : rate > TARGET_MAX ? "✗ 쉬움" : "✓ 적정";
+    if (rate < TARGET_MIN || rate > TARGET_MAX) outliers++;
     console.log(
-      pad(cp.label, 40) +
-        pad(`x${stage.enemyMultiplier.toFixed(2)}`, 8) +
-        pad(quota, 26) +
-        pad(placed, 8) +
-        pad(`${(rate * 100).toFixed(0)}%`, 8) +
-        pad(`${avgCore.toFixed(1)}/${results[0].coreMax}`, 11) +
-        pad(`${(avgProg * 100).toFixed(0)}%`, 10) +
-        verdict,
+      pad(code(cp), 8) + pad(`x${stage.enemyMultiplier.toFixed(1)}`, 8) + pad(`${enemies}`, 6) + pad(`${Math.round(rate * 100)}%`, 7) +
+        pad(`${avg((r) => r.coreHp).toFixed(1)}/${rs[0].coreMax}`, 9) + pad(`${Math.round(avg((r) => r.progress) * 100)}%`, 7) +
+        pad(`${Math.round(avg((r) => r.time))}s`, 7) + pad(avg((r) => r.summons).toFixed(0), 6) + pad(avg((r) => r.casts).toFixed(0), 6) +
+        pad(avg((r) => r.calls).toFixed(1), 6) + pad(avg((r) => r.lordDeaths).toFixed(1), 9) + verdict,
     );
     if (process.argv.includes("--verbose")) {
-      console.log(`    ${cp.note} · Lv ${JSON.stringify(cp.profile.tier)} 함정 Lv.${cp.profile.trap}`);
-      console.log(`    코어: ${results.map((r) => (r.win ? r.coreHp : "✗")).join(" ")}`);
-      const sum = (key: "leakedBy" | "lostBy") => {
-        const acc: Record<string, number> = {};
-        for (const r of results) for (const [k, v] of Object.entries(r[key])) acc[k] = (acc[k] ?? 0) + v;
-        return Object.entries(acc)
-          .sort((a, b) => b[1] - a[1])
-          .map(([k, v]) => `${k} ${(v / RUNS).toFixed(1)}`)
-          .join(", ") || "-";
-      };
-      console.log(`    평균 누수: ${sum("leakedBy")} | 평균 아군 손실: ${sum("lostBy")}`);
+      const acc: Record<string, number> = {};
+      for (const r of rs) for (const [k, v] of Object.entries(r.leakedBy)) acc[k] = (acc[k] ?? 0) + v;
+      console.log(`    ${cp.note} · ${ALLY_BOSSES[cp.profile.lord].name} Lv.${cp.profile.lordLv} · 누수 ${Object.entries(acc).map(([k, v]) => `${k} ${(v / RUNS).toFixed(1)}`).join(", ") || "-"}`);
     }
   }
-  console.log("-".repeat(124));
-  console.log(`총 ${((performance.now() - t0) / 1000).toFixed(1)}s · 요청 구간 이상치 ${outliers}개 (보조 점검은 참고용)\n`);
+  console.log("-".repeat(100));
+  console.log(`총 ${((performance.now() - t0) / 1000).toFixed(1)}s · 이상치 ${outliers}개\n`);
   process.exit(outliers ? 1 : 0);
 }
 
-// 다른 스크립트에서 import 할 때는 실행하지 않는다
 if (process.argv[1]?.endsWith("simulateBalance.ts")) main();

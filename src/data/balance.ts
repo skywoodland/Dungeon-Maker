@@ -1,8 +1,8 @@
 /**
  * 밸런스 데이터 & 성장/보상/강화 수식
- * 기준 문서: docs/SPEC_V2.md §4, §6, §7, §8, §9
+ * 기준 문서: docs/SPEC_V3.md §4, §5, §6, §7, §8, §9
  *
- * 이 파일의 수치는 SPEC_V2.md 와 1:1 로 일치해야 한다. 수치를 바꿀 때는 SPEC 을 먼저 고친다.
+ * 이 파일의 수치는 SPEC_V3.md 와 1:1 로 일치해야 한다. 수치를 바꿀 때는 SPEC 을 먼저 고친다.
  */
 
 import type {
@@ -10,6 +10,9 @@ import type {
   AdventurerId,
   AllyBossDef,
   AllyBossId,
+  Ability,
+  BranchChoice,
+  ChapterId,
   CombatStats,
   Difficulty,
   DotStatusId,
@@ -19,6 +22,7 @@ import type {
   RenderLayer,
   StatusEffectDef,
   StatusEffectId,
+  StageEconomy,
   TrapDef,
   TrapId,
   UnitTier,
@@ -54,16 +58,16 @@ export function maxUnitLevel(tier: UnitTier): number {
 /** 상위 유닛 해금 / 정예 각성 레벨 — 하위 유닛을 최대 레벨(Lv.10)까지 키워야 다음 단계가 열린다 */
 export const UNLOCK_LEVEL = 10;
 
-/**
- * 던전 코어 HP (SPEC §4.1.3) — 챕터·스테이지와 무관하게 고정.
- * 일반 3 (모험가 3명 통과 시 함락) / 고급 1 (1명이라도 통과하면 함락)
- */
-export const DUNGEON_CORE_HP: Record<Difficulty, number> = { NORMAL: 3, ADVANCED: 1 };
-/** 모험가 코어 도달 피해 — 일반·영웅 1, X-10 층 보스 3 (일반 난이도에서도 통과 즉시 함락) */
-export const CORE_LEAK_DAMAGE = { BASIC: 1, HERO: 1, FLOOR_BOSS: 3 } as const;
+/** 군주 최대 레벨 */
+export const LORD_MAX_LEVEL = 20;
+
+/** 던전 코어 HP (SPEC §4.1.1) — 일반 5 / 영웅 3 */
+export const DUNGEON_CORE_HP: Record<Difficulty, number> = { NORMAL: 5, ADVANCED: 3 };
+/** 모험가 코어 도달 피해 — 기본 1, 영웅 2, X-8 층 보스 10 (즉시 패배) */
+export const CORE_LEAK_DAMAGE = { BASIC: 1, HERO: 2, FLOOR_BOSS: 10 } as const;
 
 export const CHAPTER_COUNT = 5;
-export const FLOORS_PER_CHAPTER = 10;
+export const FLOORS_PER_CHAPTER = 8;
 export const STAGES_PER_DIFFICULTY = CHAPTER_COUNT * FLOORS_PER_CHAPTER;
 
 /* ------------------------------------------------------------------ */
@@ -154,23 +158,22 @@ export function trapLevelMultiplier(lv: number): number {
   return Math.pow(1.35, clampLevel(lv, TRAP_MAX_LEVEL) - 1);
 }
 
-/** 일반 스테이지 S(1~50) 적 배율: 1.068^(S - 1) */
+/** 일반 스테이지 S(1~40) 적 배율: 1.09^(min(S,32) - 1) x 1.03^(max(0, S - 32)) — 5장은 완만하게 */
 export function normalEnemyMultiplier(stage: number): number {
-  return Math.pow(1.068, stage - 1);
+  return Math.pow(1.09, Math.min(stage, 32) - 1) * Math.pow(1.03, Math.max(0, stage - 32));
 }
 
 export const BOSS_FLOOR_HP_MULTIPLIER = 1.6;
 export const ADVANCED_ENEMY_MULTIPLIER = 2.1;
-export const ADVANCED_ALLY_BOSS_MULTIPLIER = 1.8;
 
 /** 난이도 포함 적 HP/ATK 배율 */
 export function enemyMultiplier(stage: number, difficulty: Difficulty): number {
   return normalEnemyMultiplier(stage) * (difficulty === "ADVANCED" ? ADVANCED_ENEMY_MULTIPLIER : 1);
 }
 
-/** 아군 챕터 보스 HP/ATK 배율 */
-export function allyBossMultiplier(difficulty: Difficulty): number {
-  return difficulty === "ADVANCED" ? ADVANCED_ALLY_BOSS_MULTIPLIER : 1;
+/** 군주 Lv.1~20: base * (1 + (lv - 1) * 0.06) */
+export function lordLevelMultiplier(lv: number): number {
+  return 1 + (clampLevel(lv, LORD_MAX_LEVEL) - 1) * 0.06;
 }
 
 /** HP / ATK 에만 배율을 적용한다 (ASPD·이속 불변) */
@@ -183,8 +186,16 @@ export function scaleStats(base: CombatStats, multiplier: number): CombatStats {
   };
 }
 
-export function monsterStatsAt(id: MonsterId, lv: number): CombatStats {
-  return scaleStats(MONSTERS[id].base, unitLevelMultiplier(lv));
+export function monsterStatsAt(id: MonsterId, lv: number, branch?: BranchChoice): CombatStats {
+  const base = MONSTERS[id].base;
+  const m = unitLevelMultiplier(lv);
+  const b = branch ? BRANCHES[id]?.[branch === "A" ? 0 : 1] : undefined;
+  return {
+    hp: Math.round(base.hp * m * (b?.hpMult ?? 1)),
+    atk: Math.round(base.atk * m * (b?.atkMult ?? 1)),
+    aspd: +(base.aspd * (b?.aspdMult ?? 1)).toFixed(3),
+    moveSpeed: base.moveSpeed,
+  };
 }
 
 export interface TrapStats {
@@ -203,8 +214,8 @@ export function trapStatsAt(id: TrapId, lv: number): TrapStats {
   };
 }
 
-export function allyBossStatsAt(id: AllyBossId, difficulty: Difficulty): CombatStats {
-  return scaleStats(ALLY_BOSSES[id].base, allyBossMultiplier(difficulty));
+export function lordStatsAt(id: AllyBossId, lv: number): CombatStats {
+  return scaleStats(ALLY_BOSSES[id].base, lordLevelMultiplier(lv));
 }
 
 export function adventurerStatsAt(
@@ -222,7 +233,7 @@ export function adventurerStatsAt(
 }
 
 /* ------------------------------------------------------------------ */
-/* 보상 (SPEC §4.4)                                                     */
+/* 보상 · 경험치 (SPEC §4.4, §4.4.1)                                    */
 /* ------------------------------------------------------------------ */
 
 export interface Reward {
@@ -233,15 +244,15 @@ export interface Reward {
 /** 일반 1배수 보상 */
 export function baseReward(stage: number): Reward {
   return {
-    gold: Math.round(60 + 20 * stage + 0.8 * stage * stage),
-    magicStone: Math.round(6 + 2 * stage + 0.08 * stage * stage),
+    gold: Math.round(80 + 25 * stage + 1.2 * stage * stage),
+    magicStone: Math.round(6 + 2.5 * stage + 0.12 * stage * stage),
   };
 }
 
-/** 최초 클리어 배수 (일반·고급 공통) — 이후 반복 클리어는 1배 */
 export const FIRST_CLEAR_MULTIPLIER = 2.5;
-/** 패배: 쌓인 보상(전원 처치한 웨이브 몫)의 70% */
-export const DEFEAT_REWARD_RATIO = 0.7;
+export const HERO_REWARD_MULTIPLIER = 1.5;
+/** 패배·포기: 0.5 x 처리한 웨이브 비율 */
+export const DEFEAT_REWARD_RATIO = 0.5;
 
 export interface RewardInput {
   stage: number;
@@ -249,17 +260,17 @@ export interface RewardInput {
   victory: boolean;
   /** 이번 승리가 최초 클리어인지 */
   firstClear: boolean;
-  /** 패배 시: 모험가를 하나도 통과시키지 않고 전원 처치한 웨이브 수 / 전체 웨이브 수 (0~1) */
+  /** 패배 시: 처리한 웨이브 / 전체 웨이브 (0~1) */
   waveClearRatio?: number;
 }
 
-/** 고급 난이도는 해금용 — 보상 배율은 일반과 동일 */
 export function rewardMultiplier(input: RewardInput): number {
+  const hero = input.difficulty === "ADVANCED" ? HERO_REWARD_MULTIPLIER : 1;
   if (!input.victory) {
     const ratio = Math.min(1, Math.max(0, input.waveClearRatio ?? 0));
-    return ratio * DEFEAT_REWARD_RATIO;
+    return ratio * DEFEAT_REWARD_RATIO * hero;
   }
-  return input.firstClear ? FIRST_CLEAR_MULTIPLIER : 1;
+  return (input.firstClear ? FIRST_CLEAR_MULTIPLIER : 1) * hero;
 }
 
 export function stageReward(input: RewardInput): Reward {
@@ -268,6 +279,35 @@ export function stageReward(input: RewardInput): Reward {
   return { gold: Math.round(base.gold * m), magicStone: Math.round(base.magicStone * m) };
 }
 
+/** 스테이지 경험치 (군주 · 소환한 덱 몬스터 100%, 소환하지 않은 덱 몬스터 25%) */
+export function stageXp(input: RewardInput): number {
+  const base = Math.round(20 + 6 * input.stage) * (input.difficulty === "ADVANCED" ? 1.5 : 1);
+  if (!input.victory) {
+    const ratio = Math.min(1, Math.max(0, input.waveClearRatio ?? 0));
+    return Math.round(base * 0.5 * ratio);
+  }
+  return Math.round(base * (input.firstClear ? 2 : 1));
+}
+export const UNSUMMONED_XP_RATIO = 0.25;
+
+/** 현재 레벨 lv → lv+1 에 필요한 경험치 */
+export function xpToNext(lv: number): number {
+  return Math.round(40 * Math.pow(1.35, lv - 1));
+}
+
+/**
+ * 경험치를 더한 결과 레벨/잔여 경험치. 최대 레벨이면 경험치는 0 으로 고정.
+ */
+export function addXp(lv: number, xp: number, gain: number, maxLv: number): { lv: number; xp: number; gained: number } {
+  let level = lv;
+  let cur = xp + gain;
+  while (level < maxLv && cur >= xpToNext(level)) {
+    cur -= xpToNext(level);
+    level += 1;
+  }
+  if (level >= maxLv) cur = 0;
+  return { lv: level, xp: cur, gained: level - lv };
+}
 
 /* ------------------------------------------------------------------ */
 /* 강화 비용 (SPEC §4.5)                                                */
@@ -285,13 +325,21 @@ export interface UpgradeCost {
   magicStone: number;
 }
 
-/** 현재 레벨 lv → lv+1 강화 비용. 최대 레벨이면 null */
-export function unitUpgradeCost(tier: UnitTier, lv: number): UpgradeCost | null {
-  const max = maxUnitLevel(tier);
-  if (lv >= max) return null;
-  const g = Math.pow(1.5, clampLevel(lv, max) - 1) * TIER_COST_MULTIPLIER[tier];
-  return { gold: Math.round(60 * g), magicStone: Math.round(6 * g) };
+/** 골드 훈련: 다음 레벨까지 남은 경험치 x 2 x 등급 배수. 최대 레벨이면 null */
+export function unitTrainCost(tier: UnitTier, lv: number, xp: number): number | null {
+  if (lv >= maxUnitLevel(tier)) return null;
+  return Math.max(1, Math.round((xpToNext(lv) - xp) * 2 * TIER_COST_MULTIPLIER[tier]));
 }
+
+/** 군주 골드 훈련 (희귀 배수 적용) */
+export function lordTrainCost(lv: number, xp: number): number | null {
+  if (lv >= LORD_MAX_LEVEL) return null;
+  return Math.max(1, Math.round((xpToNext(lv) - xp) * 2 * TIER_COST_MULTIPLIER.RARE));
+}
+
+/** 진화 분기 선택 비용 (마력석) — 일반 25 · 고급 55 · 희귀 120 */
+export const BRANCH_COST: Record<UnitTier, number> = { COMMON: 25, ADVANCED: 55, RARE: 120, ELITE: 0 };
+export const BRANCH_RESET_COST = 10;
 
 /** 현재 레벨 lv → lv+1 강화 비용. 최대 레벨이면 null */
 export function trapUpgradeCost(lv: number): UpgradeCost | null {
@@ -630,7 +678,7 @@ export const MONSTERS: Record<MonsterId, MonsterDef> = {
       description: "사망 피해를 받으면 1회 4초간 불사",
       abilities: [{ kind: "UNDYING", durationSec: 4, charges: 1 }],
     },
-    unlock: { kind: "STAGE_CLEAR", difficulty: "ADVANCED", stage: 10 },
+    unlock: { kind: "STAGE_CLEAR", difficulty: "ADVANCED", stage: 8 },
   },
   vampire: {
     id: "vampire",
@@ -653,7 +701,7 @@ export const MONSTERS: Record<MonsterId, MonsterDef> = {
       description: "처치 시 최대HP 20% 회복 + 즉시 재도약",
       abilities: [{ kind: "ON_KILL_HEAL", maxHpRatio: 0.2, resetLeap: true }],
     },
-    unlock: { kind: "STAGE_CLEAR", difficulty: "ADVANCED", stage: 20 },
+    unlock: { kind: "STAGE_CLEAR", difficulty: "ADVANCED", stage: 16 },
   },
   balrog: {
     id: "balrog",
@@ -676,7 +724,7 @@ export const MONSTERS: Record<MonsterId, MonsterDef> = {
       description: "착탄 지점에 4초간 화염 장판",
       abilities: [{ kind: "GROUND_ZONE", status: "BURN", durationSec: 4, dpsAtkRatio: 0.35 }],
     },
-    unlock: { kind: "STAGE_CLEAR", difficulty: "ADVANCED", stage: 30 },
+    unlock: { kind: "STAGE_CLEAR", difficulty: "ADVANCED", stage: 24 },
   },
 };
 
@@ -696,9 +744,9 @@ export const ALLY_BOSSES: Record<AllyBossId, AllyBossDef> = {
     id: "fenrir",
     name: "펜리르",
     chapter: 1,
-    zone: "FLOOR",
+    unlock: { kind: "INITIAL" },
+    flying: false,
     layer: "GROUND_UNIT",
-    isImmobile: false,
     base: { hp: 950, atk: 62, aspd: 1.35, moveSpeed: 82 },
     radii: { footprint: 22, detect: 130, attack: 30, aoe: 36 },
     blocksGround: true,
@@ -708,15 +756,16 @@ export const ALLY_BOSSES: Record<AllyBossId, AllyBossDef> = {
     targetPriority: "NEAREST",
     description: "고속 도약으로 덮치며 중첩 출혈을 남긴다.",
     abilities: [{ kind: "LEAP" }, { kind: "APPLY_STATUS", status: "BLEED" }],
+    skills: [{ id: "roar", cooldownSec: 20 }, { id: "frost-storm", cooldownSec: 24 }],
     spriteScale: LARGE_BOSS_SPRITE_SCALE,
   },
   chimera: {
     id: "chimera",
     name: "키메라",
     chapter: 2,
-    zone: "FLOOR",
+    unlock: { kind: "STAGE_CLEAR", difficulty: "NORMAL", stage: 8 },
+    flying: false,
     layer: "GROUND_UNIT",
-    isImmobile: false,
     base: { hp: 2100, atk: 125, aspd: 1.0, moveSpeed: 52 },
     radii: { footprint: 24, detect: 125, attack: 85, aoe: 50 },
     blocksGround: true,
@@ -729,16 +778,17 @@ export const ALLY_BOSSES: Record<AllyBossId, AllyBossDef> = {
       { kind: "APPLY_STATUS", status: "POISON" },
       { kind: "APPLY_STATUS", status: "BURN" },
     ],
+    skills: [{ id: "meteor", cooldownSec: 22 }, { id: "chain-lightning", cooldownSec: 18 }],
     spriteScale: LARGE_BOSS_SPRITE_SCALE,
   },
   "arcane-colossus": {
     id: "arcane-colossus",
     name: "고대 마도 병기",
     chapter: 3,
-    zone: "FLOOR",
+    unlock: { kind: "STAGE_CLEAR", difficulty: "NORMAL", stage: 16 },
+    flying: false,
     layer: "GROUND_UNIT",
-    isImmobile: true,
-    base: { hp: 4200, atk: 240, aspd: 0.7, moveSpeed: 0 },
+    base: { hp: 4200, atk: 240, aspd: 0.7, moveSpeed: 40 },
     radii: { footprint: 26, detect: 160, attack: 155, aoe: 26 },
     blocksGround: true,
     canHitAir: true,
@@ -747,16 +797,17 @@ export const ALLY_BOSSES: Record<AllyBossId, AllyBossDef> = {
     targetPriority: "NEAREST",
     description: "마법 저항 50%. 직선 관통 레이저를 발사한다.",
     abilities: [{ kind: "DAMAGE_REDUCTION", nature: "MAGIC", ratio: 0.5 }],
+    skills: [{ id: "chain-lightning", cooldownSec: 16 }, { id: "meteor", cooldownSec: 20 }],
     spriteScale: LARGE_BOSS_SPRITE_SCALE,
   },
   "corrupted-worldtree": {
     id: "corrupted-worldtree",
     name: "타락한 세계수",
     chapter: 4,
-    zone: "FLOOR",
+    unlock: { kind: "STAGE_CLEAR", difficulty: "NORMAL", stage: 24 },
+    flying: false,
     layer: "GROUND_UNIT",
-    isImmobile: true,
-    base: { hp: 8500, atk: 310, aspd: 0.65, moveSpeed: 0 },
+    base: { hp: 8500, atk: 310, aspd: 0.65, moveSpeed: 34 },
     radii: { footprint: 28, detect: 155, attack: 150, aoe: 85 },
     blocksGround: true,
     canHitAir: true,
@@ -769,15 +820,16 @@ export const ALLY_BOSSES: Record<AllyBossId, AllyBossDef> = {
       { kind: "APPLY_STATUS", status: "POISON" },
       { kind: "HEAL_ALLIES_ON_ATTACK", maxHpRatio: 0.04 },
     ],
+    skills: [{ id: "entangle", cooldownSec: 18 }, { id: "tornado", cooldownSec: 26 }],
     spriteScale: LARGE_BOSS_SPRITE_SCALE,
   },
   dragon: {
     id: "dragon",
     name: "드래곤",
     chapter: 5,
-    zone: "AIR",
+    unlock: { kind: "STAGE_CLEAR", difficulty: "NORMAL", stage: 32 },
+    flying: true,
     layer: "AIR_UNIT",
-    isImmobile: false,
     base: { hp: 14500, atk: 680, aspd: 0.8, moveSpeed: 62 },
     radii: { footprint: 28, detect: 170, attack: 135, aoe: 75 },
     blocksGround: false,
@@ -790,6 +842,7 @@ export const ALLY_BOSSES: Record<AllyBossId, AllyBossDef> = {
       { kind: "APPLY_STATUS", status: "BURN" },
       { kind: "APPLY_STATUS", status: "FEAR", durationSec: 1.5 },
     ],
+    skills: [{ id: "meteor", cooldownSec: 16 }, { id: "tornado", cooldownSec: 24 }],
     spriteScale: LARGE_BOSS_SPRITE_SCALE,
   },
 };
@@ -842,7 +895,7 @@ export const TRAPS: Record<TrapId, TrapDef> = {
     singleUse: false,
     description: "부채꼴로 화염을 뿜는다. 화염에서 벗어난 적은 3초간 초당 ATK의 50% 잔불 피해.",
     abilities: [{ kind: "LINGER_DOT", status: "BURN", dpsAtkRatio: 0.5, durationSec: 3, afterContact: true }],
-    unlock: { kind: "STAGE_REACHED", stage: 12 },
+    unlock: { kind: "STAGE_REACHED", stage: 10 },
   },
 
   /* ---------- 매복형 (1회 발동 후 소멸) ---------- */
@@ -896,7 +949,7 @@ export const TRAPS: Record<TrapId, TrapDef> = {
     singleUse: true,
     description: "폭발 범위 안의 적을 중독시켜 5초간 초당 ATK 피해 (+ 받는 회복량 50% 감소).",
     abilities: [{ kind: "LINGER_DOT", status: "POISON", dpsAtkRatio: 1, durationSec: 5 }],
-    unlock: { kind: "STAGE_REACHED", stage: 7 },
+    unlock: { kind: "STAGE_REACHED", stage: 6 },
   },
   "lightning-trap": {
     id: "lightning-trap",
@@ -915,7 +968,7 @@ export const TRAPS: Record<TrapId, TrapDef> = {
       { kind: "APPLY_STATUS", status: "STUN", durationSec: 1.5 },
       { kind: "CHAIN", jumpRange: 60, statusMaxJumps: 5 },
     ],
-    unlock: { kind: "STAGE_REACHED", stage: 18 },
+    unlock: { kind: "STAGE_REACHED", stage: 15 },
   },
 
   /* ---------- 설치형 (1회성 특수 기믹) ---------- */
@@ -933,7 +986,7 @@ export const TRAPS: Record<TrapId, TrapDef> = {
     singleUse: true,
     description: "벽에 스냅하면 반대편 벽까지 자동 연결. 접촉 시 선 전체가 일렬 폭발하고 3초간 초당 ATK의 100% 화상.",
     abilities: [{ kind: "LINGER_DOT", status: "BURN", dpsAtkRatio: 1, durationSec: 3 }],
-    unlock: { kind: "STAGE_REACHED", stage: 25 },
+    unlock: { kind: "STAGE_REACHED", stage: 20 },
   },
   "crusher-wall": {
     id: "crusher-wall",
@@ -949,7 +1002,7 @@ export const TRAPS: Record<TrapId, TrapDef> = {
     singleUse: true,
     description: "통로 방향으로 돌출해 40px 넉백 + 극딜.",
     abilities: [{ kind: "KNOCKBACK", distance: 40 }],
-    unlock: { kind: "STAGE_REACHED", stage: 32 },
+    unlock: { kind: "STAGE_REACHED", stage: 26 },
   },
 };
 
@@ -1039,8 +1092,8 @@ export const ADVENTURERS: Record<AdventurerId, AdventurerDef> = {
     targetPriority: "NEAREST",
     isBackline: false,
     isHealer: false,
-    firstStage: 11,
-    debutStage: 10,
+    firstStage: 9,
+    debutStage: 8,
     description: "주변 아군 피해 20% 감소 오라 + 8초마다 최대HP 20% 보호막.",
     abilities: [
       { kind: "AURA_DAMAGE_REDUCTION", ratio: 0.2 },
@@ -1059,8 +1112,8 @@ export const ADVENTURERS: Record<AdventurerId, AdventurerDef> = {
     targetPriority: "AIR",
     isBackline: true,
     isHealer: false,
-    firstStage: 21,
-    debutStage: 20,
+    firstStage: 17,
+    debutStage: 16,
     description: "2타겟 다중 사격 + 치명 25% (1.6배). 공중 우선.",
     abilities: [
       { kind: "MULTI_SHOT", targets: 2 },
@@ -1079,8 +1132,8 @@ export const ADVENTURERS: Record<AdventurerId, AdventurerDef> = {
     targetPriority: "NEAREST",
     isBackline: true,
     isHealer: false,
-    firstStage: 31,
-    debutStage: 30,
+    firstStage: 25,
+    debutStage: 24,
     description: "대범위 마법 폭발 + 주변 아군 공격력 20% 증가 오라.",
     abilities: [{ kind: "AURA_ATK_BUFF", ratio: 0.2 }],
   },
@@ -1096,8 +1149,8 @@ export const ADVENTURERS: Record<AdventurerId, AdventurerDef> = {
     targetPriority: "LOWEST_HP_RATIO_ALLY",
     isBackline: true,
     isHealer: true,
-    firstStage: 41,
-    debutStage: 40,
+    firstStage: 33,
+    debutStage: 32,
     description: "광역 회복 + 6초마다 아군의 출혈·독 중 1종 정화.",
     abilities: [
       { kind: "HEAL", area: true, powerAtkRatio: 1 },
@@ -1107,6 +1160,155 @@ export const ADVENTURERS: Record<AdventurerId, AdventurerDef> = {
 };
 
 export const ADVENTURER_IDS = Object.keys(ADVENTURERS) as AdventurerId[];
+
+/* ------------------------------------------------------------------ */
+/* 전투 경제 (SPEC §5)                                                  */
+/* ------------------------------------------------------------------ */
+
+export const MAX_MANA = 99;
+export const RECALL_REFUND_RATIO = 0.6;
+export const KILL_MANA = { BASIC: 1, HERO: 4 } as const;
+/** 웨이브 1 출현까지 (초) */
+export const FIRST_WAVE_DELAY_SEC = 3;
+/** 마지막 출현 후 다음 웨이브까지 (초) */
+export const WAVE_GAP_SEC = 16;
+/** 웨이브를 전부 처리하면 남은 대기 시간이 이 값으로 줄어든다 */
+export const WAVE_CLEARED_GAP_SEC = 5;
+/** 조기 호출 보너스 마력 = 남은 초 x 0.6 x 챕터 배율 */
+export const EARLY_CALL_MANA_PER_SEC = 0.6;
+export const LORD_RESPAWN_SEC = 15;
+/** 군주 집결 지점 주변 교전 반경 = 감지 + 40 */
+export const LORD_LEASH_EXTRA = 40;
+
+export const CHAPTER_ECONOMY: Record<ChapterId, StageEconomy> = {
+  1: { startMana: 14, manaPerSec: 1.0, commandCap: 8, factor: 1.0 },
+  2: { startMana: 22, manaPerSec: 1.25, commandCap: 11, factor: 1.25 },
+  3: { startMana: 30, manaPerSec: 1.5, commandCap: 14, factor: 1.5 },
+  4: { startMana: 38, manaPerSec: 1.75, commandCap: 17, factor: 1.75 },
+  5: { startMana: 46, manaPerSec: 2.0, commandCap: 20, factor: 2.0 },
+};
+
+export interface SummonCost {
+  mana: number;
+  command: number;
+}
+
+export const MONSTER_COST: Record<UnitTier, SummonCost> = {
+  COMMON: { mana: 4, command: 1 },
+  ADVANCED: { mana: 7, command: 2 },
+  RARE: { mana: 11, command: 3 },
+  ELITE: { mana: 16, command: 4 },
+};
+
+export const TRAP_COST: Record<TrapId, SummonCost> = {
+  "arrow-turret": { mana: 5, command: 1 },
+  "flame-turret": { mana: 7, command: 1 },
+  mine: { mana: 3, command: 1 },
+  "spike-floor": { mana: 3, command: 1 },
+  "poison-gas": { mana: 4, command: 1 },
+  "lightning-trap": { mana: 5, command: 1 },
+  "fire-tripwire": { mana: 5, command: 1 },
+  "crusher-wall": { mana: 6, command: 1 },
+};
+
+export function summonCost(kind: "MONSTER" | "TRAP", id: MonsterId | TrapId): SummonCost {
+  return kind === "MONSTER" ? MONSTER_COST[MONSTERS[id as MonsterId].tier] : TRAP_COST[id as TrapId];
+}
+
+export const DECK_MONSTER_SLOTS = 6;
+export const DECK_TRAP_SLOTS = 2;
+
+/* ------------------------------------------------------------------ */
+/* 진화 분기 (SPEC §6.6)                                                */
+/* ------------------------------------------------------------------ */
+
+export interface BranchDef {
+  name: string;
+  description: string;
+  hpMult?: number;
+  atkMult?: number;
+  aspdMult?: number;
+  /** 기본 능력에 추가되는 능력 */
+  abilities: Ability[];
+}
+
+const dr = (ratio: number): Ability => ({ kind: "DAMAGE_REDUCTION", nature: "PHYSICAL", ratio });
+const st = (status: StatusEffectId, durationSec?: number): Ability =>
+  durationSec === undefined ? { kind: "APPLY_STATUS", status } : { kind: "APPLY_STATUS", status, durationSec };
+const ls = (ratio: number): Ability => ({ kind: "LIFESTEAL", ratio });
+
+export const BRANCHES: Partial<Record<MonsterId, [BranchDef, BranchDef]>> = {
+  "mud-golem": [
+    { name: "늪 골렘", description: "HP x1.15, 적중 시 둔화", hpMult: 1.15, abilities: [st("SLOW")] },
+    { name: "바위 골렘", description: "HP x1.5, 물리 피해 -15%", hpMult: 1.5, abilities: [dr(0.15)] },
+  ],
+  goblin: [
+    { name: "고블린 광전사", description: "ATK x1.35, ASPD x1.15", atkMult: 1.35, aspdMult: 1.15, abilities: [] },
+    { name: "고블린 독칼잡이", description: "ATK x1.1, 적중 시 독", atkMult: 1.1, abilities: [st("POISON")] },
+  ],
+  skeleton: [
+    { name: "스켈레톤 기사", description: "HP x1.4, 물리 피해 -15%", hpMult: 1.4, abilities: [dr(0.15)] },
+    { name: "흡혈 검사", description: "ATK x1.2, 흡혈 20%", atkMult: 1.2, abilities: [ls(0.2)] },
+  ],
+  spider: [
+    { name: "덫거미", description: "적중 시 1초 속박", abilities: [st("ROOT", 1)] },
+    { name: "맹독거미", description: "ATK x1.25, 적중 시 독", atkMult: 1.25, abilities: [st("POISON")] },
+  ],
+  bat: [
+    { name: "칼날 박쥐", description: "ATK x1.35", atkMult: 1.35, abilities: [] },
+    { name: "그림자 박쥐", description: "HP x1.4, 흡혈 20%", hpMult: 1.4, abilities: [ls(0.2)] },
+  ],
+  "stone-golem": [
+    { name: "용암 골렘", description: "ATK x1.2, 적중 시 화상", atkMult: 1.2, abilities: [st("BURN")] },
+    { name: "성채 골렘", description: "HP x1.6", hpMult: 1.6, abilities: [] },
+  ],
+  hobgoblin: [
+    { name: "홉고블린 돌격대", description: "ATK x1.3, ASPD x1.1", atkMult: 1.3, aspdMult: 1.1, abilities: [] },
+    { name: "홉고블린 방패수", description: "HP x1.5, 물리 피해 -15%", hpMult: 1.5, abilities: [dr(0.15)] },
+  ],
+  "skeleton-mage": [
+    { name: "화염 술사", description: "ATK x1.15, 적중 시 화상", atkMult: 1.15, abilities: [st("BURN")] },
+    { name: "서리 술사", description: "HP x1.2, 적중 시 둔화", hpMult: 1.2, abilities: [st("SLOW")] },
+  ],
+  "venom-spider": [
+    { name: "산성 거미", description: "ATK x1.35", atkMult: 1.35, abilities: [] },
+    { name: "그물 거미", description: "적중 시 1.2초 속박", abilities: [st("ROOT", 1.2)] },
+  ],
+  "vampire-bat": [
+    { name: "피의 군주", description: "ATK x1.3, HP x1.1", atkMult: 1.3, hpMult: 1.1, abilities: [] },
+    { name: "폭풍 박쥐", description: "ASPD x1.3", aspdMult: 1.3, abilities: [] },
+  ],
+  "iron-golem": [
+    { name: "강철 파쇄기", description: "ATK x1.35", atkMult: 1.35, abilities: [] },
+    { name: "철옹성", description: "HP x1.5", hpMult: 1.5, abilities: [] },
+  ],
+  troll: [
+    { name: "광폭 트롤", description: "ATK x1.35, ASPD x1.1", atkMult: 1.35, aspdMult: 1.1, abilities: [] },
+    { name: "늪 트롤", description: "HP x1.2, 재생 +2%/초", hpMult: 1.2, abilities: [{ kind: "REGEN", maxHpRatioPerSec: 0.02 }] },
+  ],
+  lich: [
+    { name: "죽음의 군주", description: "ATK x1.3 (소환수도 강해짐)", atkMult: 1.3, abilities: [] },
+    { name: "역병 리치", description: "HP x1.2, 적중 시 독", hpMult: 1.2, abilities: [st("POISON")] },
+  ],
+  "giant-spider": [
+    { name: "여왕 거미", description: "ATK x1.3", atkMult: 1.3, abilities: [] },
+    { name: "고치 거미", description: "적중 시 1.5초 속박", abilities: [st("ROOT", 1.5)] },
+  ],
+  gargoyle: [
+    { name: "석상 가고일", description: "HP x1.5, 물리 피해 -20%", hpMult: 1.5, abilities: [dr(0.2)] },
+    { name: "폭풍 가고일", description: "ATK x1.3, ASPD x1.1", atkMult: 1.3, aspdMult: 1.1, abilities: [] },
+  ],
+};
+
+export function branchDef(id: MonsterId, branch?: BranchChoice): BranchDef | undefined {
+  if (!branch) return undefined;
+  return BRANCHES[id]?.[branch === "A" ? 0 : 1];
+}
+
+/** 진화 분기가 적용된 표시 이름 */
+export function monsterDisplayName(id: MonsterId, branch?: BranchChoice): string {
+  return branchDef(id, branch)?.name ?? MONSTERS[id].name;
+}
 
 /* ------------------------------------------------------------------ */
 /* 데이터 무결성 검증                                                    */
@@ -1126,7 +1328,7 @@ export function validateBalance(): string[] {
   }
   for (const b of Object.values(ALLY_BOSSES)) {
     check(b.id, b.radii.footprint);
-    if (b.isImmobile !== (b.base.moveSpeed === 0)) errors.push(`${b.id}: isImmobile/moveSpeed mismatch`);
+    if (b.base.moveSpeed <= 0) errors.push(`${b.id}: lord must move`);
   }
   for (const t of Object.values(TRAPS)) check(t.id, t.radii.footprint);
   for (const a of Object.values(ADVENTURERS)) check(a.id, a.radii.footprint);

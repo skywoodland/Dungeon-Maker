@@ -1,48 +1,77 @@
 /**
- * Dungeon Maker v2 — 전역 게임 스토어 (Zustand)
- * 기준 문서: docs/SPEC_V2.md §1.2(씬 머신), §2.2(개방), §4.4(보상), §4.5(강화), §6(해금 트리), §8(함정 해금)
+ * Dungeon Maker v3 — 전역 게임 스토어 (Zustand)
+ * 기준 문서: docs/SPEC_V3.md §1.2(씬 머신), §2.2(개방), §4.4(보상·경험치·별), §4.5(강화), §5.4(덱), §6(해금·진화 분기), §7(군주), §11(유물), §12(일일 임무)
  *
  * - 씬 머신: currentScene + 0.2초 페이드(transitioning). 상단 탭 / URL 라우팅 없음.
- * - 세이브: SaveData 필드만 localStorage `dungeon_maker_v2_save` 에 자동 저장 (persist 미들웨어).
+ * - 세이브: SaveData 필드만 localStorage `dungeon_maker_v3_save` 에 자동 저장 (persist 미들웨어).
+ *   v2 세이브(`dungeon_maker_v2_save`)는 건드리지 않는다 — v3 는 새 게임으로 시작한다.
  *   SSR 하이드레이션 불일치를 막기 위해 skipHydration — LOADING 씬에서 `hydrate()` 를 호출한다.
- * - 해금은 상위 개체를 '새로 여는 것'이며 하위 개체를 소모하는 조합이 아니다.
+ * - 해금은 상위 개체를 '새로 여는 것'이며 하위 개체를 소모하는 조합이 아니다. 진화 분기도 재료를 쓰지 않는다.
  */
 
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
 import {
+  ALLY_BOSSES,
+  ALLY_BOSS_IDS,
+  BRANCHES,
+  BRANCH_COST,
+  BRANCH_RESET_COST,
+  DECK_MONSTER_SLOTS,
+  DECK_TRAP_SLOTS,
+  LORD_MAX_LEVEL,
   MONSTERS,
   MONSTER_IDS,
   SCENE_FADE_SEC,
   TRAPS,
   TRAP_IDS,
   UNLOCK_LEVEL,
+  UNSUMMONED_XP_RATIO,
+  addXp,
+  lordTrainCost,
+  maxUnitLevel,
   nextEvolution,
   rewardMultiplier,
   stageReward,
+  stageXp,
   trapUpgradeCost,
-  unitUpgradeCost,
+  unitTrainCost,
+  xpToNext,
   type Reward,
   type UpgradeCost,
 } from "../data/balance";
-import type { ChallengeStats } from "../data/challenges";
-import { starChecks, starCount, trapStartLevel, trapUpgradeBlock, unitUpgradeBlock, type StarCheck, type UpgradeBlock } from "../data/progression";
+import {
+  DAILY_MISSIONS,
+  DAILY_STONE_REWARD,
+  applyBattleToDaily,
+  currentDaily,
+  dailyGoldReward,
+  dailyMissionsFor,
+  freshDaily,
+  starChecks,
+  starCount,
+  type BattleStats,
+  type StarCheck,
+} from "../data/missions";
 import { MAX_EQUIPPED_RELICS, RELICS, RELIC_FX, relicsEarned } from "../data/relics";
-import { MAX_EQUIPPED_SKILLS, SKILLS, SKILL_IDS, unlockedSkills } from "../data/skills";
 import {
   battleReportFor,
+  chapterOf,
+  getStage,
+  isLordConditionMet,
   isMonsterConditionMet,
   isStageCleared,
   isStageUnlocked,
-  getStage,
   isTrapConditionMet,
-  parseStageKey,
   stageKey,
   unlocksOnFirstClear,
 } from "../data/stages";
 import type {
   AllyBossId,
+  BranchChoice,
+  DailyMissionId,
+  Deck,
   Difficulty,
   GameSettings,
   MonsterId,
@@ -50,7 +79,6 @@ import type {
   PlacedEntity,
   RelicId,
   SaveData,
-  SkillId,
   Scene,
   StageKey,
   TrapId,
@@ -60,12 +88,9 @@ import type {
 /* 상수                                                                 */
 /* ------------------------------------------------------------------ */
 
-export const SAVE_STORAGE_KEY = "dungeon_maker_v2_save";
-/**
- * v2: 가로형 맵(1000x400) 리부트 — 이전 세로형 좌표로 저장된 배치는 폐기
- * v3: 별점 개편(클리어 별 삭제 → 도전 과제) — 기존 별을 새 기준으로 변환
- */
-export const SAVE_VERSION = 3;
+export const SAVE_STORAGE_KEY = "dungeon_maker_v3_save";
+/** v3 1: 실시간 지휘 디펜스 개편 (새 키) */
+export const SAVE_VERSION = 1;
 
 /** 씬 페이드 전환 시간 (ms) — SPEC §1.2 0.2초 */
 export const SCENE_FADE_MS = SCENE_FADE_SEC * 1000;
@@ -84,8 +109,7 @@ export const SCENE_TRANSITIONS: Record<Scene, readonly Scene[]> = {
   RESULT: ["STAGE_SELECT", "BARRACKS", "DEPLOY"],
 };
 
-/** 페이드 없이 즉시 전환되는 경로 — DEPLOY → BATTLE 은 심리스 전환 (SPEC §1.2) */
-/** BATTLE → RESULT 도 Canvas 를 유지한 채 결과 팝업만 띄운다 (전투 종료 화면을 어둡게 깔기 위해) */
+/** DEPLOY → BATTLE 심리스, BATTLE → RESULT 도 Canvas 를 유지한 채 결과 팝업만 띄운다 */
 const SEAMLESS_TRANSITIONS: ReadonlyArray<[Scene, Scene]> = [
   ["DEPLOY", "BATTLE"],
   ["BATTLE", "RESULT"],
@@ -98,6 +122,12 @@ const DEFAULT_SETTINGS: GameSettings = {
   sfxVolume: 0.8,
   vibration: true,
   screenFx: true,
+};
+
+export const INITIAL_DECK: Deck = {
+  monsters: ["goblin", "mud-golem", "skeleton", "spider", "bat"],
+  traps: ["arrow-turret", "mine"],
+  lord: "fenrir",
 };
 
 /* ------------------------------------------------------------------ */
@@ -113,21 +143,23 @@ export interface StageRef {
 export type UnlockNotice =
   | { kind: "MONSTER"; id: MonsterId }
   | { kind: "TRAP"; id: TrapId }
+  | { kind: "LORD"; id: AllyBossId }
   | { kind: "STAGE"; key: StageKey }
   | { kind: "AWAKENING"; id: MonsterId }
-  | { kind: "SKILL"; id: SkillId }
+  | { kind: "BRANCH_READY"; id: MonsterId }
   | { kind: "RELIC_READY"; id: RelicId };
 
 export type ActionFailReason =
   | "LOCKED"
   | "MAX_LEVEL"
-  | "TIER_BALANCE"
-  | "TRAP_CAP"
   | "NOT_ENOUGH_GOLD"
   | "NOT_ENOUGH_MAGIC_STONE"
   | "NO_STAGE"
   | "STAGE_LOCKED"
-  | "NOT_CLEARED";
+  | "NOT_CLEARED"
+  | "NOT_READY"
+  | "DECK_FULL"
+  | "DECK_MIN";
 
 export type ActionResult<T = object> = ({ ok: true } & T) | { ok: false; reason: ActionFailReason };
 
@@ -151,6 +183,14 @@ export interface BattleSummary {
   mvp: { ref: BattleRef; name: string; dealt: number; kills: number } | null;
 }
 
+/** 경험치 획득 결과 (RESULT 표시용) */
+export interface XpGain {
+  ref: { kind: "MONSTER"; id: MonsterId } | { kind: "BOSS"; id: AllyBossId };
+  xp: number;
+  fromLevel: number;
+  toLevel: number;
+}
+
 export interface StageOutcome {
   stage: StageRef;
   victory: boolean;
@@ -159,22 +199,15 @@ export interface StageOutcome {
   reward: Reward;
   /** 패배 시 진행률 (0~1) */
   progressRatio?: number;
-  /** 1~9층 승리 시 RESULT 상단 1줄 전황 */
+  /** 1~7층 승리 시 RESULT 상단 1줄 전황 */
   battleReport?: string;
-  /** 승리 시 이번 별점 / 조건 / 이전 최고 */
-  stars?: number;
-  starChecks?: StarCheck[];
-  prevStars?: number;
+  stars: number;
+  starChecks: StarCheck[];
+  prevStars: number;
   /** 착용 유물 보상 보너스 문구 */
   bonusNote?: string;
+  xp: XpGain[];
   unlocked: UnlockNotice[];
-}
-
-/** 전투 종료 판정 재료 (별점 · 도전 과제) */
-export interface BattleEndStats {
-  leaks: number;
-  leftover: number;
-  challenge: ChallengeStats;
 }
 
 type SaveFields = Omit<SaveData, "version" | "createdAt" | "updatedAt"> & {
@@ -185,14 +218,12 @@ type SaveFields = Omit<SaveData, "version" | "createdAt" | "updatedAt"> & {
 export interface GameState extends SaveFields {
   /* 씬 머신 */
   currentScene: Scene;
-  /** 페이드 아웃 중인 다음 씬 */
   pendingScene: Scene | null;
   transitioning: boolean;
   overlay: OverlayModal | null;
 
   /* 세이브 메타 */
   hydrated: boolean;
-  /** 새 게임 시 기존 진행 덮어쓰기 확인 대기 */
   confirmingNewGame: boolean;
 
   /* 진행 컨텍스트 (비영속) */
@@ -201,11 +232,6 @@ export interface GameState extends SaveFields {
   lastBattle: BattleSummary | null;
   newlyUnlocked: UnlockNotice[];
 
-  /* 씬 */
-  /**
-   * - stage: 전환이 실제로 일어나는 순간 출전 스테이지를 바꾼다 (RESULT → 다음 스테이지 DEPLOY 등, 페이드 중 화면 교체 방지)
-   * - STAGE_SELECT 진입 / RESULT → BARRACKS 는 출전 스테이지를 비운다 (병영에서 나가면 다시 층을 고르도록)
-   */
   changeScene: (scene: Scene, opts?: { instant?: boolean; stage?: StageRef }) => boolean;
   openOverlay: (modal: OverlayModal) => void;
   closeOverlay: () => void;
@@ -213,31 +239,37 @@ export interface GameState extends SaveFields {
   /* 세이브 */
   hydrate: () => Promise<void>;
   hasProgress: () => boolean;
-  /** 진행 데이터가 있으면 확인 대기 상태로 두고 false, 없으면 즉시 초기화 후 true */
   requestNewGame: () => boolean;
   confirmNewGame: () => void;
   cancelNewGame: () => void;
-  /** 설정 모달의 세이브 초기화 — 진행을 지우고 어느 씬에서든 TITLE 로 페이드 */
   resetSave: () => void;
   updateSettings: (patch: Partial<GameSettings>) => void;
   saveDeployment: (key: StageKey, entities: PlacedEntity[]) => void;
   recordBattleSummary: (summary: BattleSummary) => void;
   markStoryCardSeen: (key: StageKey) => void;
 
-  /* 강화 */
-  upgradeUnit: (id: MonsterId) => ActionResult<UpgradeOutcome>;
+  /* 육성 */
+  /** 골드 훈련: 다음 레벨까지 남은 경험치를 골드로 채운다 */
+  trainUnit: (id: MonsterId) => ActionResult<UpgradeOutcome>;
+  trainLord: (id: AllyBossId) => ActionResult<UpgradeOutcome>;
+  chooseBranch: (id: MonsterId, branch: BranchChoice) => ActionResult;
+  resetBranch: (id: MonsterId) => ActionResult;
   upgradeTrap: (id: TrapId) => ActionResult<UpgradeOutcome>;
+
+  /* 덱 */
+  toggleDeckMonster: (id: MonsterId) => ActionResult;
+  toggleDeckTrap: (id: TrapId) => ActionResult;
+  setLord: (id: AllyBossId) => ActionResult;
 
   /* 스테이지 */
   selectStage: (stage: StageRef) => boolean;
-  completeStage: (stage?: StageRef, stats?: BattleEndStats) => ActionResult<StageOutcome>;
-  failStage: (progressRatio: number, stage?: StageRef) => ActionResult<StageOutcome>;
+  /** 전투 종료 — 승리/패배 공통 (보상 · 경험치 · 별 · 일일 임무) */
+  finishStage: (victory: boolean, stats: BattleStats, progressRatio: number, stage?: StageRef) => ActionResult<StageOutcome>;
 
-  /* 유물 · 스킬 (SPEC §10, §11) */
-  /** 별 도전 과제 보상 받기 — 받은 뒤 심연 힌트를 보여 줘야 하면 showHint */
+  /* 유물 · 일일 임무 */
   claimRelic: (id: RelicId) => ActionResult<{ showHint: boolean }>;
   toggleRelic: (id: RelicId) => boolean;
-  toggleSkill: (id: SkillId) => boolean;
+  claimDaily: (id: DailyMissionId) => ActionResult<{ gold: number; magicStone: number }>;
 
   /* 알림 큐 */
   shiftUnlockNotice: () => UnlockNotice | undefined;
@@ -253,34 +285,46 @@ export function createInitialSave(now: string = new Date().toISOString()): SaveF
   for (const id of MONSTER_IDS) if (MONSTERS[id].unlock.kind === "INITIAL") unitLevels[id] = 1;
   const trapLevels: SaveData["trapLevels"] = {};
   for (const id of TRAP_IDS) if (TRAPS[id].unlock.kind === "INITIAL") trapLevels[id] = 1;
+  const lordLevels: SaveData["lordLevels"] = {};
+  for (const id of ALLY_BOSS_IDS) if (ALLY_BOSSES[id].unlock.kind === "INITIAL") lordLevels[id] = 1;
   return {
     createdAt: now,
     updatedAt: now,
-    // SPEC 에 시작 재화 규정 없음 — 1-1 최초 클리어 보상으로 첫 강화를 시작한다.
     gold: 0,
     magicStone: 0,
     unitLevels,
+    unitXp: {},
+    unitBranches: {},
     trapLevels,
-    awakenedUnits: [],
+    lordLevels,
+    lordXp: {},
+    deck: { monsters: [...INITIAL_DECK.monsters], traps: [...INITIAL_DECK.traps], lord: INITIAL_DECK.lord },
     stageRecords: {},
     lastDeployments: {},
     seenStoryCards: [],
     settings: { ...DEFAULT_SETTINGS },
     claimedRelics: [],
     equippedRelics: [],
-    equippedSkills: [],
     relicHintSeen: false,
+    daily: freshDaily(),
   };
 }
 
-/** 일반 + 고급 전체 별 합계 */
+/** 일반 + 영웅 전체 별 합계 */
 export function totalStars(save: Pick<SaveData, "stageRecords">): number {
   return Object.values(save.stageRecords).reduce((n, r) => n + (r?.stars ?? 0), 0);
 }
 
-/** 획득한 스킬 (일반 1-10/2-10/3-10/4-10 클리어) */
-export function ownedSkills(save: Pick<SaveData, "stageRecords">): SkillId[] {
-  return unlockedSkills((i) => isStageCleared(save, "NORMAL", i));
+/** 개방한 최고 챕터 (일일 임무 보상 기준) */
+export function highestChapter(save: Pick<SaveData, "stageRecords">): number {
+  let best = 1;
+  for (let i = 1; i <= 40; i++) if (isStageUnlocked(save, "NORMAL", i)) best = chapterOf(i);
+  return best;
+}
+
+/** 진화 분기를 고를 수 있는지 (Lv.10, 정예 제외, 아직 미선택) */
+export function canChooseBranch(save: Pick<SaveData, "unitLevels" | "unitBranches">, id: MonsterId): boolean {
+  return MONSTERS[id].tier !== "ELITE" && (save.unitLevels[id] ?? 0) >= UNLOCK_LEVEL && !save.unitBranches[id] && !!BRANCHES[id];
 }
 
 /** 착용 유물 보상 보너스 (고블린 금고 · 마석 저울) */
@@ -298,19 +342,6 @@ function relicReward(reward: Reward, relics: readonly RelicId[]): { reward: Rewa
   };
 }
 
-/** v3 별 변환: 클리어 별 삭제 — 일반 ★n → n-1, 고급 ★2·★3 → 1 (남은 칸 2개 조건만 확실) */
-function convertStarsV3(records: SaveData["stageRecords"]): SaveData["stageRecords"] {
-  const out: SaveData["stageRecords"] = {};
-  for (const [k, r] of Object.entries(records ?? {})) {
-    if (!r) continue;
-    const { difficulty } = parseStageKey(k as StageKey);
-    const old = r.stars ?? (r.cleared ? 1 : 0);
-    const stars = difficulty === "ADVANCED" ? (old >= 2 ? 1 : 0) : Math.max(0, old - 1);
-    out[k as StageKey] = { ...r, stars };
-  }
-  return out;
-}
-
 const SAVE_KEYS = Object.keys(createInitialSave()) as (keyof SaveFields)[];
 
 function pickSave(state: GameState): SaveFields {
@@ -323,15 +354,17 @@ function pickSave(state: GameState): SaveFields {
 /* 해금 동기화                                                           */
 /* ------------------------------------------------------------------ */
 
-/**
- * 조건을 충족했지만 아직 열리지 않은 유닛/함정을 Lv.1 로 해금한다.
- * (UNIT_LEVEL 은 강화 액션에서 즉시 처리하지만, 세이브 마이그레이션 보정을 위해 여기서도 검사)
- */
-function syncUnlocks(save: SaveFields): { unitLevels: SaveData["unitLevels"]; trapLevels: SaveData["trapLevels"]; notices: UnlockNotice[] } {
+/** 조건을 충족했지만 아직 열리지 않은 몬스터/함정/군주를 Lv.1 로 해금한다 */
+function syncUnlocks(save: SaveFields): {
+  unitLevels: SaveData["unitLevels"];
+  trapLevels: SaveData["trapLevels"];
+  lordLevels: SaveData["lordLevels"];
+  notices: UnlockNotice[];
+} {
   const unitLevels = { ...save.unitLevels };
   const trapLevels = { ...save.trapLevels };
+  const lordLevels = { ...save.lordLevels };
   const notices: UnlockNotice[] = [];
-  // 상위 해금이 연쇄될 수 있으므로 변화가 없을 때까지 반복
   let changed = true;
   while (changed) {
     changed = false;
@@ -347,16 +380,36 @@ function syncUnlocks(save: SaveFields): { unitLevels: SaveData["unitLevels"]; tr
   for (const id of TRAP_IDS) {
     if (trapLevels[id] !== undefined) continue;
     if (isTrapConditionMet(save, id)) {
-      // 해금될 때마다 강화 한도 +1 — 새 함정은 해금 직전 한도 레벨로 지급 (SPEC §4.5.2)
-      trapLevels[id] = trapStartLevel(trapLevels);
+      trapLevels[id] = 1;
       notices.push({ kind: "TRAP", id });
     }
   }
-  return { unitLevels, trapLevels, notices };
+  for (const id of ALLY_BOSS_IDS) {
+    if (lordLevels[id] !== undefined) continue;
+    if (isLordConditionMet(save, id)) {
+      lordLevels[id] = 1;
+      notices.push({ kind: "LORD", id });
+    }
+  }
+  return { unitLevels, trapLevels, lordLevels, notices };
 }
 
-function blockReason(b: UpgradeBlock): ActionFailReason {
-  return b.reason;
+/** 레벨 상승에 따른 해금 (Lv.10 → 상위 몬스터 · 진화 분기 · 정예 각성) */
+function levelUpNotices(id: MonsterId, from: number, to: number, unitLevels: SaveData["unitLevels"]): UnlockNotice[] {
+  const out: UnlockNotice[] = [];
+  if (from >= UNLOCK_LEVEL || to < UNLOCK_LEVEL) return out;
+  const def = MONSTERS[id];
+  if (def.tier === "ELITE") {
+    if (def.awakening) out.push({ kind: "AWAKENING", id });
+    return out;
+  }
+  out.push({ kind: "BRANCH_READY", id });
+  const next = nextEvolution(id);
+  if (next && unitLevels[next] === undefined) {
+    unitLevels[next] = 1;
+    out.push({ kind: "MONSTER", id: next });
+  }
+  return out;
 }
 
 function clampRatio(v: number): number {
@@ -366,6 +419,18 @@ function clampRatio(v: number): number {
 
 function isValidStage(s: StageRef | null | undefined): s is StageRef {
   return !!s && (s.difficulty === "NORMAL" || s.difficulty === "ADVANCED") && Number.isInteger(s.index);
+}
+
+/** 덱 정리: 해금되지 않은 카드 제거, 비면 초기 덱으로 */
+function sanitizeDeck(deck: Partial<Deck> | undefined, save: Pick<SaveData, "unitLevels" | "trapLevels" | "lordLevels">): Deck {
+  const monsters = (Array.isArray(deck?.monsters) ? deck!.monsters : []).filter((m) => m in MONSTERS && save.unitLevels[m] !== undefined);
+  const traps = (Array.isArray(deck?.traps) ? deck!.traps : []).filter((t) => t in TRAPS && save.trapLevels[t] !== undefined);
+  const lord = deck?.lord && deck.lord in ALLY_BOSSES && save.lordLevels[deck.lord] !== undefined ? deck.lord : "fenrir";
+  return {
+    monsters: [...new Set(monsters)].slice(0, DECK_MONSTER_SLOTS).length ? [...new Set(monsters)].slice(0, DECK_MONSTER_SLOTS) : [...INITIAL_DECK.monsters],
+    traps: [...new Set(traps)].slice(0, DECK_TRAP_SLOTS),
+    lord,
+  };
 }
 
 /* ------------------------------------------------------------------ */
@@ -379,20 +444,11 @@ export const useGameStore = create<GameState>()(
     (set, get) => {
       const touch = () => ({ updatedAt: new Date().toISOString() });
 
-      /** 업그레이드 공통 처리 */
-      const payCost = (cost: UpgradeCost): ActionFailReason | null => {
-        const { gold, magicStone } = get();
-        if (gold < cost.gold) return "NOT_ENOUGH_GOLD";
-        if (magicStone < cost.magicStone) return "NOT_ENOUGH_MAGIC_STONE";
-        return null;
-      };
-
       const resolveStage = (stage?: StageRef): StageRef | null => {
         const s = stage ?? get().selectedStage;
         return isValidStage(s) ? s : null;
       };
 
-      /** 페이드 아웃(0.2초) → 씬 교체 → transitioning 해제 시 뷰가 페이드 인 */
       const fadeTo = (scene: Scene, extra: Partial<GameState> = {}) => {
         set({ pendingScene: scene, transitioning: true });
         if (fadeTimer) clearTimeout(fadeTimer);
@@ -442,7 +498,11 @@ export const useGameStore = create<GameState>()(
           return true;
         },
 
-        openOverlay: (modal) => set({ overlay: modal }),
+        openOverlay: (modal) => {
+          // 일일 임무를 열 때 날짜가 바뀌었으면 새 임무로
+          if (modal === "MISSIONS") set((s) => ({ daily: currentDaily(s.daily) }));
+          set({ overlay: modal });
+        },
         closeOverlay: () => set({ overlay: null }),
 
         /* ---------------- 세이브 ---------------- */
@@ -450,16 +510,15 @@ export const useGameStore = create<GameState>()(
         hydrate: async () => {
           if (get().hydrated) return;
           await useGameStore.persist.rehydrate();
-          // 데이터 테이블 변경으로 새로 충족된 해금 보정 (알림 없이)
           const synced = syncUnlocks(pickSave(get()));
-          // 장착 정리: 받지 않은 유물 / 획득하지 않은 스킬은 해제
           const st = get();
-          const owned = ownedSkills(st);
           set({
             unitLevels: synced.unitLevels,
             trapLevels: synced.trapLevels,
+            lordLevels: synced.lordLevels,
+            deck: sanitizeDeck(st.deck, { ...synced }),
             equippedRelics: st.equippedRelics.filter((r) => st.claimedRelics.includes(r)).slice(0, MAX_EQUIPPED_RELICS),
-            equippedSkills: st.equippedSkills.filter((k) => owned.includes(k)).slice(0, MAX_EQUIPPED_SKILLS),
+            daily: currentDaily(st.daily),
             hydrated: true,
           });
         },
@@ -471,8 +530,8 @@ export const useGameStore = create<GameState>()(
             s.gold > 0 ||
             s.magicStone > 0 ||
             Object.values(s.unitLevels).some((lv) => (lv ?? 0) > 1) ||
-            Object.values(s.trapLevels).some((lv) => (lv ?? 0) > 1) ||
-            Object.values(s.lastDeployments).some((d) => (d?.length ?? 0) > 0)
+            Object.values(s.unitXp).some((xp) => (xp ?? 0) > 0) ||
+            Object.values(s.trapLevels).some((lv) => (lv ?? 0) > 1)
           );
         },
 
@@ -512,60 +571,66 @@ export const useGameStore = create<GameState>()(
         markStoryCardSeen: (key) =>
           set((s) => (s.seenStoryCards.includes(key) ? s : { seenStoryCards: [...s.seenStoryCards, key], ...touch() })),
 
-        /* ---------------- 강화 ---------------- */
+        /* ---------------- 육성 ---------------- */
 
-        upgradeUnit: (id) => {
+        trainUnit: (id) => {
           const s = get();
           const lv = s.unitLevels[id];
           if (lv === undefined) return { ok: false, reason: "LOCKED" };
-          const def = MONSTERS[id];
-          const block = unitUpgradeBlock(s.unitLevels, id);
-          if (block) return { ok: false, reason: blockReason(block) };
-          const cost = unitUpgradeCost(def.tier, lv);
-          if (!cost) return { ok: false, reason: "MAX_LEVEL" };
-          const fail = payCost(cost);
-          if (fail) return { ok: false, reason: fail };
-
+          const cost = unitTrainCost(MONSTERS[id].tier, lv, s.unitXp[id] ?? 0);
+          if (cost === null) return { ok: false, reason: "MAX_LEVEL" };
+          if (s.gold < cost) return { ok: false, reason: "NOT_ENOUGH_GOLD" };
           const newLevel = lv + 1;
           const unitLevels = { ...s.unitLevels, [id]: newLevel };
-          const unlocked: UnlockNotice[] = [];
-          let awakenedUnits = s.awakenedUnits;
-
-          // 일반/고급 Lv.10 → 대응 상위 등급 즉시 해금 (하위 유닛은 소모되지 않음)
-          if ((def.tier === "COMMON" || def.tier === "ADVANCED") && newLevel >= UNLOCK_LEVEL) {
-            const next = nextEvolution(id);
-            if (next && unitLevels[next] === undefined) {
-              unitLevels[next] = 1;
-              unlocked.push({ kind: "MONSTER", id: next });
-            }
-          }
-          // 정예 Lv.10 → 고유 각성 패시브 활성화
-          if (def.tier === "ELITE" && def.awakening && newLevel >= def.awakening.level && !awakenedUnits.includes(id)) {
-            awakenedUnits = [...awakenedUnits, id];
-            unlocked.push({ kind: "AWAKENING", id });
-          }
-
+          const unlocked = levelUpNotices(id, lv, newLevel, unitLevels);
           set({
-            gold: s.gold - cost.gold,
-            magicStone: s.magicStone - cost.magicStone,
+            gold: s.gold - cost,
             unitLevels,
-            awakenedUnits,
+            unitXp: { ...s.unitXp, [id]: 0 },
             newlyUnlocked: [...s.newlyUnlocked, ...unlocked],
             ...touch(),
           });
-          return { ok: true, newLevel, cost, unlocked };
+          return { ok: true, newLevel, cost: { gold: cost, magicStone: 0 }, unlocked };
+        },
+
+        trainLord: (id) => {
+          const s = get();
+          const lv = s.lordLevels[id];
+          if (lv === undefined) return { ok: false, reason: "LOCKED" };
+          const cost = lordTrainCost(lv, s.lordXp[id] ?? 0);
+          if (cost === null) return { ok: false, reason: "MAX_LEVEL" };
+          if (s.gold < cost) return { ok: false, reason: "NOT_ENOUGH_GOLD" };
+          set({ gold: s.gold - cost, lordLevels: { ...s.lordLevels, [id]: lv + 1 }, lordXp: { ...s.lordXp, [id]: 0 }, ...touch() });
+          return { ok: true, newLevel: lv + 1, cost: { gold: cost, magicStone: 0 }, unlocked: [] };
+        },
+
+        chooseBranch: (id, branch) => {
+          const s = get();
+          if (!canChooseBranch(s, id)) return { ok: false, reason: s.unitBranches[id] ? "MAX_LEVEL" : "NOT_READY" };
+          const cost = BRANCH_COST[MONSTERS[id].tier];
+          if (s.magicStone < cost) return { ok: false, reason: "NOT_ENOUGH_MAGIC_STONE" };
+          set({ magicStone: s.magicStone - cost, unitBranches: { ...s.unitBranches, [id]: branch }, ...touch() });
+          return { ok: true };
+        },
+
+        resetBranch: (id) => {
+          const s = get();
+          if (!s.unitBranches[id]) return { ok: false, reason: "NOT_READY" };
+          if (s.magicStone < BRANCH_RESET_COST) return { ok: false, reason: "NOT_ENOUGH_MAGIC_STONE" };
+          const unitBranches = { ...s.unitBranches };
+          delete unitBranches[id];
+          set({ magicStone: s.magicStone - BRANCH_RESET_COST, unitBranches, ...touch() });
+          return { ok: true };
         },
 
         upgradeTrap: (id) => {
           const s = get();
           const lv = s.trapLevels[id];
           if (lv === undefined) return { ok: false, reason: "LOCKED" };
-          const block = trapUpgradeBlock(s.trapLevels, id);
-          if (block) return { ok: false, reason: blockReason(block) };
           const cost = trapUpgradeCost(lv);
           if (!cost) return { ok: false, reason: "MAX_LEVEL" };
-          const fail = payCost(cost);
-          if (fail) return { ok: false, reason: fail };
+          if (s.gold < cost.gold) return { ok: false, reason: "NOT_ENOUGH_GOLD" };
+          if (s.magicStone < cost.magicStone) return { ok: false, reason: "NOT_ENOUGH_MAGIC_STONE" };
           const newLevel = lv + 1;
           set({
             gold: s.gold - cost.gold,
@@ -576,6 +641,36 @@ export const useGameStore = create<GameState>()(
           return { ok: true, newLevel, cost, unlocked: [] };
         },
 
+        /* ---------------- 덱 ---------------- */
+
+        toggleDeckMonster: (id) => {
+          const s = get();
+          if (s.unitLevels[id] === undefined) return { ok: false, reason: "LOCKED" };
+          const has = s.deck.monsters.includes(id);
+          if (has && s.deck.monsters.length <= 1) return { ok: false, reason: "DECK_MIN" };
+          if (!has && s.deck.monsters.length >= DECK_MONSTER_SLOTS) return { ok: false, reason: "DECK_FULL" };
+          const monsters = has ? s.deck.monsters.filter((m) => m !== id) : [...s.deck.monsters, id];
+          set({ deck: { ...s.deck, monsters }, ...touch() });
+          return { ok: true };
+        },
+
+        toggleDeckTrap: (id) => {
+          const s = get();
+          if (s.trapLevels[id] === undefined) return { ok: false, reason: "LOCKED" };
+          const has = s.deck.traps.includes(id);
+          if (!has && s.deck.traps.length >= DECK_TRAP_SLOTS) return { ok: false, reason: "DECK_FULL" };
+          const traps = has ? s.deck.traps.filter((t) => t !== id) : [...s.deck.traps, id];
+          set({ deck: { ...s.deck, traps }, ...touch() });
+          return { ok: true };
+        },
+
+        setLord: (id) => {
+          const s = get();
+          if (s.lordLevels[id] === undefined) return { ok: false, reason: "LOCKED" };
+          set({ deck: { ...s.deck, lord: id }, ...touch() });
+          return { ok: true };
+        },
+
         /* ---------------- 스테이지 ---------------- */
 
         selectStage: (stage) => {
@@ -584,75 +679,97 @@ export const useGameStore = create<GameState>()(
           return true;
         },
 
-        completeStage: (stageArg, stats) => {
+        finishStage: (victory, stats, progressRatio, stageArg) => {
           const stage = resolveStage(stageArg);
           if (!stage) return { ok: false, reason: "NO_STAGE" };
           const s = get();
           const { difficulty, index } = stage;
           if (!isStageUnlocked(s, difficulty, index)) return { ok: false, reason: "STAGE_LOCKED" };
-
+          const def = getStage(difficulty, index);
           const key = stageKey(difficulty, index);
-          const firstClear = !isStageCleared(s, difficulty, index);
-          const rewardInput = { stage: index, difficulty, victory: true, firstClear };
+          const firstClear = victory && !isStageCleared(s, difficulty, index);
+          const ratio = clampRatio(progressRatio);
+          const rewardInput = { stage: index, difficulty, victory, firstClear, waveClearRatio: ratio };
           const { reward, note: bonusNote } = relicReward(stageReward(rewardInput), s.equippedRelics);
           const multiplier = rewardMultiplier(rewardInput);
-
           const now = new Date().toISOString();
           const prev = s.stageRecords[key];
-          const starInput = {
-            stage: getStage(difficulty, index),
-            leaks: stats?.leaks ?? 0,
-            leftover: stats?.leftover ?? 0,
-            stats: stats?.challenge ?? { placed: {}, trapKills: 0, bossAlive: false, skillsUsed: 0 },
-          };
-          const checks = starChecks(starInput);
-          const stars = stats ? starCount(starInput) : 0;
-          const stageRecords = {
-            ...s.stageRecords,
-            [key]: {
-              cleared: true,
-              clearCount: (prev?.clearCount ?? 0) + 1,
-              firstClearedAt: prev?.firstClearedAt ?? now,
-              stars: Math.max(prev?.stars ?? 0, stars),
-            },
-          };
+          const checks = starChecks(def, victory, stats);
+          const stars = starCount(def, victory, stats);
 
+          const stageRecords = victory
+            ? {
+                ...s.stageRecords,
+                [key]: {
+                  cleared: true,
+                  clearCount: (prev?.clearCount ?? 0) + 1,
+                  firstClearedAt: prev?.firstClearedAt ?? now,
+                  stars: Math.max(prev?.stars ?? 0, stars),
+                },
+              }
+            : s.stageRecords;
+
+          /* 경험치: 소환한 덱 몬스터 100% · 소환하지 않은 덱 몬스터 25% · 군주 100% */
+          const baseXp = stageXp(rewardInput);
+          const unitLevels = { ...s.unitLevels };
+          const unitXp = { ...s.unitXp };
+          const lordLevels = { ...s.lordLevels };
+          const lordXp = { ...s.lordXp };
+          const xp: XpGain[] = [];
           const unlocked: UnlockNotice[] = [];
-          let { unitLevels, trapLevels, equippedSkills } = s;
-          // 별 합계가 유물 기준을 새로 넘었으면 알림 (받기는 유물 도감에서)
-          const beforeEarned = relicsEarned(totalStars(s));
-          for (const r of relicsEarned(totalStars({ stageRecords }))) {
-            if (!beforeEarned.includes(r) && !s.claimedRelics.includes(r)) unlocked.push({ kind: "RELIC_READY", id: r });
+          for (const id of s.deck.monsters) {
+            const lv = unitLevels[id];
+            if (lv === undefined) continue;
+            const gain = Math.round(baseXp * ((stats.summoned[id] ?? 0) > 0 ? 1 : UNSUMMONED_XP_RATIO));
+            const r = addXp(lv, unitXp[id] ?? 0, gain, maxUnitLevel(MONSTERS[id].tier));
+            unitLevels[id] = r.lv;
+            unitXp[id] = r.xp;
+            xp.push({ ref: { kind: "MONSTER", id }, xp: gain, fromLevel: lv, toLevel: r.lv });
+            unlocked.push(...levelUpNotices(id, lv, r.lv, unitLevels));
           }
-          if (firstClear && difficulty === "NORMAL") {
-            // 스킬 획득 (일반 1-10/2-10/3-10/4-10) — 빈 칸이 있으면 자동 장착
-            for (const id of SKILL_IDS) {
-              if (SKILLS[id].unlockStage !== index) continue;
-              unlocked.push({ kind: "SKILL", id });
-              if (equippedSkills.length < MAX_EQUIPPED_SKILLS && !equippedSkills.includes(id)) equippedSkills = [...equippedSkills, id];
+          const lordId = s.deck.lord;
+          const llv = lordLevels[lordId];
+          if (llv !== undefined) {
+            const r = addXp(llv, lordXp[lordId] ?? 0, baseXp, LORD_MAX_LEVEL);
+            lordLevels[lordId] = r.lv;
+            lordXp[lordId] = r.xp;
+            xp.push({ ref: { kind: "BOSS", id: lordId }, xp: baseXp, fromLevel: llv, toLevel: r.lv });
+          }
+
+          // 별 합계가 유물 기준을 새로 넘었으면 알림 (받기는 유물 모달에서)
+          if (victory) {
+            const beforeEarned = relicsEarned(totalStars(s));
+            for (const r of relicsEarned(totalStars({ stageRecords }))) {
+              if (!beforeEarned.includes(r) && !s.claimedRelics.includes(r)) unlocked.push({ kind: "RELIC_READY", id: r });
             }
           }
+          let trapLevels = s.trapLevels;
+          let unitLv = unitLevels;
+          let lordLv = lordLevels;
           if (firstClear) {
-            // 개방 스테이지: 다음 층 / X-10 → 해당 챕터 고급 X-1 + 다음 챕터
             for (const k of unlocksOnFirstClear(difficulty, index).stages) unlocked.push({ kind: "STAGE", key: k });
-            // 함정 층수 해금(3/7/12/18/25/32층) · 고급 1-10/2-10/3-10 → 듀라한/뱀파이어/발록
-            const synced = syncUnlocks({ ...pickSave(s), stageRecords });
-            unitLevels = synced.unitLevels;
+            const synced = syncUnlocks({ ...pickSave(s), stageRecords, unitLevels, lordLevels });
+            unitLv = synced.unitLevels;
             trapLevels = synced.trapLevels;
+            lordLv = synced.lordLevels;
             unlocked.push(...synced.notices);
           }
 
+          const daily = applyBattleToDaily(currentDaily(s.daily), stats, victory, stars);
+
           const outcome: StageOutcome = {
             stage: { ...stage },
-            victory: true,
+            victory,
             firstClear,
             multiplier,
             reward,
-            battleReport: battleReportFor(index),
+            progressRatio: victory ? undefined : ratio,
+            battleReport: victory ? battleReportFor(index) : undefined,
             stars,
             starChecks: checks,
             prevStars: prev?.stars ?? 0,
             bonusNote,
+            xp,
             unlocked,
           };
 
@@ -660,9 +777,12 @@ export const useGameStore = create<GameState>()(
             gold: s.gold + reward.gold,
             magicStone: s.magicStone + reward.magicStone,
             stageRecords,
-            unitLevels,
+            unitLevels: unitLv,
+            unitXp,
+            lordLevels: lordLv,
+            lordXp,
             trapLevels,
-            equippedSkills,
+            daily,
             lastResult: outcome,
             newlyUnlocked: [...s.newlyUnlocked, ...unlocked],
             updatedAt: now,
@@ -670,51 +790,14 @@ export const useGameStore = create<GameState>()(
           return { ok: true, ...outcome };
         },
 
-        failStage: (progressRatio, stageArg) => {
-          const stage = resolveStage(stageArg);
-          if (!stage) return { ok: false, reason: "NO_STAGE" };
-          const s = get();
-          if (!isStageUnlocked(s, stage.difficulty, stage.index)) return { ok: false, reason: "STAGE_LOCKED" };
-
-          const ratio = clampRatio(progressRatio);
-          const rewardInput = {
-            stage: stage.index,
-            difficulty: stage.difficulty,
-            victory: false,
-            firstClear: false,
-            waveClearRatio: ratio,
-          };
-          // 쌓인 보상(전원 처치한 웨이브 몫) x 70% — 난이도 무관
-          const { reward, note: bonusNote } = relicReward(stageReward(rewardInput), s.equippedRelics);
-          const outcome: StageOutcome = {
-            stage: { ...stage },
-            victory: false,
-            firstClear: false,
-            multiplier: rewardMultiplier(rewardInput),
-            reward,
-            progressRatio: ratio,
-            bonusNote,
-            unlocked: [],
-          };
-          set({
-            gold: s.gold + reward.gold,
-            magicStone: s.magicStone + reward.magicStone,
-            lastResult: outcome,
-            ...touch(),
-          });
-          return { ok: true, ...outcome };
-        },
-
-        /* ---------------- 유물 · 스킬 ---------------- */
+        /* ---------------- 유물 · 일일 임무 ---------------- */
 
         claimRelic: (id) => {
           const s = get();
           if (s.claimedRelics.includes(id)) return { ok: false, reason: "MAX_LEVEL" };
           if (totalStars(s) < RELICS[id].stars) return { ok: false, reason: "LOCKED" };
           const claimedRelics = [...s.claimedRelics, id];
-          // 마지막 유물 힌트는 첫 유물을 받을 때 1회만 (마지막 유물을 받는 순간에는 보여 주지 않음)
           const showHint = !s.relicHintSeen && id !== "abyss-eye";
-          // 빈 착용 칸이 있으면 바로 착용
           const equippedRelics = s.equippedRelics.length < MAX_EQUIPPED_RELICS ? [...s.equippedRelics, id] : s.equippedRelics;
           set({ claimedRelics, equippedRelics, relicHintSeen: s.relicHintSeen || showHint, ...touch() });
           return { ok: true, showHint };
@@ -732,16 +815,19 @@ export const useGameStore = create<GameState>()(
           return true;
         },
 
-        toggleSkill: (id) => {
+        claimDaily: (id) => {
           const s = get();
-          if (!ownedSkills(s).includes(id)) return false;
-          if (s.equippedSkills.includes(id)) {
-            set({ equippedSkills: s.equippedSkills.filter((k) => k !== id), ...touch() });
-            return true;
-          }
-          if (s.equippedSkills.length >= MAX_EQUIPPED_SKILLS) return false;
-          set({ equippedSkills: [...s.equippedSkills, id], ...touch() });
-          return true;
+          const daily = currentDaily(s.daily);
+          if (!dailyMissionsFor(daily.date).includes(id) || daily.claimed.includes(id)) return { ok: false, reason: "NOT_READY" };
+          if ((daily.progress[id] ?? 0) < DAILY_MISSIONS[id].target) return { ok: false, reason: "NOT_READY" };
+          const gold = dailyGoldReward(highestChapter(s));
+          set({
+            gold: s.gold + gold,
+            magicStone: s.magicStone + DAILY_STONE_REWARD,
+            daily: { ...daily, claimed: [...daily.claimed, id] },
+            ...touch(),
+          });
+          return { ok: true, gold, magicStone: DAILY_STONE_REWARD };
         },
 
         /* ---------------- 알림 큐 ---------------- */
@@ -760,36 +846,41 @@ export const useGameStore = create<GameState>()(
       storage: createJSONStorage(() => localStorage),
       skipHydration: true,
       partialize: (state) => pickSave(state),
-      // v1(세로형 맵) 배치 좌표는 새 가로형 맵과 맞지 않으므로 비운다 — 진행·재화·레벨은 유지
-      migrate: (persisted, version) => {
-        let p = (persisted && typeof persisted === "object" ? persisted : {}) as Partial<SaveFields>;
-        if (version < 2) p = { ...p, lastDeployments: {} };
-        if (version < 3) {
-          // 이미 얻은 스킬(일반 X-10 클리어)은 바로 쓸 수 있게 장착해 둔다
-          const recs = convertStarsV3(p.stageRecords ?? {});
-          p = { ...p, stageRecords: recs, equippedSkills: ownedSkills({ stageRecords: recs }).slice(0, MAX_EQUIPPED_SKILLS) };
-        }
-        return p as GameState;
-      },
-      // 손상/구버전 세이브: 누락 필드는 초기값으로 보충
+      migrate: (persisted) => (persisted && typeof persisted === "object" ? persisted : {}) as GameState,
+      // 손상된 세이브: 누락 필드는 초기값으로 보충
       merge: (persisted, current) => {
         const base = createInitialSave();
         const p = (persisted && typeof persisted === "object" ? persisted : {}) as Partial<SaveFields>;
+        const obj = <T extends object>(v: unknown, d: T): T => (v && typeof v === "object" && !Array.isArray(v) ? (v as T) : d);
+        const unitLevels = { ...base.unitLevels, ...obj(p.unitLevels, {}) };
+        const trapLevels = { ...base.trapLevels, ...obj(p.trapLevels, {}) };
+        const lordLevels = { ...base.lordLevels, ...obj(p.lordLevels, {}) };
         return {
           ...current,
           ...base,
           ...p,
-          unitLevels: { ...base.unitLevels, ...p.unitLevels },
-          trapLevels: { ...base.trapLevels, ...p.trapLevels },
-          settings: { ...base.settings, ...p.settings },
-          awakenedUnits: Array.isArray(p.awakenedUnits) ? p.awakenedUnits : [],
+          unitLevels,
+          unitXp: obj(p.unitXp, {}),
+          unitBranches: obj(p.unitBranches, {}),
+          trapLevels,
+          lordLevels,
+          lordXp: obj(p.lordXp, {}),
+          deck: sanitizeDeck(p.deck, { unitLevels, trapLevels, lordLevels }),
+          stageRecords: obj(p.stageRecords, {}),
+          lastDeployments: obj(p.lastDeployments, {}),
+          settings: { ...base.settings, ...obj(p.settings, {}) },
           seenStoryCards: Array.isArray(p.seenStoryCards) ? p.seenStoryCards : [],
           claimedRelics: Array.isArray(p.claimedRelics) ? p.claimedRelics.filter((r) => r in RELICS) : [],
           equippedRelics: Array.isArray(p.equippedRelics) ? p.equippedRelics.filter((r) => r in RELICS) : [],
-          equippedSkills: Array.isArray(p.equippedSkills) ? p.equippedSkills.filter((k) => k in SKILLS) : [],
           relicHintSeen: p.relicHintSeen === true,
+          daily: currentDaily(p.daily && typeof p.daily === "object" ? p.daily : undefined),
         };
       },
     },
   ),
 );
+
+/** 다음 레벨까지 남은 경험치 (표시용) */
+export function xpProgress(lv: number, xp: number): { cur: number; need: number } {
+  return { cur: xp, need: xpToNext(lv) };
+}

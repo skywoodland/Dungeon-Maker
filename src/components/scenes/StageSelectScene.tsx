@@ -1,10 +1,9 @@
 "use client";
 
-import { Gem, Hammer, Lock, Map as MapIcon, Skull, Sparkles, Swords, Trophy } from "lucide-react";
+import { CalendarCheck, Flame, Gem, Hammer, Lock, Map as MapIcon, Moon, Mountain, Skull, Sparkles, Swords, Trophy } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import {
-  ALLY_BOSSES,
   CHAPTER_COUNT,
   DUNGEON_CORE_HP,
   FLOORS_PER_CHAPTER,
@@ -12,17 +11,16 @@ import {
   stageReward,
 } from "@/data/balance";
 import { CHAPTER_NAMES, MAPS } from "@/data/maps";
-import { starCriteria } from "@/data/progression";
+import { currentDaily, dailyMissionsFor, DAILY_MISSIONS, starCriteria } from "@/data/missions";
 import { relicsEarned } from "@/data/relics";
 import { hasTrait } from "@/data/waveTraits";
-import { getStage, isStageCleared, isStageUnlocked, stageKey } from "@/data/stages";
+import { GIMMICK_INFO, getStage, isStageCleared, isStageUnlocked, stageKey } from "@/data/stages";
 import { totalStars, useGameStore } from "@/store/useGameStore";
-import type { ChapterId, Difficulty, StageDef } from "@/types/game";
+import type { ChapterId, Difficulty, GimmickId, StageDef } from "@/types/game";
 
 import { StoryCardModal } from "../modals/StoryCardModal";
-import { ALLY_BOSS_ICON } from "../ui/EntityIcon";
 import { MapThumb } from "../ui/MapThumb";
-import { WaveLineup, bonusText } from "../ui/WaveLineup";
+import { WaveLineup } from "../ui/WaveLineup";
 import {
   BottomSheet,
   CurrencyHud,
@@ -32,7 +30,6 @@ import {
   SceneTopBar,
   Segmented,
   Stars,
-  TIER_STYLE,
   cx,
   useToast,
 } from "../ui/GameUI";
@@ -42,8 +39,26 @@ const FLOORS = Array.from({ length: FLOORS_PER_CHAPTER }, (_, i) => i + 1);
 
 const indexOf = (chapter: number, floor: number) => (chapter - 1) * FLOORS_PER_CHAPTER + floor;
 
-/** 층 구조 묶음: 1~3 / 4~6 / 7~9 / 10(보스) */
-const FLOOR_GROUPS: number[][] = [[1, 2, 3], [4, 5, 6], [7, 8, 9], [10]];
+/** 층 구조 묶음: 1~3 / 4~5 / 6~7 / 8(보스) */
+const FLOOR_GROUPS: number[][] = [[1, 2, 3], [4, 5], [6, 7], [8]];
+
+const GIMMICK_ICON: Record<GimmickId, typeof Gem> = { MANA_WELL: Sparkles, LAVA: Flame, ROCKFALL: Mountain, DARK: Moon };
+const GIMMICK_TONE: Record<GimmickId, string> = {
+  MANA_WELL: "border-sky-400/70 bg-sky-950/80 text-sky-200",
+  LAVA: "border-orange-400/70 bg-orange-950/80 text-orange-200",
+  ROCKFALL: "border-stone-400/70 bg-stone-800/80 text-stone-200",
+  DARK: "border-indigo-400/70 bg-indigo-950/80 text-indigo-200",
+};
+
+export function GimmickChip({ id, full = false }: { id: GimmickId; full?: boolean }) {
+  const I = GIMMICK_ICON[id];
+  return (
+    <span title={GIMMICK_INFO[id].description} className={cx("flex shrink-0 items-center gap-0.5 rounded border px-0.5 text-[9px] font-black", GIMMICK_TONE[id])}>
+      <I className="size-2.5" />
+      {full ? GIMMICK_INFO[id].name : GIMMICK_INFO[id].short}
+    </span>
+  );
+}
 
 function FloorButton({
   floor: f,
@@ -98,11 +113,12 @@ function FloorButton({
       <div className={cx("min-w-0 flex-1", boss && "flex flex-none flex-col items-center")}>
         <div className="flex items-center gap-1">
           <span className="text-[12px] font-extrabold text-bone">
-            {diff === "ADVANCED" ? "고급 " : ""}
+            {diff === "ADVANCED" ? "영웅 " : ""}
             {chapter}-{f}
           </span>
           {boss ? <span className="rounded bg-red-700 px-1 py-px text-[9.5px] font-black text-red-50">BOSS</span> : null}
           {current && !cleared ? <span className="shrink-0 rounded-full bg-amber-500 px-1.5 py-px text-[10px] font-black text-amber-950">도전</span> : null}
+          {unlocked && stage.gimmick ? <GimmickChip id={stage.gimmick} /> : null}
           {unlocked && hasTrait(idx) ? (
             <span title="웨이브 특성" className="flex items-center rounded border border-violet-400/70 bg-violet-950/80 px-0.5 text-violet-200">
               <Sparkles className="size-2.5" />
@@ -122,7 +138,7 @@ function FloorButton({
 
 type Departure = { stage: StageDef; target: "BARRACKS" | "DEPLOY" };
 
-/** STAGE_SELECT — 챕터 탭 + 일반/고급 토글 + 1~10층 + 층 미리보기 시트 */
+/** STAGE_SELECT — 챕터 탭 + 일반/영웅 토글 + 1~8층 + 층 미리보기 시트 + [유물] · [일일 임무] */
 export function StageSelectScene() {
   const stageRecords = useGameStore((s) => s.stageRecords);
   const seenStoryCards = useGameStore((s) => s.seenStoryCards);
@@ -134,6 +150,9 @@ export function StageSelectScene() {
   const claimedRelics = useGameStore((s) => s.claimedRelics);
   const allStars = totalStars(save);
   const relicReady = relicsEarned(allStars).filter((r) => !claimedRelics.includes(r)).length;
+  const dailyRaw = useGameStore((s) => s.daily);
+  const daily = currentDaily(dailyRaw);
+  const dailyReady = dailyMissionsFor(daily.date).filter((id) => !daily.claimed.includes(id) && (daily.progress[id] ?? 0) >= DAILY_MISSIONS[id].target).length;
 
   // 진입 시 기본 위치: 마지막 선택 스테이지, 없으면 가장 깊이 개방된 일반 챕터
   const [initial] = useState(() => {
@@ -234,13 +253,25 @@ export function StageSelectScene() {
             className="relative mt-auto flex h-[34px] items-center gap-1.5 rounded-lg border border-violet-500/60 bg-gradient-to-r from-violet-900/70 to-stone-900 px-2 text-left active:scale-[0.98]"
           >
             <Gem className="size-4 text-violet-300" />
-            <span className="flex-1 text-[11.5px] font-extrabold text-violet-100">유물 · 스킬</span>
+            <span className="flex-1 text-[11.5px] font-extrabold text-violet-100">유물</span>
             <span className="flex items-center gap-0.5 font-mono text-[10px] font-bold text-amber-300">
               <Stars count={1} max={1} size={10} />
               {allStars}
             </span>
             {relicReady > 0 ? (
               <span className="absolute -top-1.5 -right-1 rounded-full bg-amber-400 px-1.5 text-[9.5px] font-black text-amber-950">받기 {relicReady}</span>
+            ) : null}
+          </button>
+          <button
+            type="button"
+            onClick={() => useGameStore.getState().openOverlay("MISSIONS")}
+            className="relative flex h-[34px] items-center gap-1.5 rounded-lg border border-emerald-500/60 bg-gradient-to-r from-emerald-900/70 to-stone-900 px-2 text-left active:scale-[0.98]"
+          >
+            <CalendarCheck className="size-4 text-emerald-300" />
+            <span className="flex-1 text-[11.5px] font-extrabold text-emerald-100">일일 임무</span>
+            <span className="font-mono text-[10px] font-bold text-emerald-200">{daily.claimed.length}/3</span>
+            {dailyReady > 0 ? (
+              <span className="absolute -top-1.5 -right-1 rounded-full bg-amber-400 px-1.5 text-[9.5px] font-black text-amber-950">받기 {dailyReady}</span>
             ) : null}
           </button>
           <div className="rounded-lg border border-amber-500/30 bg-black/50 px-2 py-1.5">
@@ -262,7 +293,7 @@ export function StageSelectScene() {
               value={diff}
               onChange={(d) => {
                 if (d === "ADVANCED" && !advancedOpen) {
-                  toast.show(`일반 ${chapter}-10 클리어 시 고급 개방`);
+                  toast.show(`일반 ${chapter}-8 클리어 시 영웅 난이도 개방`);
                   return;
                 }
                 setDifficulty(d);
@@ -275,7 +306,7 @@ export function StageSelectScene() {
                   label: (
                     <>
                       {!advancedOpen ? <Lock className="size-3" /> : null}
-                      고급
+                      영웅
                     </>
                   ),
                 },
@@ -284,7 +315,7 @@ export function StageSelectScene() {
           </div>
         </div>
 
-        {/* 오른쪽: 층 구조별 4열 (1~3 / 4~6 / 7~9 / 10 보스) */}
+        {/* 오른쪽: 층 구조별 4열 (1~3 / 4~5 / 6~7 / 8 보스) */}
         <div className="grid min-w-0 flex-1 grid-cols-4 gap-1.5">
           {FLOOR_GROUPS.map((group) => {
             const boss = group[0] === FLOORS_PER_CHAPTER;
@@ -337,14 +368,6 @@ export function StageSelectScene() {
 /* 층 미리보기                                                           */
 /* ------------------------------------------------------------------ */
 
-const QUOTA_CHIPS = [
-  { key: "trap", label: "함정", cls: "border-orange-500/50 text-orange-200" },
-  { key: "COMMON", label: "일반", cls: cx(TIER_STYLE.COMMON.ring, TIER_STYLE.COMMON.text) },
-  { key: "ADVANCED", label: "고급", cls: cx(TIER_STYLE.ADVANCED.ring, TIER_STYLE.ADVANCED.text) },
-  { key: "RARE", label: "희귀", cls: cx(TIER_STYLE.RARE.ring, TIER_STYLE.RARE.text) },
-  { key: "ELITE", label: "정예", cls: cx(TIER_STYLE.ELITE.ring, TIER_STYLE.ELITE.text) },
-] as const;
-
 function SheetLabel({ children }: { children: ReactNode }) {
   return <p className="mb-1 text-[10px] font-extrabold tracking-widest text-amber-300/80">{children}</p>;
 }
@@ -365,7 +388,6 @@ function StagePreviewSheet({
   const firstMult = rewardMultiplier({ stage: stage.index, difficulty: stage.difficulty, victory: true, firstClear: true });
   const repeatMult = rewardMultiplier({ stage: stage.index, difficulty: stage.difficulty, victory: true, firstClear: false });
   const reward = stageReward({ stage: stage.index, difficulty: stage.difficulty, victory: true, firstClear: !cleared });
-  const ally = stage.allyBossId ? ALLY_BOSSES[stage.allyBossId] : null;
 
   return (
     <BottomSheet onClose={onClose}>
@@ -400,22 +422,21 @@ function StagePreviewSheet({
               <Stars count={stars} size={13} />
             </div>
             <ul className="mt-1 grid grid-cols-3 gap-1">
-              {starCriteria(stage).map((c) => (
+              {starCriteria(stage).map((c, i) => (
                 <li
-                  key={c.label}
+                  key={c}
                   className={cx(
                     "rounded border px-1 py-0.5 text-center text-[9.5px] leading-tight font-bold",
-                    c.challenge ? "border-violet-500/50 text-violet-200" : "border-stone-700 text-stone-300",
+                    i === 2 ? "border-violet-500/50 text-violet-200" : "border-stone-700 text-stone-300",
                   )}
                 >
-                  {c.challenge ? "과제 · " : "★ "}
-                  {c.label}
+                  {i === 2 ? "임무 · " : "★ "}
+                  {c}
                 </li>
               ))}
             </ul>
             <p className="mt-1 text-[10px] leading-snug text-ash">
-              던전 코어 <span className="font-black text-red-300">{DUNGEON_CORE_HP[stage.difficulty]}</span>
-              {stage.difficulty === "ADVANCED" ? " — 모험가 1명이라도 통과하면 함락" : " — 모험가 3명 통과 시 함락"}
+              던전 코어 <span className="font-black text-red-300">{DUNGEON_CORE_HP[stage.difficulty]}</span> — 통과 피해 기본 1 · 영웅 2
               {stage.isBossStage ? " · 층 보스는 통과 즉시 함락" : ""}
             </p>
           </div>
@@ -432,33 +453,23 @@ function StagePreviewSheet({
             </div>
           </div>
 
-          {/* 배치 쿼터 */}
+          {/* 전투 경제 · 기믹 */}
           <div className="mt-2.5">
-            <SheetLabel>배치 쿼터</SheetLabel>
-            <div className="flex flex-wrap gap-1">
-              {QUOTA_CHIPS.filter((c) => stage.quota[c.key] > 0).map((c) => (
-                <span key={c.key} className={cx("rounded-md border bg-black/40 px-2 py-0.5 text-[11px] font-bold", c.cls)}>
-                  {c.label} <span className="font-mono">{stage.quota[c.key]}</span>
-                </span>
-              ))}
-              {ally ? (
-                <span className="flex items-center gap-1 rounded-md border border-fuchsia-500/60 bg-fuchsia-950/50 px-2 py-0.5 text-[11px] font-bold text-fuchsia-200">
-                  {(() => {
-                    const I = ALLY_BOSS_ICON[ally.id];
-                    return <I className="size-3" />;
-                  })()}
-                  + 보스 1 · {ally.name}
-                  {stage.difficulty === "ADVANCED" ? <span className="font-mono text-[9.5px]">x1.8</span> : null}
-                </span>
-              ) : null}
+            <SheetLabel>전투 경제 · 기믹</SheetLabel>
+            <div className="flex flex-wrap items-center gap-1 text-[10.5px] font-bold">
+              <span className="rounded-md border border-violet-500/50 bg-black/40 px-1.5 py-0.5 text-violet-200">시작 마력 {stage.economy.startMana}</span>
+              <span className="rounded-md border border-violet-500/50 bg-black/40 px-1.5 py-0.5 text-violet-200">초당 +{stage.economy.manaPerSec}</span>
+              <span className="rounded-md border border-sky-500/50 bg-black/40 px-1.5 py-0.5 text-sky-200">지휘 {stage.economy.commandCap}</span>
+              {stage.gimmick ? <GimmickChip id={stage.gimmick} full /> : null}
             </div>
+            {stage.gimmick ? <p className="mt-1 text-[10px] leading-snug text-ash">{GIMMICK_INFO[stage.gimmick].description}</p> : null}
           </div>
 
     </div>
         <div className="flex min-w-0 flex-col">
           {/* 웨이브 구성 */}
           <div className="mt-0">
-            <SheetLabel>웨이브 구성 · 웨이브마다 정비 + 추가 배치 ({bonusText(stage)})</SheetLabel>
+            <SheetLabel>웨이브 구성 · 자동 진행 · 조기 호출 시 보너스 마력</SheetLabel>
             <div className="flex flex-col gap-1">
               {stage.waves.map((w, i) => (
                 <div key={i} className="flex items-start gap-1.5">
@@ -475,7 +486,7 @@ function StagePreviewSheet({
               {/* 버튼 */}
               <div className="flex gap-2">
                 <GameButton className="h-12 flex-1 text-[13px]" onClick={() => onDepart("BARRACKS")}>
-                  <Hammer className="size-4" /> 출전 · 병영
+                  <Hammer className="size-4" /> 군단 편성
                 </GameButton>
                 <GameButton variant="primary" className="h-12 flex-1 text-[13px]" onClick={() => onDepart("DEPLOY")}>
                   <Swords className="size-4" /> 출전 · 배치

@@ -18,6 +18,9 @@ import { drawBackdrop, drawEntity, drawShadow, flashSilhouette, line, roundRect,
 import { drawSprite } from "./sprites";
 
 const AIR_LIFT = 16;
+/** 유닛 표시 배율 (SPEC_V3 §13 — 판정 반경은 그대로) */
+const UNIT_VIS = 1.25;
+const visOf = (u: BattleUnit) => (u.kind === "TURRET" ? 1 : UNIT_VIS);
 
 const specCache = new Map<string, PlaceableSpec>();
 function specFor(ref: PlaceableRef): PlaceableSpec {
@@ -51,7 +54,9 @@ export function drawBattle(ctx: CanvasRenderingContext2D, cam: Camera, s: Battle
     ctx.restore();
   }
 
+  drawGimmickFloor(ctx, s, t);
   for (const z of s.zones) drawZone(ctx, z, t);
+  drawLordRally(ctx, s, t);
 
   // 바닥 함정 (발동 전)
   for (const tr of s.traps) {
@@ -75,7 +80,214 @@ export function drawBattle(ctx: CanvasRenderingContext2D, cam: Camera, s: Battle
   for (const u of s.units) drawBars(ctx, u);
 
   drawSkills(ctx, s, t);
+  drawGimmickStrikes(ctx, s, t);
+  drawLighting(ctx, s);
   drawBattleFx(ctx, s.fx, t);
+}
+
+/* ------------------------------------------------------------------ */
+/* 기믹 · 군주 · 조명                                                     */
+/* ------------------------------------------------------------------ */
+
+function drawGimmickFloor(ctx: CanvasRenderingContext2D, s: BattleState, t: number) {
+  const g = s.gimmick;
+  if (!g) return;
+  ctx.save();
+  if (g.well) {
+    const { pos, r } = g.well;
+    const k = 0.5 + 0.5 * Math.sin(t * 2.4);
+    const grad = ctx.createRadialGradient(pos.x, pos.y, 2, pos.x, pos.y, r);
+    grad.addColorStop(0, `rgba(103,232,249,${0.32 + 0.12 * k})`);
+    grad.addColorStop(1, "rgba(34,211,238,0.04)");
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(pos.x, pos.y, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.setLineDash([5, 4]);
+    ctx.lineDashOffset = -t * 12;
+    ctx.strokeStyle = "rgba(165,243,252,0.85)";
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.font = "900 7px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillStyle = "rgba(207,250,254,0.9)";
+    ctx.fillText("마력 샘", pos.x, pos.y - r - 3);
+  }
+  for (const v of g.vents) {
+    const k = 0.5 + 0.5 * Math.sin(t * 3 + v.x);
+    const grad = ctx.createRadialGradient(v.x, v.y, 1, v.x, v.y, 22);
+    grad.addColorStop(0, `rgba(253,186,116,${0.7 + 0.3 * k})`);
+    grad.addColorStop(0.5, "rgba(234,88,12,0.35)");
+    grad.addColorStop(1, "rgba(124,45,18,0)");
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(v.x, v.y, 22, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(251,146,60,0.9)";
+    ctx.lineWidth = 1.2;
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + 0.4;
+      line(ctx, v, { x: v.x + Math.cos(a) * 10, y: v.y + Math.sin(a) * 5 });
+    }
+  }
+  ctx.restore();
+}
+
+function drawGimmickStrikes(ctx: CanvasRenderingContext2D, s: BattleState, t: number) {
+  const g = s.gimmick;
+  if (!g || !g.strikes.length) return;
+  ctx.save();
+  for (const st of g.strikes) {
+    const span = Math.max(0.01, st.at - st.t0);
+    const k = Math.min(1, Math.max(0, (t - st.t0) / span));
+    const col = st.kind === "LAVA" ? "251,146,60" : "214,211,209";
+    ctx.fillStyle = `rgba(${col},${0.12 + 0.22 * k})`;
+    ctx.beginPath();
+    ctx.arc(st.pos.x, st.pos.y, st.r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = `rgba(${st.kind === "LAVA" ? "254,215,170" : "248,113,113"},${0.6 + 0.4 * Math.sin(t * 18)})`;
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([4, 3]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.arc(st.pos.x, st.pos.y, st.r * k, 0, Math.PI * 2);
+    ctx.stroke();
+    if (st.kind === "ROCK") {
+      // 떨어지는 바위 그림자
+      const y = st.pos.y - 120 * (1 - k);
+      ctx.fillStyle = "#78716c";
+      ctx.beginPath();
+      ctx.arc(st.pos.x, y, 4 + 5 * k, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+function drawLordRally(ctx: CanvasRenderingContext2D, s: BattleState, t: number) {
+  const lord = s.lord;
+  if (!lord) return;
+  const u = lord.unitId !== null ? s.units.find((x) => x.id === lord.unitId && x.alive) : undefined;
+  ctx.save();
+  // 이동 경로
+  if (u && lord.path.length) {
+    ctx.setLineDash([3, 4]);
+    ctx.lineDashOffset = -t * 20;
+    ctx.strokeStyle = "rgba(250,204,21,0.6)";
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(u.pos.x, u.pos.y);
+    for (const p of lord.path) ctx.lineTo(p.x, p.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  // 집결 깃발
+  const r = lord.rally;
+  const far = !u || Math.hypot(u.pos.x - r.x, u.pos.y - r.y) > 14;
+  if (far || lord.path.length) {
+    ctx.fillStyle = "rgba(0,0,0,0.35)";
+    ctx.beginPath();
+    ctx.ellipse(r.x, r.y, 6, 2.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#a16207";
+    ctx.lineWidth = 1.4;
+    line(ctx, r, { x: r.x, y: r.y - 18 });
+    const wave = Math.sin(t * 6) * 1.5;
+    ctx.fillStyle = "#facc15";
+    ctx.beginPath();
+    ctx.moveTo(r.x, r.y - 18);
+    ctx.quadraticCurveTo(r.x + 6, r.y - 17 + wave, r.x + 11, r.y - 15);
+    ctx.lineTo(r.x, r.y - 11);
+    ctx.closePath();
+    ctx.fill();
+  }
+  // 부활 대기: 코어 앞 카운트다운
+  if (!u && lord.respawnAt !== null) {
+    const sp = lord.spawnPoint;
+    ctx.font = "900 9px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = "#000";
+    ctx.fillStyle = "#fde047";
+    const txt = `부활 ${Math.max(0, Math.ceil(lord.respawnAt - s.time))}`;
+    ctx.strokeText(txt, sp.x, sp.y - 6);
+    ctx.fillText(txt, sp.x, sp.y - 6);
+  }
+  ctx.restore();
+}
+
+/** 군주 금색 발밑 링 + 이름표 */
+function drawLordMark(ctx: CanvasRenderingContext2D, u: BattleUnit, t: number, under: boolean) {
+  const r = u.radii.footprint * u.spriteScale * UNIT_VIS;
+  const y0 = u.pos.y - (u.air ? AIR_LIFT : 0);
+  ctx.save();
+  if (under) {
+    ctx.strokeStyle = `rgba(250,204,21,${0.75 + 0.25 * Math.sin(t * 4)})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(u.pos.x, u.pos.y + r * 0.35, r * 0.95, r * 0.42, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = "rgba(250,204,21,0.14)";
+    ctx.fill();
+  } else {
+    ctx.font = "900 7.5px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.lineWidth = 2.4;
+    ctx.strokeStyle = "rgba(0,0,0,0.9)";
+    ctx.fillStyle = "#fde68a";
+    const ty = y0 - r - 14;
+    ctx.strokeText(`♛ ${u.name}`, u.pos.x, ty);
+    ctx.fillText(`♛ ${u.name}`, u.pos.x, ty);
+  }
+  ctx.restore();
+}
+
+/** 비네트 + 어둠 기믹 조명 (군주 · 코어 주변만 밝다) */
+let darkCanvas: HTMLCanvasElement | null = null;
+function drawLighting(ctx: CanvasRenderingContext2D, s: BattleState) {
+  const { width: W, height: H } = s.map;
+  ctx.save();
+  const vg = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.max(W, H) * 0.62);
+  vg.addColorStop(0, "rgba(0,0,0,0)");
+  vg.addColorStop(1, "rgba(0,0,0,0.42)");
+  ctx.fillStyle = vg;
+  ctx.fillRect(-60, -60, W + 120, H + 120);
+  ctx.restore();
+  if (s.gimmick?.kind !== "DARK" || typeof document === "undefined") return;
+  const scale = 0.5;
+  if (!darkCanvas) darkCanvas = document.createElement("canvas");
+  const cw = Math.ceil(W * scale);
+  const ch = Math.ceil(H * scale);
+  if (darkCanvas.width !== cw || darkCanvas.height !== ch) {
+    darkCanvas.width = cw;
+    darkCanvas.height = ch;
+  }
+  const d = darkCanvas.getContext("2d");
+  if (!d) return;
+  d.setTransform(1, 0, 0, 1, 0, 0);
+  d.globalCompositeOperation = "source-over";
+  d.clearRect(0, 0, cw, ch);
+  d.fillStyle = "rgba(4,3,10,0.66)";
+  d.fillRect(0, 0, cw, ch);
+  d.globalCompositeOperation = "destination-out";
+  const lights: { p: Vec2; r: number }[] = [{ p: s.map.corePoint, r: 110 }];
+  const lordU = s.lord?.unitId != null ? s.units.find((u) => u.id === s.lord!.unitId && u.alive) : undefined;
+  if (lordU) lights.push({ p: lordU.pos, r: 130 });
+  for (const l of lights) {
+    const x = l.p.x * scale;
+    const y = l.p.y * scale;
+    const r = l.r * scale;
+    const g = d.createRadialGradient(x, y, r * 0.25, x, y, r);
+    g.addColorStop(0, "rgba(0,0,0,1)");
+    g.addColorStop(1, "rgba(0,0,0,0)");
+    d.fillStyle = g;
+    d.beginPath();
+    d.arc(x, y, r, 0, Math.PI * 2);
+    d.fill();
+  }
+  ctx.drawImage(darkCanvas, 0, 0, W, H);
 }
 
 /** 매복 함정: 작동 대기 카운트다운 링 / 발동 지연 표시 / 함정 감지(!) */
@@ -273,6 +485,15 @@ function drawUnit(ctx: CanvasRenderingContext2D, u: BattleUnit, t: number) {
     ctx.fill();
     ctx.restore();
   }
+  const lord = u.kind === "BOSS";
+  if (lord) drawLordMark(ctx, u, t, true);
+  const vis = visOf(u);
+  ctx.save();
+  if (vis !== 1) {
+    ctx.translate(pos.x, pos.y);
+    ctx.scale(vis, vis);
+    ctx.translate(-pos.x, -pos.y);
+  }
   drawEntity(ctx, spec, { position: pos, rotation: turret || hidden ? u.rotation : 0, mode }, {
     t,
     alpha: hidden ? 0.42 : u.kind === "SUMMON" ? 0.85 : 1,
@@ -281,20 +502,22 @@ function drawUnit(ctx: CanvasRenderingContext2D, u: BattleUnit, t: number) {
     flip: !turret && facesLeft(u),
     aim: turret ? u.facing : undefined,
   });
+  ctx.restore();
+  if (lord) drawLordMark(ctx, u, t, false);
   // 불사 오라
   if (u.undyingUntil > t) {
     ctx.save();
     ctx.strokeStyle = `rgba(253,230,138,${0.6 + 0.4 * Math.sin(t * 14)})`;
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.arc(pos.x, pos.y - (u.air ? AIR_LIFT : 0), u.radii.footprint * u.spriteScale + 5, 0, Math.PI * 2);
+    ctx.arc(pos.x, pos.y - (u.air ? AIR_LIFT : 0), u.radii.footprint * u.spriteScale * vis + 5, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
   }
 }
 
 function drawAdventurer(ctx: CanvasRenderingContext2D, u: BattleUnit, t: number) {
-  const r = u.radii.footprint * u.spriteScale;
+  const r = u.radii.footprint * u.spriteScale * UNIT_VIS;
   const id = u.defId as AdventurerId;
   const moving = u.pos.x !== u.prevPos.x || u.pos.y !== u.prevPos.y;
   const bob = moving ? Math.abs(Math.sin(t * 9 + u.id)) * -1.4 : 0;
@@ -482,8 +705,8 @@ function drawBars(ctx: CanvasRenderingContext2D, u: BattleUnit) {
   const isTurret = u.kind === "TURRET";
   const hasStatus = u.statuses.length > 0;
   // 아군 유닛은 피해를 입었거나 상태이상이 있을 때만, 모험가·터렛은 항상 표시
-  if (u.side === "ALLY" && !isTurret && u.hp >= u.maxHp && u.shield <= 0 && !hasStatus) return;
-  const r = u.radii.footprint * u.spriteScale;
+  if (u.side === "ALLY" && !isTurret && u.kind !== "BOSS" && u.hp >= u.maxHp && u.shield <= 0 && !hasStatus) return;
+  const r = u.radii.footprint * u.spriteScale * visOf(u);
   const w = Math.max(14, Math.min(40, r * 2));
   const x = u.pos.x - w / 2;
   const y = u.pos.y - leapLift(u) - (u.air ? AIR_LIFT : 0) - r - (u.isBoss ? 11 : 6);
