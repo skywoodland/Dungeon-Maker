@@ -103,13 +103,17 @@ function IosInstallGuide() {
 export function TitleScene() {
   const hasSave = useGameStore((s) => s.hasProgress());
   const changeScene = useGameStore((s) => s.changeScene);
-  const requestNewGame = useGameStore((s) => s.requestNewGame);
-  const confirming = useGameStore((s) => s.confirmingNewGame);
-  const confirmNewGame = useGameStore((s) => s.confirmNewGame);
-  const cancelNewGame = useGameStore((s) => s.cancelNewGame);
+  const resetSave = useGameStore((s) => s.resetSave);
+  const [confirming, setConfirming] = useState(false);
+  const cancelNewGame = () => setConfirming(false);
+  const confirmNewGame = () => {
+    resetSave();
+    setConfirming(false);
+  };
 
   const onNewGame = () => {
-    if (requestNewGame()) changeScene("STAGE_SELECT");
+    if (hasSave) setConfirming(true);
+    else changeScene("WORLD");
   };
 
   return (
@@ -130,7 +134,7 @@ export function TitleScene() {
       <div className="relative mt-auto mb-[34px] flex w-[248px] flex-col gap-2.5">
         {hasSave ? (
           <>
-            <GameButton variant="primary" className="h-[52px] w-full text-[17px] animate-pulse-glow" onClick={() => changeScene("STAGE_SELECT")}>
+            <GameButton variant="primary" className="h-[52px] w-full text-[17px] animate-pulse-glow" onClick={() => changeScene("WORLD")}>
               <Play className="size-4 fill-current" /> 이어하기
             </GameButton>
             <GameButton className="h-[52px] w-full text-[17px]" onClick={onNewGame}>
@@ -151,7 +155,7 @@ export function TitleScene() {
         <p className="text-center text-[10px] text-ash/70">{hasSave ? "저장된 던전이 있습니다" : "저장된 던전이 없습니다"}</p>
       </div>
 
-      <p className="absolute right-3 bottom-2 font-mono text-[9.5px] tracking-widest text-ash/40">v2.1 · LANDSCAPE 16:9</p>
+      <p className="absolute right-3 bottom-2 font-mono text-[9.5px] tracking-widest text-ash/40">v4.0 · LANDSCAPE 16:9</p>
 
       <IosInstallGuide />
 
@@ -170,7 +174,7 @@ export function TitleScene() {
                 className="h-10 flex-1 text-sm"
                 onClick={() => {
                   confirmNewGame();
-                  changeScene("STAGE_SELECT");
+                  changeScene("WORLD");
                 }}
               >
                 새로 시작

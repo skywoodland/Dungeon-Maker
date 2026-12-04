@@ -1,10 +1,10 @@
 "use client";
 
 /**
- * 가이드 카드 (SPEC_V3 §2.4) — 처음 마주치는 기능 · 상황을 한 장으로 설명한다.
+ * 가이드 카드 (SPEC_V4 §2.4) — 처음 마주치는 기능 · 상황을 한 장으로 설명한다.
  * 카드가 떠 있는 동안 전투는 멈춰 있고, [확인]을 눌러야 닫힌다 (바깥 탭으로 닫히지 않음).
  */
-import { BookOpen, Hand } from "lucide-react";
+import { BookOpen } from "lucide-react";
 
 import { ALL_GUIDE_IDS, guideById, type GuideDef } from "@/data/guides";
 import { useGameStore } from "@/store/useGameStore";
@@ -28,11 +28,6 @@ export function GuideCard({ guide, onClose, onSkipAll, battle = false }: { guide
             </li>
           ))}
         </ul>
-        {guide.action ? (
-          <p className="mt-2 flex items-center gap-1.5 rounded-md border border-amber-400/50 bg-amber-950/50 px-2 py-1 text-[11px] font-bold text-amber-100">
-            <Hand className="size-3.5 shrink-0 text-amber-300" /> 직접 해 보세요 — 해 볼 때까지 시간이 멈춰 있어요
-          </p>
-        ) : null}
         <div className="mt-3 flex items-center gap-2">
           {onSkipAll ? (
             <button type="button" onClick={onSkipAll} className="text-[10px] font-bold text-stone-500 underline underline-offset-2 active:text-stone-300">
@@ -40,7 +35,7 @@ export function GuideCard({ guide, onClose, onSkipAll, battle = false }: { guide
             </button>
           ) : null}
           <GameButton variant="primary" className="ml-auto h-9 min-w-[96px] text-[12.5px]" onClick={onClose}>
-            {guide.action ? "해 보기" : "확인"}
+            확인
           </GameButton>
         </div>
       </div>

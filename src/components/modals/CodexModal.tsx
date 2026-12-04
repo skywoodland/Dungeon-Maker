@@ -3,63 +3,32 @@
 import { BookOpen } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
-import {
-  ADVENTURERS,
-  ADVENTURER_IDS,
-  ALLY_BOSSES,
-  ALLY_BOSS_IDS,
-  MONSTERS,
-  MONSTER_IDS,
-  TRAPS,
-  TRAP_IDS,
-  monsterStatsAt,
-  shownSec,
-  trapStatsAt,
-} from "@/data/balance";
-import { SKILLS } from "@/data/skills";
+import { ENEMIES, ENEMY_IDS, LORDS, LORD_IDS, MONSTERS, MONSTER_IDS, SKILLS, TRAPS, TRAP_IDS } from "@/data/balance";
 import { useGameStore } from "@/store/useGameStore";
-import type { TrapCategory, UnitTier } from "@/types/game";
 
-import { ADVENTURER_ICON, ALLY_BOSS_ICON, MONSTER_ICON, TRAP_ICON, Token } from "../ui/EntityIcon";
-import { Segmented, TIER_LABEL, TIER_STYLE, cx } from "../ui/GameUI";
-import { TRAP_CATEGORY_LABEL, ZONE_LABEL, radiiText, stageLabel, unlockText } from "../ui/labels";
+import { Segmented, cx } from "../ui/GameUI";
+import { ENEMY_CLASS_LABEL, ROLE_LABEL, TRAP_KIND_LABEL, ZONE_LABEL, stageLabelS } from "../ui/labels";
+import { SpriteToken } from "../ui/SpriteToken";
 import { ModalFrame } from "./ModalFrame";
 
-type Tab = "UNIT" | "TRAP" | "ADVENTURER";
+type Tab = "MONSTER" | "TRAP" | "LORD" | "ENEMY";
 
 function Chip({ children, className }: { children: ReactNode; className?: string }) {
   return <span className={cx("rounded px-1.5 py-px text-[9.5px] font-bold", className ?? "bg-stone-800 text-ash")}>{children}</span>;
 }
 
-function Entry({
-  token,
-  name,
-  chips,
-  stats,
-  radii,
-  desc,
-  extra,
-  dim,
-}: {
-  token: ReactNode;
-  name: string;
-  chips: ReactNode;
-  stats: string;
-  radii: string;
-  desc: string;
-  extra?: ReactNode;
-  dim?: boolean;
-}) {
+function Entry({ sprite, name, chips, stats, desc, extra, dim }: { sprite: string; name: string; chips: ReactNode; stats: string; desc: string; extra?: ReactNode; dim?: boolean }) {
   return (
     <div className={cx("flex gap-2.5 rounded-lg border border-stone-800 bg-black/35 p-2", dim && "opacity-55")}>
-      {token}
+      <div className="flex size-12 shrink-0 items-center justify-center rounded-lg border border-stone-700 bg-stone-950">
+        <SpriteToken id={sprite} size={44} animate={false} />
+      </div>
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-1">
           <span className="mr-0.5 text-[13px] font-extrabold text-bone">{name}</span>
           {chips}
         </div>
         <p className="mt-0.5 font-mono text-[10px] text-amber-100/80 tabular-nums">{stats}</p>
-        <p className="font-mono text-[10px] text-ash">R {radii}</p>
         <p className="mt-0.5 text-[10.5px] leading-snug text-bone/70">{desc}</p>
         {extra}
       </div>
@@ -67,24 +36,27 @@ function Entry({
   );
 }
 
-function SectionTitle({ children }: { children: ReactNode }) {
+function Branches({ a, b }: { a: { name: string; desc: string }; b: { name: string; desc: string } }) {
   return (
-    <div className="flex items-center gap-2 pt-2 pb-1">
-      <span className="h-px flex-1 bg-gradient-to-r from-transparent to-amber-700/60" />
-      <span className="text-[11px] font-extrabold tracking-widest text-amber-200/90">{children}</span>
-      <span className="h-px flex-1 bg-gradient-to-l from-transparent to-amber-700/60" />
+    <div className="mt-1 grid grid-cols-2 gap-1">
+      {[a, b].map((x, i) => (
+        <div key={i} className="rounded border border-violet-800/50 bg-violet-950/30 px-1.5 py-1">
+          <p className="text-[10px] font-extrabold text-violet-200">
+            Ⅳ{i ? "B" : "A"} {x.name}
+          </p>
+          <p className="text-[9.5px] leading-snug text-violet-100/60">{x.desc}</p>
+        </div>
+      ))}
     </div>
   );
 }
 
-const TIERS: UnitTier[] = ["COMMON", "ADVANCED", "RARE", "ELITE"];
-const CATEGORIES: TrapCategory[] = ["TURRET", "AMBUSH", "INSTALL"];
-
 export function CodexModal() {
   const closeOverlay = useGameStore((s) => s.closeOverlay);
-  const unitLevels = useGameStore((s) => s.unitLevels);
-  const trapLevels = useGameStore((s) => s.trapLevels);
-  const [tab, setTab] = useState<Tab>("UNIT");
+  const unlockedMonsters = useGameStore((s) => s.unlockedMonsters);
+  const unlockedTraps = useGameStore((s) => s.unlockedTraps);
+  const ownedLords = useGameStore((s) => s.ownedLords);
+  const [tab, setTab] = useState<Tab>("MONSTER");
 
   return (
     <ModalFrame title="도감" icon={<BookOpen className="size-4" />} onClose={closeOverlay} className="h-full">
@@ -93,172 +65,113 @@ export function CodexModal() {
           value={tab}
           onChange={setTab}
           options={[
-            { value: "UNIT", label: "유닛" },
+            { value: "MONSTER", label: "몬스터" },
             { value: "TRAP", label: "함정" },
-            { value: "ADVENTURER", label: "모험가" },
+            { value: "LORD", label: "군주" },
+            { value: "ENEMY", label: "모험가" },
           ]}
         />
-        <p className="mt-1.5 text-center text-[10px] text-ash">수치는 Lv.1 기준 · R = 점유-감지-사거리-광역 (px)</p>
+        <p className="mt-1.5 text-center text-[10px] text-ash">수치는 Ⅰ단계 · 1챕터 기준 — 강화는 전투 중 마력으로만</p>
       </div>
 
-      <div className="game-scroll flex-1 px-3 pb-3">
-        {tab === "UNIT" ? (
-          <>
-            {TIERS.map((tier) => (
-              <div key={tier} className="grid grid-cols-2 gap-1.5 [&>:first-child]:col-span-2">
-                <SectionTitle>
-                  <span className={TIER_STYLE[tier].text}>{TIER_LABEL[tier]}</span>{" "}
-                  <span className="font-mono text-ash">
-                    {MONSTER_IDS.filter((id) => MONSTERS[id].tier === tier && unitLevels[id] !== undefined).length}/
-                    {MONSTER_IDS.filter((id) => MONSTERS[id].tier === tier).length}
-                  </span>
-                </SectionTitle>
-                {MONSTER_IDS.filter((id) => MONSTERS[id].tier === tier).map((id) => {
-                  const m = MONSTERS[id];
-                  const st = monsterStatsAt(id, 1);
-                  const owned = unitLevels[id] !== undefined;
-                  return (
-                    <Entry
-                      key={id}
-                      dim={!owned}
-                      token={<Token icon={MONSTER_ICON[id]} tier={tier} locked={!owned} />}
-                      name={m.name}
-                      chips={
-                        <>
-                          <Chip>{ZONE_LABEL[m.zone]}</Chip>
-                          <Chip>{m.role}</Chip>
-                          {owned ? (
-                            <Chip className="bg-emerald-950 text-emerald-200">보유 Lv.{unitLevels[id]}</Chip>
-                          ) : (
-                            <Chip className="bg-red-950 text-red-300">🔒 {unlockText(m.unlock)}</Chip>
-                          )}
-                        </>
-                      }
-                      stats={`HP ${st.hp} · ATK ${st.atk} · ASPD ${m.base.aspd} · 이동 ${m.base.moveSpeed}`}
-                      radii={radiiText(m.radii)}
-                      desc={m.description}
-                      extra={
-                        m.awakening ? (
-                          <p className="mt-1 rounded bg-amber-950/60 px-1.5 py-0.5 text-[10px] text-amber-200">
-                            ✦ Lv.{m.awakening.level} 각성: {m.awakening.description}
-                          </p>
-                        ) : null
-                      }
-                    />
-                  );
-                })}
-              </div>
-            ))}
-            <div className="grid grid-cols-2 gap-1.5 [&>:first-child]:col-span-2">
-              <SectionTitle>
-                <span className="text-fuchsia-300">던전 군주 · 탭으로 이동 지휘 · 스킬 2개</span>
-              </SectionTitle>
-              {ALLY_BOSS_IDS.map((id) => {
-                const b = ALLY_BOSSES[id];
-                return (
-                  <Entry
-                    key={id}
-                    token={<Token icon={ALLY_BOSS_ICON[id]} tone="boss" />}
-                    name={b.name}
-                    chips={
-                      <>
-                        <Chip className="bg-fuchsia-950 text-fuchsia-200">군주</Chip>
-                        <Chip>{b.flying ? "공중" : "지상"}</Chip>
-                        <Chip>{b.skills.map((k) => SKILLS[k.id].name).join(" · ")}</Chip>
-                      </>
-                    }
-                    stats={`HP ${b.base.hp} · ATK ${b.base.atk} · ASPD ${b.base.aspd} · 이동 ${b.base.moveSpeed}`}
-                    radii={radiiText(b.radii)}
-                    desc={`${b.description} · 스킬: ${b.skills.map((k) => `${SKILLS[k.id].name}(${Math.round(shownSec(k.cooldownSec))}초)`).join(", ")}`}
-                  />
-                );
-              })}
-            </div>
-          </>
-        ) : null}
-
-        {tab === "TRAP"
-          ? CATEGORIES.map((cat) => (
-              <div key={cat} className="grid grid-cols-2 gap-1.5 [&>:first-child]:col-span-2">
-                <SectionTitle>
-                  {TRAP_CATEGORY_LABEL[cat]}{" "}
-                  <span className="font-mono text-ash">
-                    {TRAP_IDS.filter((id) => TRAPS[id].category === cat && trapLevels[id] !== undefined).length}/
-                    {TRAP_IDS.filter((id) => TRAPS[id].category === cat).length}
-                  </span>
-                </SectionTitle>
-                {TRAP_IDS.filter((id) => TRAPS[id].category === cat).map((id) => {
-                  const t = TRAPS[id];
-                  const st = trapStatsAt(id, 1);
-                  const owned = trapLevels[id] !== undefined;
-                  const r = t.radii;
-                  const parts = [`fp${r.footprint}`];
-                  if (r.attack) parts.push(`atk${r.attack}`);
-                  if (r.trigger) parts.push(`trig${r.trigger}`);
-                  if (r.aoe) parts.push(`aoe${r.aoe}`);
-                  const statParts = [];
-                  if (st.hp) statParts.push(`HP ${st.hp}`);
-                  statParts.push(id === "poison-gas" ? `ATK ${st.atk}/s x 5초` : `ATK ${st.atk}`);
-                  if (st.aspd) statParts.push(`AS ${st.aspd}`);
-                  return (
-                    <Entry
-                      key={id}
-                      dim={!owned}
-                      token={<Token icon={TRAP_ICON[id]} tone="trap" locked={!owned} />}
-                      name={t.name}
-                      chips={
-                        <>
-                          <Chip>{ZONE_LABEL[t.zone]}</Chip>
-                          {t.canHitAir ? <Chip>대공</Chip> : null}
-                          {owned ? (
-                            <Chip className="bg-emerald-950 text-emerald-200">보유 Lv.{trapLevels[id]}</Chip>
-                          ) : (
-                            <Chip className="bg-red-950 text-red-300">🔒 {unlockText(t.unlock)}</Chip>
-                          )}
-                        </>
-                      }
-                      stats={statParts.join(" · ")}
-                      radii={parts.join(" · ")}
-                      desc={t.description}
-                    />
-                  );
-                })}
-              </div>
-            ))
+      <div className="game-scroll grid flex-1 grid-cols-2 content-start gap-1.5 px-3 pt-2 pb-3">
+        {tab === "MONSTER"
+          ? MONSTER_IDS.map((id) => {
+              const m = MONSTERS[id];
+              return (
+                <Entry
+                  key={id}
+                  sprite={m.sprites[0]}
+                  name={m.name}
+                  dim={!unlockedMonsters.includes(id)}
+                  chips={
+                    <>
+                      <Chip className="bg-emerald-950 text-emerald-200">{ROLE_LABEL[m.role]}</Chip>
+                      <Chip>{ZONE_LABEL[m.zone]}</Chip>
+                      <Chip className="bg-violet-950 text-violet-200">◆{m.cost}</Chip>
+                    </>
+                  }
+                  stats={`HP ${m.hp} · ATK ${m.atk} · 공속 ${m.aspd}${m.block ? ` · 저지 ${m.block}` : ""}${m.range ? ` · 사거리 ${m.range}` : ""} · 지휘 ${m.command}`}
+                  desc={m.description}
+                  extra={<Branches a={m.branches.A} b={m.branches.B} />}
+                />
+              );
+            })
           : null}
-
-        {tab === "ADVENTURER" ? (
-          <>
-            {(["BASIC", "HERO"] as const).map((cls) => (
-              <div key={cls} className="grid grid-cols-2 gap-1.5 [&>:first-child]:col-span-2">
-                <SectionTitle>{cls === "BASIC" ? "기본 직업" : "영웅 · X-10 보스 데뷔"}</SectionTitle>
-                {ADVENTURER_IDS.filter((id) => ADVENTURERS[id].class === cls).map((id) => {
-                  const a = ADVENTURERS[id];
-                  return (
-                    <Entry
-                      key={id}
-                      token={<Token icon={ADVENTURER_ICON[id]} tone={cls === "HERO" ? "hero" : "enemy"} />}
-                      name={a.name}
-                      chips={
-                        <>
-                          <Chip className="bg-red-950/80 text-red-200">
-                            {a.debutStage ? `데뷔 ${stageLabel("NORMAL", a.debutStage)}` : `${a.firstStage}층부터`}
-                          </Chip>
-                          {a.canHitAir ? <Chip>대공</Chip> : null}
-                          {a.isHealer ? <Chip>힐러</Chip> : null}
-                        </>
-                      }
-                      stats={`HP ${a.base.hp} · ATK ${a.base.atk} · ASPD ${a.base.aspd} · 이동 ${a.base.moveSpeed}`}
-                      radii={radiiText(a.radii)}
-                      desc={a.description}
-                    />
-                  );
-                })}
-              </div>
-            ))}
-            <p className="pt-2 text-center text-[10px] text-ash">일반 S층 적 배율 1.09^(S-1) (5장 완만) · 8층 보스 HP x1.6 · 영웅 난이도 x2.1</p>
-          </>
-        ) : null}
+        {tab === "TRAP"
+          ? TRAP_IDS.map((id) => {
+              const t = TRAPS[id];
+              return (
+                <Entry
+                  key={id}
+                  sprite={id}
+                  name={t.name}
+                  dim={!unlockedTraps.includes(id)}
+                  chips={
+                    <>
+                      <Chip className="bg-amber-950 text-amber-200">{TRAP_KIND_LABEL[t.kind]}</Chip>
+                      <Chip>{ZONE_LABEL[t.zone]}</Chip>
+                      <Chip className="bg-violet-950 text-violet-200">◆{t.cost}</Chip>
+                    </>
+                  }
+                  stats={`${t.hp ? `HP ${t.hp} · ` : ""}ATK ${t.atk}${t.range ? ` · 사거리 ${t.range}` : ""}${t.aoe ? ` · 광역 ${t.aoe}` : ""}${t.period ? ` · 주기 ${t.period}s` : ""}`}
+                  desc={t.description}
+                  extra={<Branches a={t.branches.A} b={t.branches.B} />}
+                />
+              );
+            })
+          : null}
+        {tab === "LORD"
+          ? LORD_IDS.map((id) => {
+              const l = LORDS[id];
+              return (
+                <Entry
+                  key={id}
+                  sprite={id}
+                  name={l.name}
+                  dim={!ownedLords.includes(id)}
+                  chips={
+                    <>
+                      {l.flying ? <Chip className="bg-sky-950 text-sky-200">비행</Chip> : null}
+                      <Chip className="bg-amber-950 text-amber-200">{l.price ? `${l.price.toLocaleString()} G` : "기본"}</Chip>
+                    </>
+                  }
+                  stats={`HP ${l.hp} · ATK ${l.atk} · 이동 ${l.move}${l.block ? ` · 저지 ${l.block}` : ""}`}
+                  desc={l.description}
+                  extra={
+                    <div className="mt-1 space-y-0.5">
+                      {l.skills.map((s) => (
+                        <p key={s.id} className="text-[9.5px] leading-snug text-sky-100/70">
+                          <span className="font-extrabold text-sky-200">{SKILLS[s.id].name}</span> ({s.cd}초) — {SKILLS[s.id].desc}
+                        </p>
+                      ))}
+                    </div>
+                  }
+                />
+              );
+            })
+          : null}
+        {tab === "ENEMY"
+          ? ENEMY_IDS.map((id) => {
+              const e = ENEMIES[id];
+              return (
+                <Entry
+                  key={id}
+                  sprite={e.sprite}
+                  name={e.name}
+                  chips={
+                    <>
+                      <Chip className={e.cls === "BOSS" ? "bg-red-950 text-red-200" : e.cls === "HERO" ? "bg-amber-950 text-amber-200" : undefined}>{ENEMY_CLASS_LABEL[e.cls]}</Chip>
+                      {e.flying ? <Chip className="bg-sky-950 text-sky-200">비행</Chip> : null}
+                      <Chip>{stageLabelS(e.firstStage)}~</Chip>
+                    </>
+                  }
+                  stats={`HP ${e.hp} · ATK ${e.atk} · 이동 ${e.move}${e.armor ? ` · 방어 ${Math.round(e.armor * 100)}%` : ""}${e.magicResist ? ` · 마저 ${Math.round(e.magicResist * 100)}%` : ""} · 생명 ${e.lives}`}
+                  desc={e.description}
+                />
+              );
+            })
+          : null}
       </div>
     </ModalFrame>
   );
