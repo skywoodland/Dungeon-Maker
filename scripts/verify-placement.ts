@@ -50,8 +50,18 @@ for (const id of MAP_IDS) {
   const near = { x: placed[0].position.x + 10, y: placed[0].position.y };
   const c1 = previewPlacement(map, goblin, near, placed);
   const c2 = previewPlacement(map, bat, near, placed);
-  if (c1.valid && c1.conflicts.length === 0 && Math.hypot(c1.position.x - placed[0].position.x, c1.position.y - placed[0].position.y) < 24)
-    fail(`${id} ground overlap not detected`);
+  // 겹치게 놓으면 가장 가까운 빈자리로 자동 보정 (겹치지 않으면서 멀리 튀지 않아야 함)
+  const gap = Math.hypot(c1.position.x - placed[0].position.x, c1.position.y - placed[0].position.y);
+  if (!c1.valid || !c1.adjusted) fail(`${id} ground overlap should auto-adjust (${c1.reason})`);
+  else if (gap < goblin.footprint * 2 - 0.05) fail(`${id} auto-adjusted spot still overlaps (${gap.toFixed(1)})`);
+  else if (gap > goblin.footprint * 2 + 16) fail(`${id} auto-adjusted spot too far (${gap.toFixed(1)})`);
+  // 빽빽하게 채워도 미리보기 계산이 드래그 프레임을 막지 않아야 함
+  const crowd: Placement[] = [];
+  for (const wp of map.waypoints[map.spawnPoints[0].id].slice(2, 8)) crowd.push({ uid: `c${crowd.length}`, ref: goblin.ref, position: wp, rotation: 0, mode: "FLOOR" });
+  const t0 = performance.now();
+  for (let i = 0; i < 20; i++) previewPlacement(map, goblin, crowd[2].position, crowd);
+  const per = (performance.now() - t0) / 20;
+  if (per > 12) fail(`${id} overlap auto-adjust too slow (${per.toFixed(1)}ms)`);
   if (!c2.valid) fail(`${id} air over ground should be allowed`);
   console.log(
     `${id}: WALL_SPAN ${((spanOk / spanTotal) * 100).toFixed(1)}% connected · turret WALL/FLOOR ${modes.WALL}/${modes.FLOOR} · walls ${map.wallSegments.length}`,

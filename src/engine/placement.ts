@@ -215,6 +215,8 @@ export interface PlacementPreview {
   wall?: WallSegment;
   /** 겹친 개체 uid */
   conflicts: string[];
+  /** 겹쳐서 가장 가까운 빈자리로 자동 보정됨 */
+  adjusted?: boolean;
 }
 
 /* ------------------------------------------------------------------ */
@@ -365,12 +367,7 @@ export function shapeGap(s1: CollisionShape, s2: CollisionShape): number {
  * 드롭 지점(desired, 고스트 위치) → 구역 해석 + 레이어 충돌 검사.
  * @param others 이미 배치된 개체 (이동 중인 개체는 호출부에서 제외)
  */
-export function previewPlacement(
-  map: MapDef,
-  spec: PlaceableSpec,
-  desired: Vec2,
-  others: readonly Placement[],
-): PlacementPreview {
+function evaluatePlacement(map: MapDef, spec: PlaceableSpec, desired: Vec2, others: readonly Placement[]): PlacementPreview {
   const z = resolveZone(map, spec, desired);
   const shape = collisionShape(spec, z);
   const conflicts: string[] = [];
@@ -386,6 +383,50 @@ export function previewPlacement(
     if (coreGap < 0) reason = "CORE";
   }
   return { ...z, reason, conflicts, valid: !reason };
+}
+
+/** 겹침 자동 보정 탐색 — 원하는 지점 둘레를 STEP 간격 동심원으로 넓혀 가며 빈자리를 찾는다 */
+const NUDGE_STEP = 6;
+const NUDGE_MAX_RADIUS = 96;
+
+/**
+ * 드롭 지점(desired, 고스트 위치) → 구역 해석 + 레이어 충돌 검사.
+ * 같은 레이어 개체와 겹치면(OVERLAP) 가장 가까운 빈자리로 자동 보정한다 (adjusted: true).
+ * @param others 이미 배치된 개체 (이동 중인 개체는 호출부에서 제외)
+ */
+export function previewPlacement(
+  map: MapDef,
+  spec: PlaceableSpec,
+  desired: Vec2,
+  others: readonly Placement[],
+): PlacementPreview {
+  const base = evaluatePlacement(map, spec, desired, others);
+  if (base.reason !== "OVERLAP") return base;
+  // 다른 레이어는 충돌하지 않으므로 탐색 전에 걸러 둔다
+  others = others.filter((o) => specOf(o.ref).layer === spec.layer);
+
+  let best: PlacementPreview | null = null;
+  let bestD = Infinity;
+  let foundRing = -1;
+  for (let ring = 1; ring * NUDGE_STEP <= NUDGE_MAX_RADIUS; ring++) {
+    // 처음 찾은 고리 + 바로 바깥 고리까지 비교해 실제로 가장 가까운 자리를 고른다
+    if (foundRing >= 0 && ring > foundRing + 1) break;
+    const rad = ring * NUDGE_STEP;
+    const n = Math.min(32, Math.max(8, Math.round((2 * Math.PI * rad) / NUDGE_STEP)));
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * Math.PI * 2;
+      const cand = evaluatePlacement(map, spec, { x: desired.x + Math.cos(a) * rad, y: desired.y + Math.sin(a) * rad }, others);
+      if (!cand.valid) continue;
+      const d = distance(cand.position, base.position);
+      if (d < bestD) {
+        bestD = d;
+        best = cand;
+      }
+    }
+    if (best && foundRing < 0) foundRing = ring;
+  }
+  if (!best) return base;
+  return { ...best, adjusted: true, conflicts: [] };
 }
 
 /* ------------------------------------------------------------------ */

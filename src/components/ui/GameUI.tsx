@@ -6,7 +6,16 @@
  */
 
 import { BookOpen, ChevronLeft, Coins, Gem, Maximize, Minimize, Settings } from "lucide-react";
-import { useCallback, useRef, useState, useSyncExternalStore, type ButtonHTMLAttributes, type ReactNode } from "react";
+import {
+  useCallback,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ButtonHTMLAttributes,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
 
 import { canFullscreen, isFullscreen, isStandalone, subscribeFullscreen, toggleFullscreen } from "@/engine/pwa";
 import { playSfx } from "@/engine/sound";
@@ -86,6 +95,76 @@ export function tapFeedback() {
   playSfx("CLICK");
 }
 
+/* ------------------------------------------------------------------ */
+/* 탭 판정 — click 이 사라져도 손을 떼는 순간 동작                          */
+/* ------------------------------------------------------------------ */
+
+/** 손을 뗄 때 버튼 밖으로 이만큼(px)까지 벗어나도 탭으로 인정 */
+const TAP_SLOP_PX = 18;
+/** pointerup 으로 동작한 직후 뒤따르는 click 을 버리는 시간 */
+const GHOST_CLICK_MS = 450;
+
+let ghostClickUntil = 0;
+let ghostGuardInstalled = false;
+
+/** pointerup 으로 이미 처리한 탭의 뒤늦은 click 이 (바뀐 화면의) 다른 버튼을 누르지 않게 버린다 */
+function swallowGhostClick() {
+  ghostClickUntil = performance.now() + GHOST_CLICK_MS;
+  if (ghostGuardInstalled || typeof document === "undefined") return;
+  ghostGuardInstalled = true;
+  document.addEventListener(
+    "click",
+    (e) => {
+      if (performance.now() > ghostClickUntil || e.detail === 0) return; // detail 0 = 키보드(Enter/Space)
+      ghostClickUntil = 0;
+      e.preventDefault();
+      e.stopPropagation();
+    },
+    true,
+  );
+}
+
+/**
+ * 모바일에서 손가락이 살짝 흔들리거나 페이지의 touchmove 차단 때문에 click 이 발생하지 않는 경우가 있다.
+ * 누른 버튼 위(+여백)에서 손을 떼면 그 즉시 onClick 을 실행하고, 뒤따르는 click 은 버린다.
+ * 스크롤 등으로 pointercancel 이 오면 탭으로 치지 않는다. 키보드 click 은 그대로 동작.
+ */
+function useTapHandlers(
+  onClick: ((e: ReactMouseEvent<HTMLButtonElement>) => void) | undefined,
+  disabled: boolean | undefined,
+  handlers: {
+    onPointerUp?: (e: ReactPointerEvent<HTMLButtonElement>) => void;
+    onPointerCancel?: (e: ReactPointerEvent<HTMLButtonElement>) => void;
+  },
+) {
+  const pressRef = useRef<number | null>(null);
+  return {
+    onPointerDownTap: (e: ReactPointerEvent<HTMLButtonElement>) => {
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      pressRef.current = e.pointerId;
+    },
+    onPointerUp: (e: ReactPointerEvent<HTMLButtonElement>) => {
+      handlers.onPointerUp?.(e);
+      const pressed = pressRef.current === e.pointerId;
+      pressRef.current = null;
+      if (!pressed || disabled || !onClick || e.defaultPrevented) return;
+      const r = e.currentTarget.getBoundingClientRect();
+      const inside =
+        e.clientX >= r.left - TAP_SLOP_PX && e.clientX <= r.right + TAP_SLOP_PX && e.clientY >= r.top - TAP_SLOP_PX && e.clientY <= r.bottom + TAP_SLOP_PX;
+      if (!inside) return;
+      swallowGhostClick();
+      onClick(e);
+    },
+    onPointerCancel: (e: ReactPointerEvent<HTMLButtonElement>) => {
+      pressRef.current = null;
+      handlers.onPointerCancel?.(e);
+    },
+    onClick: (e: ReactMouseEvent<HTMLButtonElement>) => {
+      if (!disabled) onClick?.(e);
+    },
+  };
+}
+
 export function GameButton({
   variant = "secondary",
   className,
@@ -93,14 +172,19 @@ export function GameButton({
   disabled,
   silent,
   onPointerDown,
+  onPointerUp,
+  onPointerCancel,
+  onClick,
   ...rest
 }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; silent?: boolean }) {
+  const { onPointerDownTap, ...tap } = useTapHandlers(onClick, disabled, { onPointerUp, onPointerCancel });
   return (
     <button
       type="button"
       disabled={disabled}
       onPointerDown={(e) => {
         if (!silent && !disabled) tapFeedback();
+        onPointerDownTap(e);
         onPointerDown?.(e);
       }}
       className={cx(
@@ -110,6 +194,7 @@ export function GameButton({
         className,
       )}
       {...rest}
+      {...tap}
     >
       {children}
     </button>
@@ -120,15 +205,22 @@ export function IconButton({
   label,
   children,
   className,
+  disabled,
   onPointerDown,
+  onPointerUp,
+  onPointerCancel,
+  onClick,
   ...rest
 }: ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
+  const { onPointerDownTap, ...tap } = useTapHandlers(onClick, disabled, { onPointerUp, onPointerCancel });
   return (
     <button
       type="button"
       aria-label={label}
+      disabled={disabled}
       onPointerDown={(e) => {
-        tapFeedback();
+        if (!disabled) tapFeedback();
+        onPointerDownTap(e);
         onPointerDown?.(e);
       }}
       className={cx(
@@ -136,6 +228,7 @@ export function IconButton({
         className,
       )}
       {...rest}
+      {...tap}
     >
       {children}
     </button>

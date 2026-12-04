@@ -399,7 +399,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
 
   const [selectedUid, setSelectedUid] = useState<string | null>(null);
   const [armed, setArmed] = useState<Armed | null>(null);
-  const [dragUi, setDragUi] = useState<{ name: string; overMap: boolean; valid: boolean | null } | null>(null);
+  const [dragUi, setDragUi] = useState<{ name: string; overMap: boolean; valid: boolean | null; adjusted: boolean } | null>(null);
   const [cam, setCam] = useState<Camera | null>(null);
   /** 확대/이동 상태 (리사이즈 시에도 유지) */
   const viewRef = useRef<CameraView>({ zoom: 1 });
@@ -584,7 +584,10 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
     if (preview && d.preview && d.preview.valid && !preview.valid) buzz(5);
     dragRef.current = { ...d, overMap, ghost, preview };
     const valid = preview ? preview.valid : null;
-    setDragUi((prev) => (prev && prev.overMap === overMap && prev.valid === valid ? prev : { name: d.spec.name, overMap, valid }));
+    const adjusted = !!preview?.adjusted;
+    setDragUi((prev) =>
+      prev && prev.overMap === overMap && prev.valid === valid && prev.adjusted === adjusted ? prev : { name: d.spec.name, overMap, valid, adjusted },
+    );
   };
 
   const endDrag = (cancelled: boolean) => {
@@ -634,6 +637,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
     fxRef.current.push({ kind: "PLACE", pos: visualCenter({ uid, ref: d.spec.ref, ...patch }), t0: t });
     playSfx("PLACE");
     buzz(14);
+    if (pv.adjusted) toast.show("겹치지 않게 가장 가까운 빈자리에 배치했습니다");
   };
 
   /* ---------------- 도크 입력 ---------------- */
@@ -1638,7 +1642,7 @@ export function DungeonStage({ mode = "DEPLOY" }: { mode?: "DEPLOY" | "BATTLE" |
               dragUi.valid ? "border-teal-300/60 bg-teal-950/80 text-teal-100" : "border-red-400/70 bg-red-950/80 text-red-100",
             )}
           >
-            {dragUi.valid ? "설치 가능" : "설치 불가"}
+            {dragUi.valid ? (dragUi.adjusted ? "가까운 빈자리에 설치" : "설치 가능") : "설치 불가"}
           </div>
         ) : null}
 
