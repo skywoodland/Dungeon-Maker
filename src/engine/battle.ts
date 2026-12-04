@@ -24,6 +24,7 @@ import {
   LORD_REGEN_IDLE,
   LORD_RESPAWN_SEC,
   LORD_IV_BLOCK_ADD,
+  LORD_IV_SKILL_MUL,
   LORD_TIER_COST,
   LORD_TIER_STAT,
   MANA_REGEN,
@@ -2597,7 +2598,8 @@ export function castSkill(s: BattleState, slot: 0 | 1, pos: Vec2): CastFail | nu
   const u = lordUnit(s)!;
   const def = LORDS[s.lordId];
   const id = def.skills[slot].id;
-  const power = s.fx.skillPower[slot];
+  // Ⅳ 단계 군주는 스킬 위력 +20% (v5)
+  const power = s.fx.skillPower[slot] * (s.lordTier === 4 ? LORD_IV_SKILL_MUL : 1);
   s.skillCds[slot] = s.skillMax[slot];
   s.stats.skills++;
   sound(s, "SKILL");

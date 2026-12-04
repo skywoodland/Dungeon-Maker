@@ -103,12 +103,12 @@ export const STAGE_TUNE: Record<number, number> = {
   6: 1.05,
   7: 1.5,
   8: 1.05,
-  9: 0.75,
+  9: 0.7,
   10: 0.6,
   11: 0.9,
   12: 0.75,
   13: 0.45,
-  14: 0.45,
+  14: 0.4,
   15: 0.6,
   16: 0.6,
   17: 1.2,
@@ -124,7 +124,7 @@ function budgetBase(S: number): number {
 function waveBudget(S: number, i: number): number {
   let b = budgetBase(S) * (1 + 0.32 * (i - 1));
   if (i === 4 || i === 7) b *= 1.25;
-  if (i === waveCountFor(S)) b *= 1.4;
+  if (i === waveCountFor(S)) b *= S === 1 ? 1.2 : 1.4;
   if (S === 1) b *= 0.85;
   return b;
 }
