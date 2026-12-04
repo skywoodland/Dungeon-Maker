@@ -1346,3 +1346,53 @@ export function drawSprite(ctx: C, id: SpriteId, r: number, o: SpriteOpts) {
   }
   ctx.restore();
 }
+
+/* ------------------------------------------------------------------ */
+/* 입체 음영 (v5 그래픽)                                                  */
+/* 스프라이트를 작은 캔버스에 그린 뒤, 모양 안에만 왼쪽 위 빛 · 오른쪽 아래 그늘을 */
+/* 덧칠해 평면 실루엣에 부피감을 준다. 피격 시 하얗게 번쩍인다.              */
+/* ------------------------------------------------------------------ */
+
+let scratch: HTMLCanvasElement | null = null;
+const EXT = 1.9;
+
+export function drawSpriteLit(ctx: C, id: SpriteId, r: number, o: SpriteOpts, flash = 0, tint?: string) {
+  const m = ctx.getTransform();
+  const px = Math.hypot(m.a, m.b);
+  const side = Math.min(tint !== undefined || r > 40 ? 640 : 384, Math.ceil(r * EXT * 2 * px));
+  if (side < 14 || typeof document === "undefined") {
+    drawSprite(ctx, id, r, o);
+    return;
+  }
+  if (!scratch) scratch = document.createElement("canvas");
+  if (scratch.width < side) {
+    scratch.width = Math.max(side, 160);
+    scratch.height = scratch.width;
+  }
+  const s = scratch.getContext("2d")!;
+  s.setTransform(1, 0, 0, 1, 0, 0);
+  s.globalCompositeOperation = "source-over";
+  s.clearRect(0, 0, side + 2, side + 2);
+  const sc = side / (r * EXT * 2);
+  s.setTransform(sc, 0, 0, sc, side / 2, side / 2);
+  drawSprite(s, id, r, o);
+  s.setTransform(1, 0, 0, 1, 0, 0);
+  s.globalCompositeOperation = "source-atop";
+  const g = s.createLinearGradient(side * 0.18, side * 0.12, side * 0.78, side * 0.92);
+  g.addColorStop(0, "rgba(255,246,225,0.26)");
+  g.addColorStop(0.45, "rgba(255,255,255,0)");
+  g.addColorStop(1, "rgba(18,6,36,0.42)");
+  s.fillStyle = g;
+  s.fillRect(0, 0, side, side);
+  if (flash > 0) {
+    s.fillStyle = `rgba(255,236,230,${flash})`;
+    s.fillRect(0, 0, side, side);
+  }
+  if (tint) {
+    s.fillStyle = tint;
+    s.fillRect(0, 0, side, side);
+  }
+  s.globalCompositeOperation = "source-over";
+  const half = r * EXT;
+  ctx.drawImage(scratch, 0, 0, side, side, -half, -half, half * 2, half * 2);
+}

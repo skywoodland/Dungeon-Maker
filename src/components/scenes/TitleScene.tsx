@@ -17,7 +17,8 @@ import {
 import { useGameStore } from "@/store/useGameStore";
 
 import { Dialog, GameButton, OverlayButtons } from "../ui/GameUI";
-import { DungeonBackdrop, GameLogo } from "./DungeonBackdrop";
+import { GameLogo } from "./DungeonBackdrop";
+import { TitleArt } from "./TitleArt";
 
 const noSubscribe = () => () => {};
 
@@ -118,7 +119,8 @@ export function TitleScene() {
 
   return (
     <div className="absolute inset-0 flex flex-col items-center">
-      <DungeonBackdrop />
+      <TitleArt />
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[46%] bg-gradient-to-t from-black/70 via-black/30 to-transparent" />
 
       <div className="relative flex w-full items-center justify-between p-3">
         <InstallButton />
