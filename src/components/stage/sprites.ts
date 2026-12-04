@@ -1003,6 +1003,32 @@ function thief(c: C, t: number) {
   fs(c, "#ca8a04");
 }
 
+function treasureCart(c: C, t: number) {
+  // 바퀴
+  for (const sx of [-1, 1]) {
+    circ(c, sx * 0.55, 0.62, 0.26);
+    fs(c, "#3f2a16");
+    c.save();
+    c.translate(sx * 0.55, 0.62);
+    c.rotate(t * 8);
+    poly(c, [-0.2, -0.03, 0.2, -0.03, 0.2, 0.03, -0.2, 0.03]);
+    fs(c, "#a16207", null);
+    c.restore();
+  }
+  // 수레 몸통
+  rrect(c, -0.8, -0.05, 1.6, 0.62, 0.1);
+  fs(c, "#7c4a1e");
+  rrect(c, -0.8, 0.12, 1.6, 0.1, 0.03);
+  fs(c, "#facc15", null);
+  // 금화 더미
+  ell(c, 0, -0.12, 0.62, 0.3);
+  fs(c, radial(c, -0.1, -0.25, 0.6, "#fde047", "#ca8a04"));
+  for (const [x, y] of [[-0.3, -0.25], [0.15, -0.32], [0.4, -0.15]] as const) {
+    circ(c, x, y + Math.sin(t * 5 + x * 9) * 0.02, 0.1);
+    fs(c, "#fef08a");
+  }
+}
+
 function hunter(c: C, t: number) {
   humanBody(c, "#57412b", "#1c1309", false);
   // 깃털 달린 넓은 모자
@@ -1172,6 +1198,9 @@ export function drawSprite(ctx: C, id: SpriteId, r: number, o: SpriteOpts) {
       break;
     case "hunter":
       hunter(ctx, t);
+      break;
+    case "treasure-cart":
+      treasureCart(ctx, t);
       break;
     case "shieldbearer":
       shieldbearer(ctx);

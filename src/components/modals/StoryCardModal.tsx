@@ -1,9 +1,12 @@
 "use client";
 
-import { ChevronsRight, Skull, Swords } from "lucide-react";
+import { ChevronsRight, Crown, Moon, ScrollText, Skull, Sparkles, Swords } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { BUTLER } from "@/data/story";
 import type { StoryCard } from "@/types/game";
+
+import { SpriteToken } from "../ui/SpriteToken";
 
 import { cx } from "../ui/GameUI";
 
@@ -13,7 +16,11 @@ import { cx } from "../ui/GameUI";
  */
 export function StoryCardModal({ card, isBoss, label, onDone }: { card: StoryCard; isBoss: boolean; label: string; onDone: () => void }) {
   const [shown, setShown] = useState(1);
-  const total = card.lines.length;
+  const total = card.lines.length + (card.morg ? 1 : 0);
+  const kind = card.kind ?? (isBoss ? "BOSS" : "CHAPTER");
+  const red = kind === "BOSS";
+  const KICKER: Record<string, string> = { CHAPTER: "CHAPTER START", STAGE: "STAGE", BOSS: "BOSS BATTLE", NIGHTMARE: "NIGHTMARE", ENDING: "ENDING", JOIN: "NEW ALLY" };
+  const Icon = kind === "BOSS" ? Skull : kind === "NIGHTMARE" ? Moon : kind === "ENDING" ? Sparkles : kind === "JOIN" ? Crown : kind === "STAGE" ? ScrollText : Swords;
 
   useEffect(() => {
     if (shown >= total) return;
@@ -29,7 +36,7 @@ export function StoryCardModal({ card, isBoss, label, onDone }: { card: StoryCar
       <div
         className="pointer-events-none absolute inset-0"
         style={{
-          background: isBoss
+          background: red
             ? "radial-gradient(ellipse at 50% 45%, rgb(150 20 20 / 0.45), transparent 65%)"
             : "radial-gradient(ellipse at 50% 45%, rgb(240 162 58 / 0.22), transparent 65%)",
         }}
@@ -51,15 +58,16 @@ export function StoryCardModal({ card, isBoss, label, onDone }: { card: StoryCar
         <div
           className={cx(
             "mb-3 flex size-14 items-center justify-center rounded-full border-2",
-            isBoss ? "border-red-500/70 bg-red-950 text-red-300" : "border-amber-500/70 bg-amber-950 text-amber-300",
+            red ? "border-red-500/70 bg-red-950 text-red-300" : "border-amber-500/70 bg-amber-950 text-amber-300",
           )}
         >
-          {isBoss ? <Skull className="size-7" /> : <Swords className="size-7" />}
+          <Icon className="size-7" />
         </div>
-        <p className={cx("text-[11px] font-bold tracking-[0.3em]", isBoss ? "text-red-400" : "text-amber-400")}>
-          {isBoss ? "BOSS BATTLE" : "CHAPTER START"} · {label}
+        <p className={cx("text-[11px] font-bold tracking-[0.3em]", red ? "text-red-400" : "text-amber-400")}>
+          {KICKER[kind]}
+          {kind === "ENDING" || kind === "JOIN" ? "" : ` · ${label}`}
         </p>
-        <h2 className={cx("mt-1 text-2xl font-black tracking-tight text-glow", isBoss ? "text-red-100" : "text-amber-50")}>
+        <h2 className={cx("mt-1 text-2xl font-black tracking-tight text-glow", red ? "text-red-100" : "text-amber-50")}>
           {card.title}
         </h2>
         <div className="mt-2 h-px w-40 bg-gradient-to-r from-transparent via-amber-500/70 to-transparent" />
@@ -73,6 +81,18 @@ export function StoryCardModal({ card, isBoss, label, onDone }: { card: StoryCar
               {line}
             </p>
           ))}
+          {card.morg ? (
+            <div
+              className="mx-auto mt-1 flex max-w-[460px] items-center gap-2 rounded-lg border border-emerald-700/60 bg-emerald-950/50 px-2.5 py-1.5 text-left transition-all duration-500"
+              style={{ opacity: shown > card.lines.length ? 1 : 0, transform: shown > card.lines.length ? "none" : "translateY(6px)" }}
+            >
+              <SpriteToken id={BUTLER.sprite} size={30} animate={false} />
+              <p className="text-[12.5px] leading-snug text-emerald-50">
+                <span className="mr-1 text-[10.5px] font-black text-emerald-300">{BUTLER.name}</span>
+                {card.morg}
+              </p>
+            </div>
+          ) : null}
         </div>
       </div>
 

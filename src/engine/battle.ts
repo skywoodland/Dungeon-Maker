@@ -24,6 +24,7 @@ import {
   LORD_REGEN_IDLE,
   LORD_RESPAWN_SEC,
   LORD_IV_BLOCK_ADD,
+  LORD_IV_SKILL_MUL,
   LORD_TIER_COST,
   LORD_TIER_STAT,
   MANA_REGEN,
@@ -163,6 +164,10 @@ export interface Unit {
   bounty: number;
   lives: number;
   evasion: number;
+  /** 밀쳐진 시각 — 가시 바닥 연계 (v5) */
+  knockedAt: number;
+  /** 맵 기믹 공속 배율 (광산 마력 수정) */
+  gimmickAspd: number;
   bossCds: number[];
   bossFlags: Record<string, boolean>;
   invulnT: number;
@@ -249,6 +254,8 @@ export interface GroundZone {
   delay?: number;
   payload?: number;
   power?: number;
+  /** 피해 기여 키 (함정 장판) */
+  tag?: string;
 }
 
 export interface FloatText {
@@ -275,7 +282,9 @@ export interface Fx {
 
 export type BattleEvent =
   | { kind: "WAVE_START"; wave: number; early: boolean; bonus: number }
-  | { kind: "LEAK"; name: string; lives: number; boss?: boolean }
+  | { kind: "LEAK"; name: string; lives: number; boss?: boolean; cart?: boolean }
+  | { kind: "CART"; mana: number }
+  | { kind: "GIMMICK"; text: string }
   | { kind: "SUBCORE_HIT"; id: string }
   | { kind: "SUBCORE_LOST"; id: string }
   | { kind: "SUBCORE_REBUILT"; id: string }
@@ -300,6 +309,14 @@ export interface BattleStats {
   lordDeaths: number;
   /** 군주(스킬 포함)가 마무리한 처치 */
   lordKills: number;
+  /** 적에게 준 피해 — "MONSTER:goblin" · "TRAP:mine" · "LORD" · "STATUS"(상태이상) */
+  damageBy: Record<string, number>;
+  /** 코어를 통과한 적 id별 수 (결과 화면 팁) */
+  leaksBy: Record<string, number>;
+  /** 잡은 보물 수레 */
+  carts: number;
+  trapsPlaced: number;
+  monstersPlaced: number;
 }
 
 export interface BattleFeatures {
@@ -356,6 +373,8 @@ export interface BattleState {
   waveEnds: number[];
   nextWaveAt: number;
   queue: SpawnTicket[];
+  /** 챕터 맵 기믹 상태 (v5) */
+  gimmick: { t: number; lava: { pos: Vec2; at: number } | null };
   /** 파티 id → 파티원 uid */
   parties: Map<number, number[]>;
   lordUid: number;
@@ -367,6 +386,8 @@ export interface BattleState {
   skillMax: [number, number];
   outcome: "VICTORY" | "DEFEAT" | null;
   stats: BattleStats;
+  /** 출처 없는 피해(함정 · 장판 · 상태이상)의 기여 키 */
+  dmgTag: string | null;
   shake: number;
   recentDead: { enemy: EnemyId; route: number; dist: number }[];
   heroSeen: Set<string>;
@@ -490,6 +511,8 @@ function blankUnit(s: BattleState, side: Side, kind: UnitKind, defId: string, na
     bounty: 0,
     lives: 1,
     evasion: 0,
+    knockedAt: -99,
+    gimmickAspd: 1,
     bossCds: [],
     bossFlags: {},
     invulnT: 0,
@@ -538,6 +561,7 @@ export function createBattle(cfg: BattleConfig): BattleState {
     waveEnds: [],
     nextWaveAt: PREP_SEC,
     queue: [],
+    gimmick: { t: 0, lava: null },
     parties: new Map(),
     lordUid: -1,
     lordId: cfg.deck.lord,
@@ -546,7 +570,8 @@ export function createBattle(cfg: BattleConfig): BattleState {
     skillCds: [0, 0],
     skillMax: [0, 0],
     outcome: null,
-    stats: { kills: 0, leaks: 0, earlyCalls: 0, skills: 0, upgrades: 0, summons: 0, subcoresLost: 0, manaEarned: 0, lordDeaths: 0, lordKills: 0 },
+    stats: { kills: 0, leaks: 0, earlyCalls: 0, skills: 0, upgrades: 0, summons: 0, subcoresLost: 0, manaEarned: 0, lordDeaths: 0, lordKills: 0, damageBy: {}, leaksBy: {}, carts: 0, trapsPlaced: 0, monstersPlaced: 0 },
+    dmgTag: null,
     shake: 0,
     recentDead: [],
     heroSeen: new Set(),
@@ -666,7 +691,7 @@ export function aliveSubCores(s: BattleState): number {
 }
 
 export function manaRegen(s: BattleState): number {
-  return MANA_REGEN + s.fx.manaRegen + SUBCORE_REGEN * aliveSubCores(s);
+  return (MANA_REGEN + s.fx.manaRegen + SUBCORE_REGEN * aliveSubCores(s)) * (s.stage.rules?.manaRegenMul ?? 1);
 }
 
 export function commandCap(s: BattleState): number {
@@ -836,7 +861,7 @@ function applyMonsterStats(s: BattleState, u: Unit, def: MonsterDef) {
   const k = TIER_STAT[u.tier];
   const ratio = u.maxHp > 1 ? u.hp / u.maxHp : 1;
   u.mods = mods;
-  u.maxHp = Math.round(def.hp * k * (mods.hpMul ?? 1) * s.fx.monsterHp);
+  u.maxHp = Math.round(def.hp * k * (mods.hpMul ?? 1) * s.fx.monsterHp * (s.stage.rules?.allyHpMul ?? 1));
   u.hp = u.dead ? 0 : Math.max(1, Math.round(u.maxHp * ratio));
   u.atk = def.atk * k * (mods.atkMul ?? 1) * s.fx.monsterAtk;
   u.aspd = def.aspd * (mods.aspdMul ?? 1);
@@ -901,6 +926,8 @@ export function placeCard(s: BattleState, card: CardRef, p: Vec2): { uid: number
   const cost = cardCost(s, card);
   s.mana -= cost;
   s.stats.summons++;
+  if (card.kind === "MONSTER") s.stats.monstersPlaced++;
+  else s.stats.trapsPlaced++;
   if (card.kind === "MONSTER") {
     const def = MONSTERS[card.id];
     const u = blankUnit(s, "ALLY", "MONSTER", def.id, def.name, pos);
@@ -1199,16 +1226,18 @@ function spawnEnemy(s: BattleState, id: EnemyId, routeIdx: number, dist = 0, hpR
   const atkMul = isBoss ? s.stage.factor : s.stage.enemyAtkMul;
   // 3·4장 머릿수 배율: 일반 모험가 한 명은 약하게 (SPEC_V4 §10.5)
   const crowd = def.cls === "BASIC" ? s.stage.crowd : 1;
-  u.maxHp = Math.round((def.hp * hpMul) / crowd);
+  // 무한 모드: 웨이브마다 강해진다
+  const waveMul = s.stage.waves[Math.max(0, s.waveIdx - 1)]?.hpMul ?? 1;
+  u.maxHp = Math.round((def.hp * hpMul * waveMul) / crowd);
   u.hp = Math.round(u.maxHp * hpRatio);
-  u.atk = (def.atk * atkMul) / crowd;
+  u.atk = (def.atk * atkMul * Math.sqrt(waveMul)) / crowd;
   u.aspd = def.aspd;
   u.range = def.range;
   u.detect = Math.max(def.range, 40);
   u.move = def.move;
   u.size = def.size;
-  u.armor = def.armor;
-  u.mr = def.magicResist;
+  u.armor = Math.min(0.8, def.armor + (s.stage.rules?.enemyResistAdd ?? 0));
+  u.mr = Math.min(0.8, def.magicResist + (s.stage.rules?.enemyResistAdd ?? 0));
   u.aoe = def.aoe;
   u.shape = def.aoe > 0 ? "CIRCLE" : "SINGLE";
   u.nature = def.nature;
@@ -1352,6 +1381,19 @@ function vulnerability(s: BattleState, u: Unit): number {
 }
 
 /** 피해 적용. 반환: 실제 피해량 */
+function damageKey(s: BattleState, source: Unit | null): string | null {
+  if (source) {
+    if (source.kind === "LORD") return "LORD";
+    if (source.card) return `${source.card.kind}:${source.card.id}`;
+    if (source.owner >= 0) {
+      const o = unitById(s, source.owner);
+      if (o?.card) return `${o.card.kind}:${o.card.id}`;
+    }
+    return null;
+  }
+  return s.dmgTag;
+}
+
 export function dealDamage(s: BattleState, target: Unit, raw: number, nature: DamageNature, source: Unit | null, opts: { crit?: boolean; dot?: boolean; silent?: boolean } = {}): number {
   if (target.dead || raw <= 0) return 0;
   if (target.invulnT > 0) {
@@ -1375,6 +1417,10 @@ export function dealDamage(s: BattleState, target: Unit, raw: number, nature: Da
     if (dmg <= 0) return absorbed;
   }
   dmg = Math.max(0.5, dmg);
+  if (target.side === "ENEMY") {
+    const key = damageKey(s, source);
+    if (key) s.stats.damageBy[key] = (s.stats.damageBy[key] ?? 0) + Math.min(dmg, Math.max(0, target.hp));
+  }
   // 듀라한 불사
   if (target.hp - dmg <= 0 && target.mods.undyingSec && !target.undyingUsed) {
     target.undyingUsed = true;
@@ -1433,12 +1479,21 @@ function kill(s: BattleState, u: Unit, source: Unit | null) {
   addFx(s, "DEATH", u.pos, 0.6, u.size * 1.6, u.side === "ENEMY" ? "#fef3c7" : "#a78bfa");
   if (u.side === "ENEMY") {
     releaseBlock(s, u);
-    const gain = Math.round(u.bounty * s.stage.factor * s.fx.bounty);
+    const gain = Math.round(u.bounty * s.stage.factor * s.fx.bounty * (s.stage.rules?.bountyMul ?? 1));
     s.mana += gain;
     s.stats.manaEarned += gain;
     s.stats.kills++;
     if (source?.kind === "LORD") s.stats.lordKills++;
     floatText(s, { x: u.pos.x, y: u.pos.y - 10 }, `+${gain}`, "#c4b5fd", 0.9);
+    const cart = ENEMIES[u.defId as EnemyId]?.cart;
+    if (cart) {
+      s.mana += cart;
+      s.stats.manaEarned += cart;
+      s.stats.carts++;
+      floatText(s, { x: u.pos.x, y: u.pos.y - 22 }, `보물! ◆+${cart}`, "#fde047", 1.4);
+      addFx(s, "BOOM", u.pos, 0.7, u.size * 2.5, "#fde047");
+      s.events.push({ kind: "CART", mana: cart });
+    }
     if (u.isBoss || u.isHero) {
       s.shake = Math.max(s.shake, u.isBoss ? 0.8 : 0.3);
       addFx(s, "BOOM", u.pos, 0.9, u.size * 3, "#fde68a");
@@ -1496,7 +1551,7 @@ function effectiveAtk(u: Unit): number {
 }
 
 function attackSpeed(u: Unit): number {
-  let a = u.aspd;
+  let a = u.aspd * u.gimmickAspd;
   if (u.side === "ENEMY" && ENEMIES[u.defId as EnemyId]?.berserk && u.hp < u.maxHp * 0.5) a *= 1.6;
   return a;
 }
@@ -1652,6 +1707,7 @@ function chainLightning(s: BattleState, src: Unit | null, first: Unit, dmg: numb
 
 function updateStatuses(s: BattleState, u: Unit, dt: number) {
   if (u.statuses.length === 0) return;
+  s.dmgTag = "STATUS";
   for (const st of u.statuses) {
     st.t -= dt;
     if (st.id === "BLEED") {
@@ -1662,8 +1718,12 @@ function updateStatuses(s: BattleState, u: Unit, dt: number) {
     } else if (st.id === "BURN") {
       dealDamage(s, u, st.casterAtk * BURN_ATK_RATIO * dt, "MAGIC", null, { dot: true, silent: true });
     }
-    if (u.dead) return;
+    if (u.dead) {
+      s.dmgTag = null;
+      return;
+    }
   }
+  s.dmgTag = null;
   u.statuses = u.statuses.filter((st) => st.t > 0);
 }
 
@@ -2081,6 +2141,8 @@ function distSeg(p: Vec2, a: Vec2, b: Vec2): number {
 
 /** 행군 중 닿은 아군 저지형에게 막힌다 */
 function catchByBlocker(s: BattleState, u: Unit) {
+  // 보물 수레는 저지되지 않는다 (저지 칸을 묶어 다른 적을 흘리지 않게)
+  if (ENEMIES[u.defId as EnemyId]?.cart) return;
   for (const a of s.units) {
     if (a.side !== "ALLY" || a.dead || a.blockCap <= 0 || a.flying || a.moveTo) continue;
     if (a.blocking.length >= a.blockCap) continue;
@@ -2161,7 +2223,7 @@ function updateEnemy(s: BattleState, u: Unit, dt: number) {
   }
   if (u.dead || isDisabled(u)) return;
 
-  const speed = u.move * slowFactor(u);
+  const speed = u.move * slowFactor(u) * (s.stage.rules?.enemyMoveMul ?? 1);
 
   // 공포: 경로 뒤로
   if (hasStatus(u, "FEAR")) {
@@ -2327,9 +2389,13 @@ function updateEnemy(s: BattleState, u: Unit, dt: number) {
     // 메인 코어 도달
     // 보스는 생명과 상관없이 즉시 패배
     const lost = u.isBoss ? s.lives : u.lives;
+    const isCart = !!ENEMIES[u.defId as EnemyId]?.cart;
     s.lives = Math.max(0, s.lives - lost);
-    s.stats.leaks++;
-    s.events.push({ kind: "LEAK", name: u.name, lives: lost, boss: u.isBoss });
+    if (!isCart) {
+      s.stats.leaks++;
+      s.stats.leaksBy[u.defId] = (s.stats.leaksBy[u.defId] ?? 0) + 1;
+    }
+    s.events.push({ kind: "LEAK", name: u.name, lives: lost, boss: u.isBoss, cart: isCart });
     sound(s, "LEAK");
     s.shake = Math.max(s.shake, 0.25);
     u.dead = true;
@@ -2397,6 +2463,76 @@ function updateSubCores(s: BattleState, dt: number) {
   }
 }
 
+/* ---------------------------- 챕터 맵 기믹 (v5) ---------------------------- */
+
+export const GIMMICK_TEXT: Record<number, { name: string; desc: string } | undefined> = {
+  2: { name: "협곡 돌풍", desc: "20초마다 돌풍 — 비행 적이 3초 동안 50% 느려져요" },
+  3: { name: "마력 수정", desc: "살아 있는 보조 코어 가까이(110) 몬스터 공격 속도 +20%" },
+  4: { name: "성수대", desc: "사제가 살아 있으면 30초마다 모든 적 HP 8% 회복 — 사제부터 처치" },
+  5: { name: "용암 분출", desc: "25초마다 길 위 한 곳이 1.5초 뒤 분출 — 적 · 아군 모두 피해" },
+};
+
+export function gimmickOf(s: Pick<BattleState, "stage">): number {
+  if (s.stage.noGimmick) return 0;
+  return GIMMICK_TEXT[s.stage.chapter] ? s.stage.chapter : 0;
+}
+
+function updateGimmick(s: BattleState, dt: number) {
+  const g = gimmickOf(s);
+  if (!g || s.waveIdx === 0) return;
+  const st = s.gimmick;
+  st.t += dt;
+  if (g === 2 && st.t >= 20) {
+    st.t = 0;
+    let n = 0;
+    for (const e of s.units)
+      if (e.side === "ENEMY" && !e.dead && e.flying) {
+        applyStatus(s, e, "SLOW", 0, 3, 0.5);
+        addFx(s, "WAVE", e.pos, 0.6, 30, "#e0f2fe");
+        n++;
+      }
+    if (n) s.events.push({ kind: "GIMMICK", text: "협곡 돌풍 — 비행 적이 느려졌어요" });
+  } else if (g === 3 && st.t >= 0.5) {
+    st.t = 0;
+    const cores = s.subCores.filter((c) => c.state === "ALIVE");
+    for (const u of s.units) {
+      if (u.side !== "ALLY" || u.kind !== "MONSTER") continue;
+      u.gimmickAspd = cores.some((c) => distance(c.pos, u.pos) <= 110) ? 1.2 : 1;
+    }
+  } else if (g === 4 && st.t >= 30) {
+    st.t = 0;
+    const priests = s.units.filter((e) => e.side === "ENEMY" && !e.dead && ENEMIES[e.defId as EnemyId]?.heal);
+    if (priests.length) {
+      for (const e of s.units) if (e.side === "ENEMY" && !e.dead && e.hp < e.maxHp) heal(s, e, e.maxHp * 0.08, false);
+      for (const p of priests) addFx(s, "HEAL", p.pos, 0.8, 90, "#fef08a");
+      s.events.push({ kind: "GIMMICK", text: "성수대가 빛나요 — 적 체력 회복 (사제를 먼저!)" });
+    }
+  } else if (g === 5) {
+    if (!st.lava && st.t >= 25) {
+      st.t = 0;
+      const r = s.map.routes[Math.floor(s.rnd() * s.map.routes.length)];
+      const pos = lanePos(r, r.length * (0.25 + s.rnd() * 0.55), 0);
+      st.lava = { pos, at: s.time + 1.5 };
+      addFx(s, "ROAR", pos, 1.5, 60, "#ef4444");
+      floatText(s, { x: pos.x, y: pos.y - 20 }, "용암 분출!", "#f87171", 1.1);
+    }
+    if (st.lava && s.time >= st.lava.at) {
+      const pos = st.lava.pos;
+      st.lava = null;
+      s.dmgTag = "GIMMICK";
+      for (const u of s.units) {
+        if (u.dead || u.flying || distance(u.pos, pos) > 60 + u.size) continue;
+        const ratio = u.side === "ENEMY" ? (u.isBoss ? 0.03 : 0.15) : u.kind === "LORD" ? 0.05 : 0.1;
+        dealDamage(s, u, u.maxHp * ratio, "MAGIC", null, { silent: true });
+      }
+      s.dmgTag = null;
+      addFx(s, "BOOM", pos, 0.7, 60, "#f97316");
+      s.shake = Math.max(s.shake, 0.2);
+      sound(s, "BOOM");
+    }
+  }
+}
+
 /* ---------------------------- 함정 ---------------------------- */
 
 function explodeTrap(s: BattleState, t: Trap) {
@@ -2414,6 +2550,7 @@ function explodeTrap(s: BattleState, t: Trap) {
       side: "ALLY",
       slow: t.mods.slow,
       vulnerable: t.mods.vulnerable,
+      tag: `TRAP:${def.id}`,
     });
     addFx(s, "BOOM", t.pos, 0.5, p.aoe * 0.6, "#a3e635");
     sound(s, "BOOM");
@@ -2429,16 +2566,23 @@ function explodeTrap(s: BattleState, t: Trap) {
   addFx(s, "BOOM", t.pos, 0.5, p.aoe, "#fb923c");
   s.shake = Math.max(s.shake, 0.12);
   sound(s, "BOOM");
-  if (t.mods.fireZone) s.zones.push({ id: s.nextUid++, kind: "FIRE", pos: { ...t.pos }, radius: p.aoe * 0.8, t: 0, dur: 4, dps: p.atk * 0.25, side: "ALLY" });
+  if (t.mods.fireZone) s.zones.push({ id: s.nextUid++, kind: "FIRE", pos: { ...t.pos }, radius: p.aoe * 0.8, t: 0, dur: 4, dps: p.atk * 0.25, side: "ALLY", tag: `TRAP:${def.id}` });
 }
 
 function updateTraps(s: BattleState, dt: number) {
   for (const t of s.traps) {
     const def = TRAPS[t.defId as keyof typeof TRAPS];
+    s.dmgTag = `TRAP:${t.defId}`;
     if (def.kind === "FLOOR") {
       const p = trapPower(s, t);
       for (const e of enemiesNear(s, t.pos, p.aoe, false)) {
-        dealDamage(s, e, p.atk * dt, "PHYSICAL", null, { dot: true, silent: true });
+        // 연계 (v5): 밀쳐진 지 3초 안 · 기절한 적은 가시 피해 2배 — 배치로 만드는 보너스 (카드 합성 아님)
+        const combo = s.time - e.knockedAt < 3 || hasStatus(e, "STUN");
+        if (combo && s.time - (t.tickMap.get(-e.uid) ?? -9) > 1.2) {
+          t.tickMap.set(-e.uid, s.time);
+          floatText(s, { x: e.pos.x, y: e.pos.y - 16 }, "연계 ×2", "#f472b6", 0.8);
+        }
+        dealDamage(s, e, p.atk * dt * (combo ? 2 : 1), "PHYSICAL", null, { dot: true, silent: true });
         applyStatus(s, e, "SLOW", 0, 0.4, t.mods.slow ?? 0.35);
         if (t.mods.onHit) {
           const next = t.tickMap.get(e.uid) ?? 0;
@@ -2463,6 +2607,7 @@ function updateTraps(s: BattleState, dt: number) {
       for (const e of victims) {
         dealDamage(s, e, p.atk, "PHYSICAL", body);
         if (!e.isBoss && t.mods.knockback) {
+          e.knockedAt = s.time;
           releaseBlock(s, e);
           e.dist = Math.max(0, e.dist - t.mods.knockback);
           if (e.state === "SIEGE") e.state = "MARCH";
@@ -2504,6 +2649,7 @@ function updateTraps(s: BattleState, dt: number) {
 function updateZones(s: BattleState, dt: number) {
   for (const z of s.zones) {
     z.t += dt;
+    s.dmgTag = z.tag ?? null;
     if (z.kind === "POISON" || z.kind === "FIRE") {
       for (const e of enemiesNear(s, z.pos, z.radius, false)) {
         if (z.kind === "POISON") {
@@ -2529,6 +2675,7 @@ function updateZones(s: BattleState, dt: number) {
       sound(s, "BOOM");
     }
   }
+  s.dmgTag = null;
   s.zones = s.zones.filter((z) => z.t < z.dur);
 }
 
@@ -2597,7 +2744,8 @@ export function castSkill(s: BattleState, slot: 0 | 1, pos: Vec2): CastFail | nu
   const u = lordUnit(s)!;
   const def = LORDS[s.lordId];
   const id = def.skills[slot].id;
-  const power = s.fx.skillPower[slot];
+  // Ⅳ 단계 군주는 스킬 위력 +20% (v5)
+  const power = s.fx.skillPower[slot] * (s.lordTier === 4 ? LORD_IV_SKILL_MUL : 1);
   s.skillCds[slot] = s.skillMax[slot];
   s.stats.skills++;
   sound(s, "SKILL");
@@ -2713,6 +2861,8 @@ export function stepBattle(s: BattleState, dt: number) {
   for (const u of s.units) if (u.side === "ALLY") updateAlly(s, u, dt);
   for (const u of s.units) if (u.side === "ENEMY" && !u.dead) updateEnemy(s, u, dt);
   updateTraps(s, dt);
+  s.dmgTag = null;
+  updateGimmick(s, dt);
   updateProjectiles(s, dt);
   updateZones(s, dt);
   updateSubCores(s, dt);

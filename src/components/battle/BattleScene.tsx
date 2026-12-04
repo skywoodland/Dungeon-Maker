@@ -12,12 +12,14 @@
  * - 준비 시간 40초로 시작 (DEPLOY 화면 없음). 결과는 전투 화면 위 오버레이.
  */
 
-import { Gauge, Heart, Lock, Maximize2, Minus, Pause, Plus, Shield, Skull, Swords, Target } from "lucide-react";
+import { CircleHelp, Gauge, Heart, Lock, Maximize2, Minus, Pause, Plus, Shield, Skull, Star, Swords, Target } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type WheelEvent as ReactWheelEvent } from "react";
 
-import { ENEMIES, FEATURE_TEXT, LORDS, SKILLS, SKILL_AIM_SLOWMO, STAGE_COUNT, TRAPS } from "@/data/balance";
+import { ENEMIES, FEATURE_TEXT, LORDS, SKILLS, SKILL_AIM_SLOWMO, LORD_TIER_STAT, STAGE_COUNT, STAR_LIVES, TRAPS } from "@/data/balance";
+import { cardBrief, enemyTags, enemyWeakness, leakTip, topDamage } from "@/data/describe";
+import { BOSS_LINES, ENDINGS, HERO_LINES, LORD_BARKS, LORD_JOIN, guildReport, skinFilter } from "@/data/story";
 import { battleFeatures, guideById, introGuidesFor } from "@/data/guides";
-import { getStage, stageHeadcount, stageKey, waveSummary } from "@/data/stages";
+import { stageHeadcount, stageKey, waveSummary } from "@/data/stages";
 import {
   FIXED_DT,
   callNextWave,
@@ -65,8 +67,8 @@ import {
   type SoundCue,
 } from "@/engine/battle";
 import { playSfx, type SfxName } from "@/engine/sound";
-import { useGameStore, type StageRef, type StageResult } from "@/store/useGameStore";
-import { BATTLE_SPEEDS, type Branch, type CardRef, type Tier, type Vec2 } from "@/types/game";
+import { stageForRef, useGameStore, type StageRef, type StageResult } from "@/store/useGameStore";
+import { BATTLE_SPEEDS, type Branch, type CardRef, type EnemyId, type StoryCard, type Tier, type Vec2 } from "@/types/game";
 
 import { StoryCardModal } from "../modals/StoryCardModal";
 import { GuideCard, skipAllGuides } from "../ui/GuideCard";
@@ -138,7 +140,8 @@ function initialCamera(s: BattleState): Camera {
 /* ------------------------------------------------------------------ */
 
 export function BattleScene({ stage: ref }: { stage: StageRef }) {
-  const stage = useMemo(() => getStage(ref.difficulty, ref.index), [ref.difficulty, ref.index]);
+  const stage = useMemo(() => stageForRef(ref), [ref]);
+  const story0 = !ref.mode || ref.mode === "STORY";
   const key = stageKey(ref.difficulty, ref.index);
 
   const changeScene = useGameStore((st) => st.changeScene);
@@ -177,6 +180,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
     selectedSkull: null,
     flashSubCore: null,
     screenFx,
+    lordFilter: skinFilter(useGameStore.getState().lordSkin[battle.lordId]),
   });
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -191,8 +195,17 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
   const [rallyUid, setRallyUid] = useState<number | null>(null);
   const [lordSelected, setLordSelected] = useState(false);
   const [skullSel, setSkullSel] = useState<string | null>(null);
+  /** 눌러 본 적 (정보 바) */
+  const [enemyUid, setEnemyUid] = useState<number | null>(null);
+  const [legend, setLegend] = useState(false);
+  /** 마지막 누수 시각 (전투 시간) — 생명 배지 깜빡임 */
+  const leakT = useRef(-99);
   const [banner, setBanner] = useState<Banner | null>(null);
   const [result, setResult] = useState<StageResult | null>(null);
+  /** 승리 직후 연출 카드 (군주 합류 · 엔딩) */
+  const [postStory, setPostStory] = useState<StoryCard[]>([]);
+  const bossSeen = useRef(new Map<number, { name: string; id: EnemyId; half: boolean; down: boolean }>());
+  const bossCheckRef = useRef<() => void>(() => undefined);
   const [story, setStory] = useState(() => !!stage.storyCard && !useGameStore.getState().seenStoryCards.includes(key));
   const [guides, setGuides] = useState<string[]>(() => {
     const seen = useGameStore.getState().seenGuides;
@@ -200,6 +213,19 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
   });
   const toast = useToast("bottom-[86px]");
   const showToast = toast.show;
+  /** 군주 스킬 대사 — 25초에 한 번만 */
+  const lastBark = useRef(-99);
+  const bark = () => {
+    const s = sRef.current;
+    if (s.time - lastBark.current < 25) return;
+    lastBark.current = s.time;
+    const lines = LORD_BARKS[s.lordId].skill;
+    showToast(
+      <span className="text-amber-100">
+        {LORDS[s.lordId].name} 「{lines[Math.floor(s.time) % lines.length]}」
+      </span>,
+    );
+  };
 
   const halted = paused || story || guides.length > 0 || result !== null || overlay !== null;
   const haltedRef = useRef(halted);
@@ -249,6 +275,12 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
       ended.current = true;
       setGuides([]);
       const s = sRef.current;
+      const st = useGameStore.getState();
+      const wasCleared = !!st.stageRecords[stageKey(stage.difficulty, stage.index)]?.cleared;
+      const cards: StoryCard[] = [];
+      if (story0 && victory && stage.index === STAGE_COUNT && !wasCleared) cards.push(ENDINGS[stage.difficulty]);
+      const join = LORD_JOIN[stage.index];
+      if (story0 && victory && stage.difficulty === "NORMAL" && !wasCleared && join && !st.ownedLords.includes(join.lord)) cards.push(join.card);
       const r = finishBattle({
         victory,
         lives: s.lives,
@@ -261,10 +293,17 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
         lordDeaths: s.stats.lordDeaths,
         subcoresLost: s.stats.subcoresLost,
         timeSec: s.time,
+        lordKills: s.stats.lordKills,
+        carts: s.stats.carts,
+        trapsPlaced: s.stats.trapsPlaced,
+        monstersPlaced: s.stats.monstersPlaced,
       });
       setRing(null);
       setAimSlot(null);
-      setTimeout(() => setResult(r), 900);
+      setTimeout(() => {
+        setPostStory(cards);
+        setResult(r);
+      }, 900);
     },
     [finishBattle],
   );
@@ -287,7 +326,18 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
             if (e.wave === 2 && s.cfg.features.earlyCall) queueGuide("b-greed");
             break;
           }
+          case "GIMMICK":
+            showToast(<span className="text-sky-200">{e.text}</span>);
+            break;
+          case "CART":
+            showToast(<span className="text-yellow-200">보물 수레 처치! 마력 +{e.mana}</span>);
+            break;
           case "LEAK":
+            if (e.cart) {
+              showToast(<span className="text-ash">보물 수레가 달아났어요 (손해 없음)</span>);
+              break;
+            }
+            leakT.current = s.time;
             showToast(
               <span className="text-red-200">
                 {e.boss ? `${e.name} 통과 — 즉시 패배` : `${e.name} 통과 — 생명 -${e.lives}`}
@@ -316,21 +366,25 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
             showToast("보조 코어 재건 완료!");
             break;
           case "LORD_DOWN":
-            pushBanner({ title: `${LORDS[s.lordId].name} 쓰러짐`, sub: `${Math.ceil(s.lordRespawnAt - s.time)}초 뒤 메인 코어에서 부활`, tone: "danger" });
+            pushBanner({ title: `${LORDS[s.lordId].name} 쓰러짐`, sub: `「${LORD_BARKS[s.lordId].down}」 ${Math.ceil(s.lordRespawnAt - s.time)}초 뒤 메인 코어에서 부활`, tone: "danger" });
             setLordSelected(false);
             setAimSlot(null);
             break;
           case "LORD_BACK":
-            showToast(`${LORDS[s.lordId].name} 부활!`);
+            showToast(`${LORDS[s.lordId].name} 부활! 「${LORD_BARKS[s.lordId].back}」`);
             break;
-          case "HERO":
-            pushBanner({ title: `영웅 등장 — ${e.name}`, sub: "통과하면 생명 -3", tone: "hero" });
+          case "HERO": {
+            const hid = (Object.keys(ENEMIES) as EnemyId[]).find((k) => ENEMIES[k].name === e.name);
+            pushBanner({ title: `영웅 등장 — ${e.name}`, sub: `${(hid && HERO_LINES[hid]) || ""}  통과하면 생명 -3`, tone: "hero" });
             queueGuide("b-hero");
             break;
-          case "BOSS":
-            pushBanner({ title: `보스 등장 — ${e.name}`, sub: "통과하면 패배!", tone: "boss" });
+          }
+          case "BOSS": {
+            const bid = (Object.keys(ENEMIES) as EnemyId[]).find((k) => ENEMIES[k].name === e.name);
+            pushBanner({ title: `보스 등장 — ${e.name}`, sub: `${(bid && BOSS_LINES[bid]?.enter) || ""}  통과하면 즉시 패배!`, tone: "boss" });
             queueGuide("b-boss");
             break;
+          }
           case "SOUND": {
             const n = SFX[e.sfx];
             if (n) playSfx(n);
@@ -409,6 +463,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
         if (n >= 40) acc = 0;
         const ev = drainEvents(s);
         if (ev.length) handleEventsRef.current(ev);
+        bossCheckRef.current();
       } else acc = 0;
       drawBattle(ctx, s, camRef.current, uiRef.current, pixelK.current);
       mm += dt;
@@ -448,6 +503,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
 
   const closeAll = useCallback(() => {
     setRing(null);
+    setEnemyUid(null);
     setAimSlot(null);
     setRallyUid(null);
     setLordSelected(false);
@@ -473,6 +529,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
 
   const closeRing = useCallback(() => {
     setRing(null);
+    setEnemyUid(null);
     uiRef.current.selectedUid = null;
     uiRef.current.ringPos = null;
     uiRef.current.preview = null;
@@ -604,6 +661,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
     if (aimSlot !== null) {
       const fail = castSkill(s, aimSlot, w);
       if (fail === "NOT_READY") toast.show("아직 준비되지 않았어요");
+      else if (!fail) bark();
       setAimSlot(null);
       uiRef.current.aim = null;
       return;
@@ -658,7 +716,27 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
       setRing({ kind: "SUBCORE", id: ruin.id });
       return;
     }
-    // 9) 소환 원형 메뉴
+    // 9) 적 정보 (적을 누르면 특성 · 약점)
+    let foe: { uid: number; d: number } | null = null;
+    for (const u of s.units) {
+      if (u.side !== "ENEMY" || u.dead) continue;
+      const d = Math.hypot(u.pos.x - w.x, u.pos.y - w.y);
+      if (d < u.size + tol && (!foe || d < foe.d)) foe = { uid: u.uid, d };
+    }
+    if (foe) {
+      setRing(null);
+      setEnemyUid(foe.uid);
+      uiRef.current.selectedUid = foe.uid;
+      uiRef.current.ringPos = null;
+      uiRef.current.preview = null;
+      return;
+    }
+    if (enemyUid !== null) {
+      setEnemyUid(null);
+      uiRef.current.selectedUid = null;
+      return;
+    }
+    // 10) 소환 원형 메뉴
     const cards = cardsForPoint(s, w);
     if (!cards.length) {
       const z = zonesAt(s, w);
@@ -824,7 +902,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
     closeRing();
     setLordSelected(false);
     if (!skill.aimed) {
-      castSkill(s, slot, lordUnit(s)!.pos);
+      if (!castSkill(s, slot, lordUnit(s)!.pos)) bark();
       return;
     }
     if (aimSlot === slot) {
@@ -884,6 +962,34 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
           : "④ 입구의 해골을 두 번 눌러 웨이브를 시작하세요";
   }
 
+  // 보스 대사: 체력 절반 · 쓰러짐 (매 프레임 확인)
+  bossCheckRef.current = () => {
+    const bs = sRef.current;
+    for (const u of bs.units) {
+      if (!u.isBoss || u.side !== "ENEMY") continue;
+      let rec = bossSeen.current.get(u.uid);
+      if (!rec) {
+        rec = { name: u.name, id: u.defId as EnemyId, half: false, down: false };
+        bossSeen.current.set(u.uid, rec);
+      }
+      const lines = BOSS_LINES[rec.id];
+      if (!lines) continue;
+      if (!u.dead && !rec.half && u.hp < u.maxHp * 0.5) {
+        rec.half = true;
+        pushBanner({ title: rec.name, sub: lines.half, tone: "boss" });
+      }
+    }
+    for (const [uid, rec] of bossSeen.current) {
+      if (rec.down) continue;
+      const u = unitById(bs, uid);
+      if ((!u || u.dead) && bs.outcome !== "DEFEAT" && bs.lives > 0) {
+        rec.down = true;
+        const lines = BOSS_LINES[rec.id];
+        if (lines) pushBanner({ title: `${rec.name} 쓰러짐`, sub: lines.down, tone: "hero" });
+      }
+    }
+  };
+
   // 원형 메뉴 화면 좌표
   let ringNode: ReactNode = null;
   let infoNode: ReactNode = null;
@@ -899,8 +1005,14 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
               const cost = cardCost(s, card);
               const def = cardDef(card);
               const ok = s.mana >= cost && cmdUsed + def.command <= cmdCap;
+              const label = (
+                <span className="flex flex-col items-center leading-[1.05]">
+                  <span className="font-sans text-[9px] text-bone">{def.name}</span>
+                  <span className={s.mana < cost ? "text-red-300" : undefined}>{s.mana < cost ? `◆${cost} · ${manaWait(cost)}초` : cmdUsed + def.command > cmdCap ? "지휘 가득" : `◆${cost}`}</span>
+                </span>
+              );
               return (
-                <RingButton key={`${card.kind}${card.id}`} x={sl.x} y={sl.y} active={ring.selected === i} disabled={!ok} tone={card.kind === "MONSTER" ? "violet" : "orange"} onClick={() => onBuildPick(i)} label={`◆${cost}`}>
+                <RingButton key={`${card.kind}${card.id}`} x={sl.x} y={sl.y} active={ring.selected === i} disabled={!ok} tone={card.kind === "MONSTER" ? "violet" : "orange"} onClick={() => onBuildPick(i)} label={label}>
                   <SpriteToken id={cardSprite(card)} size={36} animate={false} />
                   {ring.selected === i ? <span className="absolute -top-1 -right-1 rounded-full bg-emerald-500 px-1 text-[8px] font-black text-black">✓</span> : null}
                 </RingButton>
@@ -913,11 +1025,12 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
         const card = ring.cards[ring.selected];
         const def = cardDef(card);
         const cost = cardCost(s, card);
+        const b = cardBrief(card);
         infoNode = (
           <InfoBar
             title={`${def.name} — 다시 눌러 소환`}
-            sub={`◆${cost} · 지휘 ${def.command}${s.mana < cost ? ` · ${manaWait(cost)}초 뒤` : ""}${cmdUsed + def.command > cmdCap ? " · 지휘 가득" : ""}`}
-            desc={def.short}
+            sub={`${b.role} · ${b.zone} · ${b.nature}${b.tags.length ? ` · ${b.tags.join(" · ")}` : ""} · ◆${cost} · 지휘 ${def.command}${s.mana < cost ? ` · ${manaWait(cost)}초 뒤` : ""}${cmdUsed + def.command > cmdCap ? " · 지휘 가득" : ""}`}
+            desc={`${def.short} — ${b.strongVs}`}
           />
         );
       }
@@ -1027,6 +1140,22 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
     }
   }
 
+  // 적 정보
+  if (!infoNode && enemyUid !== null && !s.outcome) {
+    const e = unitById(s, enemyUid);
+    if (e && !e.dead && e.side === "ENEMY") {
+      const def = ENEMIES[e.defId as keyof typeof ENEMIES];
+      const tags = enemyTags(def.id);
+      infoNode = (
+        <InfoBar
+          title={`${def.name}${def.cls === "HERO" ? " ★영웅" : def.cls === "BOSS" ? " ☠보스" : ""}`}
+          sub={`HP ${Math.ceil(e.hp)}/${Math.round(e.maxHp)} · 물리 방어 ${Math.round(e.armor * 100)}% · 마법 방어 ${Math.round(e.mr * 100)}% · 통과 시 생명 -${def.cls === "BOSS" ? "전부" : e.lives}`}
+          desc={`${tags.map((t) => `${t.icon} ${t.text}`).join(" · ")}${tags.length ? " — " : ""}약점: ${enemyWeakness(def.id)}`}
+        />
+      );
+    }
+  }
+
   // 해골 미리보기
   let preview: ReactNode = null;
   if (skullSel && !s.outcome) {
@@ -1043,12 +1172,24 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
           locked={s.waveIdx > 0 && !s.cfg.features.earlyCall}
           bonus={s.waveIdx > 0 ? earlyCallBonus(s) : 0}
           onCall={tryCallWave}
+          fresh={stage.newEnemies}
         />
       );
   }
 
+  const lordDef = LORDS[s.lordId];
+  const lordUpgradeInfo =
+    s.lordTier >= 4
+      ? `${lordDef.name} Ⅳ — 최대 단계 (저지 +1 · 스킬 위력 +20%)`
+      : !s.cfg.features.lordSkill
+        ? `군주 강화는 ${FEATURE_TEXT.LORD_SKILL}돼요`
+        : `${lordDef.name} ${TIER_NAME[s.lordTier]}→${TIER_NAME[(s.lordTier + 1) as Tier]}: HP ${Math.round(lordDef.hp * LORD_TIER_STAT[s.lordTier] * s.fx.lordHp)}→${Math.round(lordDef.hp * LORD_TIER_STAT[(s.lordTier + 1) as Tier] * s.fx.lordHp)} · 공격 ${Math.round(lordDef.atk * LORD_TIER_STAT[s.lordTier])}→${Math.round(lordDef.atk * LORD_TIER_STAT[(s.lordTier + 1) as Tier])}${s.lordTier === 3 ? " · 저지 +1 · 스킬 위력 +20%" : ""} · 강화하면 체력 25% 회복`;
+  const [starLo, starHi] = STAR_LIVES[stage.difficulty];
+  const starsNow = s.lives >= starHi ? 3 : s.lives >= starLo ? 2 : s.lives > 0 ? 1 : 0;
+  const starRule = `별: 생명 ${starHi} 이상 ★3 · ${starLo} 이상 ★2`;
+
   // 이긴 판의 다음 스테이지 — 일반 · 영웅 모두 같은 난이도 안에서 차례로 열린다
-  const hasNext = ref.index < STAGE_COUNT;
+  const hasNext = story0 && ref.index < STAGE_COUNT;
 
   return (
     <div className="absolute inset-0 overflow-hidden bg-black">
@@ -1068,21 +1209,35 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
 
       {/* 상단 HUD */}
       <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex h-[38px] items-center gap-1.5 bg-gradient-to-b from-black/85 to-transparent px-2">
-        <div className="flex items-center gap-1 rounded-full border border-red-500/40 bg-black/70 py-0.5 pr-2 pl-1">
+        <button
+          type="button"
+          onClick={() => toast.show(`생명: 적이 코어에 닿으면 줄어요. ${starRule} · 보스가 닿으면 즉시 패배`)}
+          className={cx("pointer-events-auto flex items-center gap-1 rounded-full border bg-black/70 py-0.5 pr-1.5 pl-1", s.time - leakT.current < 1.2 ? "animate-pulse border-red-400 bg-red-950/80" : "border-red-500/40")}
+        >
           <Heart className="size-4 fill-red-500 text-red-500" />
           <span className="font-mono text-[13px] font-black text-red-100 tabular-nums">{s.lives}</span>
-        </div>
-        <div className="flex items-center gap-1 rounded-full border border-violet-400/50 bg-black/70 py-0.5 pr-2 pl-1">
+          <span className="flex">
+            {[0, 1, 2].map((i) => (
+              <Star key={i} className={cx("size-2.5", i < starsNow ? "fill-amber-300 text-amber-300" : "text-stone-600")} />
+            ))}
+          </span>
+        </button>
+        <button type="button" onClick={() => toast.show("마력: 소환 · 강화 · 군주 강화 · 재건에 써요. 초당 자동으로 차고, 적을 처치하면 더 얻어요")} className="pointer-events-auto flex items-center gap-1 rounded-full border border-violet-400/50 bg-black/70 py-0.5 pr-2 pl-1">
           <span className="flex size-4 items-center justify-center rounded-full bg-gradient-to-b from-violet-300 to-indigo-700 text-[9px] font-black text-indigo-950">◆</span>
           <span className="font-mono text-[13px] font-black text-violet-100 tabular-nums">{Math.floor(s.mana)}</span>
           <span className="font-mono text-[9px] text-violet-300/70">+{manaRegen(s).toFixed(1)}/s</span>
-        </div>
-        <div className={cx("flex items-center gap-1 rounded-full border bg-black/70 py-0.5 pr-2 pl-1.5", cmdUsed >= cmdCap ? "border-amber-400/80" : "border-stone-600/60")}>
+        </button>
+        <button
+          type="button"
+          onClick={() => toast.show("지휘: 동시에 둘 수 있는 개체 한도. 카드마다 칸을 차지하고, 보조 코어가 살아 있으면 늘어나요")}
+          className={cx("pointer-events-auto flex items-center gap-1 rounded-full border bg-black/70 py-0.5 pr-2 pl-1.5", cmdUsed >= cmdCap ? "border-amber-400/80" : "border-stone-600/60")}
+        >
           <Swords className="size-3.5 text-amber-200" />
+          <span className="text-[9px] font-bold text-amber-200/80">지휘</span>
           <span className="font-mono text-[12px] font-bold text-amber-100 tabular-nums">
             {cmdUsed}/{cmdCap}
           </span>
-        </div>
+        </button>
         <div className="mx-auto flex flex-col items-center leading-tight">
           <span className="text-[12.5px] font-extrabold text-bone [text-shadow:0_1px_3px_black]">
             {prep ? "준비 시간" : `웨이브 ${s.waveIdx} / ${s.stage.waves.length}`}
@@ -1159,6 +1314,8 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
           onUpgrade={onLordUpgrade}
           onLord={onLord}
           onSkill={onSkill}
+          onInfo={(t) => toast.show(t)}
+          upgradeInfo={lordUpgradeInfo}
         />
       ) : null}
 
@@ -1179,7 +1336,17 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
           <CamBtn label="메인 코어" onClick={toCore}>
             <span className="text-[10px] font-black text-violet-200">코어</span>
           </CamBtn>
+          <CamBtn label="미니맵 범례" onClick={() => setLegend((v) => !v)}>
+            <CircleHelp className="size-3.5" />
+          </CamBtn>
         </div>
+        {legend ? (
+          <div className="absolute right-0 bottom-[calc(100%+4px)] w-[150px] rounded-md border border-amber-800/70 bg-black/90 p-1.5 text-[9.5px] leading-snug text-bone">
+            <p><span className="text-violet-300">●</span> 메인 코어 · <span className="text-sky-300">●</span> 보조 코어</p>
+            <p><span className="text-red-400">●</span> 적 · <span className="text-emerald-300">●</span> 아군 · <span className="text-amber-300">●</span> 군주</p>
+            <p>노란 테두리 = 지금 화면 · 보조 코어 깜빡임 = 공격받는 중</p>
+          </div>
+        ) : null}
         <canvas
           ref={miniRef}
           onPointerDown={onMinimap}
@@ -1228,7 +1395,19 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
         <ResultPanel
           result={result}
           stage={stage}
-          report={stage.report}
+          report={guildReport({
+            victory: result.outcome.victory,
+            lives: result.outcome.lives,
+            maxLives: s.maxLives,
+            kills: result.outcome.kills,
+            leaks: result.outcome.leaks,
+            lordDeaths: result.outcome.lordDeaths,
+            earlyCalls: result.outcome.earlyCalls,
+            S: stage.index,
+          })}
+          damage={topDamage(s.stats.damageBy, LORDS[s.lordId]?.name ?? "")}
+          tip={leakTip(s.stats.leaksBy)}
+          starRule={story0 ? STAR_LIVES[stage.difficulty] : undefined}
           hasNext={hasNext}
           onNext={() => startStage({ difficulty: ref.difficulty, index: ref.index + 1 })}
           onRetry={() => restartBattle()}
@@ -1236,6 +1415,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
           onLegion={() => changeScene("LEGION")}
         />
       ) : null}
+      {result && postStory.length ? <StoryCardModal card={postStory[0]} isBoss={false} label={stage.label} onDone={() => setPostStory((q) => q.slice(1))} /> : null}
     </div>
   );
 }

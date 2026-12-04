@@ -74,7 +74,7 @@ export const SUBCORE_SAFE_RADIUS = 120;
 export const RECALL_REFUND = 0.6;
 
 export const PREP_SEC = 40;
-export const WAVE_GAP_SEC = 30;
+export const WAVE_GAP_SEC = 24;
 export const WAVE_CLEARED_GAP_SEC = 8;
 export const EARLY_CALL_MIN_ELAPSED = 10;
 /** 현재 웨이브 출현 시간의 이 비율이 지나면 다음 웨이브를 부를 수 있다 (1 = 모두 나온 뒤) — 웨이브 겹침의 크기 */
@@ -102,9 +102,11 @@ export const LORD_IDLE_SEC = 4;
 /** 군주 전투 중 마력 강화 Ⅰ→Ⅳ (SPEC_V4 §7.0) — Ⅳ는 해금 시점 최고 몬스터의 Ⅳ보다 조금 강하게 */
 export const LORD_TIER_STAT: Record<Tier, number> = { 1: 1, 2: 1.5, 3: 2.05, 4: 2.7 };
 /** Ⅱ·Ⅲ·Ⅳ로 올리는 마력 (군주별 tierCostMul 을 곱한다) */
-export const LORD_TIER_COST: Record<Exclude<Tier, 1>, number> = { 2: 110, 3: 170, 4: 260 };
+export const LORD_TIER_COST: Record<Exclude<Tier, 1>, number> = { 2: 95, 3: 145, 4: 220 };
 /** Ⅳ에서 저지 +1 */
 export const LORD_IV_BLOCK_ADD = 1;
+/** Ⅳ 단계 군주 스킬 위력 배수 (v5) */
+export const LORD_IV_SKILL_MUL = 1.2;
 export const MONSTER_LEASH = 120;
 export const RALLY_RANGE = 160;
 export const SKILL_AIM_SLOWMO = 0.3;
@@ -528,9 +530,9 @@ export const TRAPS: Record<TrapId, TrapDef> = {
     cost: 40,
     command: 1,
     hp: 0,
-    atk: 110,
+    atk: 140,
     aspd: 0,
-    period: 20,
+    period: 14,
     range: 0,
     trigger: 26,
     aoe: 64,
@@ -546,7 +548,7 @@ export const TRAPS: Record<TrapId, TrapDef> = {
     },
     branchCost: 600,
     unlock: { gold: 0, afterStage: 0 },
-    short: "길 위 매복 · 재장전 20초",
+    short: "길 위 매복 · 재장전 14초",
     description: "밟히면 터진다. 발동 시점을 늦춰 무리를 한꺼번에 노린다.",
   },
   "spike-floor": {
@@ -613,9 +615,9 @@ export const TRAPS: Record<TrapId, TrapDef> = {
     cost: 70,
     command: 1,
     hp: 0,
-    atk: 24,
+    atk: 32,
     aspd: 0,
-    period: 22,
+    period: 15,
     range: 0,
     trigger: 26,
     aoe: 80,
@@ -643,9 +645,9 @@ export const TRAPS: Record<TrapId, TrapDef> = {
     cost: 90,
     command: 1,
     hp: 0,
-    atk: 70,
+    atk: 90,
     aspd: 0,
-    period: 18,
+    period: 12,
     range: 0,
     trigger: 30,
     aoe: 70,
@@ -904,7 +906,7 @@ export const ENEMIES: Record<EnemyId, EnemyDef> = {
     bounty: 14, lives: 2, size: 16, firstStage: 4, sprite: "shieldbearer", description: "물리 피해 60%를 막는 거대한 방패. 통과하면 생명 2.",
   }),
   griffin: enemy({
-    id: "griffin", name: "그리폰 기수", cls: "BASIC", hp: 264, atk: 14, aspd: 1.0, move: 50, range: 0, armor: 0, magicResist: 0,
+    id: "griffin", name: "그리폰 기수", cls: "BASIC", hp: 225, atk: 14, aspd: 1.0, move: 50, range: 0, armor: 0, magicResist: 0,
     bounty: 9, lives: 1, size: 16, firstStage: 5, flying: true, canHitAir: true, sprite: "griffin",
     description: "하늘을 날아 저지되지 않는다. 공중 공격이 되는 개체만 맞힌다.",
   }),
@@ -920,6 +922,11 @@ export const ENEMIES: Record<EnemyId, EnemyDef> = {
     id: "hunter", name: "현상금 사냥꾼", cls: "BASIC", hp: 400, atk: 26, aspd: 1.1, move: 60, range: 0, armor: 0.2, magicResist: 0.15,
     bounty: 12, lives: 1, size: 14, firstStage: 9, lordHunter: true, lordDamageMul: 1.5, onHit: [{ status: "BLEED" }, { status: "SLOW" }], sprite: "hunter",
     description: "군주의 목에 걸린 현상금을 노린다. 200 안의 군주를 쫓아가 출혈·둔화를 걸고, 군주에게 피해 1.5배.",
+  }),
+  "treasure-cart": enemy({
+    id: "treasure-cart", name: "보물 수레", cls: "BASIC", hp: 200, atk: 0, aspd: 0, move: 92, range: 0, armor: 0.2, magicResist: 0.2,
+    bounty: 0, lives: 0, size: 14, firstStage: 2, cart: 60, sprite: "treasure-cart",
+    description: "길드의 보급 수레. 저지되지 않고 빠르게 지나간다. 놓쳐도 손해는 없지만 잡으면 마력 +60.",
   }),
   paladin: enemy({
     lordDamageMul: 1.5, id: "paladin", name: "팔라딘", cls: "HERO", hp: 1400, atk: 30, aspd: 0.85, move: 34, range: 0, armor: 0.4, magicResist: 0.3,
