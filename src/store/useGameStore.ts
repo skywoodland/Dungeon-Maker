@@ -196,7 +196,10 @@ type ProgressView = Pick<SaveData, "stageRecords">;
 
 export function isStageUnlocked(save: ProgressView, difficulty: Difficulty, S: number): boolean {
   if (S < 1 || S > STAGE_COUNT) return false;
-  if (difficulty === "HEROIC") return !!save.stageRecords[stageKey("NORMAL", S)]?.cleared;
+  // 영웅은 일반과 별개로 1-1부터 차례로 연다 (영웅 1-1은 일반 1-1 클리어 시 개방)
+  // 이전 규칙으로 이미 깬 영웅 스테이지는 계속 열어 둔다
+  if (difficulty === "HEROIC" && save.stageRecords[stageKey("HEROIC", S)]?.cleared) return true;
+  if (difficulty === "HEROIC") return S === 1 ? !!save.stageRecords[stageKey("NORMAL", 1)]?.cleared : !!save.stageRecords[stageKey("HEROIC", S - 1)]?.cleared;
   return S === 1 || !!save.stageRecords[stageKey("NORMAL", S - 1)]?.cleared;
 }
 
@@ -208,6 +211,16 @@ export function shopOpen(save: ProgressView, afterStage: number): boolean {
 export function lordShopOpen(save: ProgressView, id: LordId): boolean {
   const ch = LORDS[id].afterChapter;
   return ch === 0 || highestClearedNormal(save) >= ch * 4;
+}
+
+/** 영웅 난이도에서 1-1부터 연속으로 클리어한 마지막 스테이지 */
+export function highestClearedHeroic(save: ProgressView): number {
+  let best = 0;
+  for (let S = 1; S <= STAGE_COUNT; S++) {
+    if (save.stageRecords[stageKey("HEROIC", S)]?.cleared) best = S;
+    else break;
+  }
+  return best;
 }
 
 export function highestChapter(save: ProgressView): number {
@@ -260,8 +273,7 @@ function unlockNotes(before: number, after: number): string[] {
     const ch = LORDS[id].afterChapter;
     if (ch > 0 && ch * 4 > before && ch * 4 <= after) out.push(`군주 「${LORDS[id].name}」 구매 가능`);
   }
-  if (before < 1 && after >= 1) out.push("1-2: 군주 이동 · 스킬 · 보조 코어 재건 개방");
-  if (before < 2 && after >= 2) out.push("1-3: 조기 호출 · 집결 깃발 · 발동 시점 개방");
+  if (before < 1 && after >= 1) out.push("1-2: 군주 강화 · 스킬 · 보조 코어 재건 · 집결 깃발 · 발동 시점 개방");
   return out;
 }
 
@@ -400,7 +412,10 @@ export const useGameStore = create<GameState>()(
           }
           const after = highestClearedNormal({ stageRecords });
           const unlocks = unlockNotes(before, after);
-          if (outcome.victory && ref.difficulty === "NORMAL" && !record?.cleared) unlocks.push(`${getStage("NORMAL", ref.index).label} 영웅 난이도 개방`);
+          if (outcome.victory && !record?.cleared) {
+            if (ref.difficulty === "NORMAL" && ref.index === 1) unlocks.push("영웅 난이도 개방 — 영웅 1-1부터 차례로 도전");
+            if (ref.difficulty === "HEROIC" && ref.index < STAGE_COUNT) unlocks.push(`영웅 ${getStage("HEROIC", ref.index + 1).label} 개방`);
+          }
           const daily = applyBattleToDaily(s.daily, {
             victory: outcome.victory,
             kills: outcome.kills,

@@ -231,9 +231,11 @@ export function LordPanel({
           upgradeCost === null ? "border-fuchsia-400/60 from-fuchsia-950 to-black" : canUpgrade ? "border-amber-300 from-amber-700 to-stone-950" : "border-stone-600 from-stone-800 to-stone-950 opacity-80",
         )}
       >
-        <ChevronsUp className={cx("size-4", canUpgrade ? "text-amber-100" : "text-stone-400")} />
+        {skillLocked ? null : <ChevronsUp className={cx("size-4", canUpgrade ? "text-amber-100" : "text-stone-400")} />}
         {upgradeCost === null ? (
           <span className="text-[9px] font-black text-fuchsia-100">MAX</span>
+        ) : skillLocked ? (
+          <Lock className="size-3.5 text-stone-400" />
         ) : (
           <>
             <span className="text-[9px] font-black text-bone">{TIER_NAME[(tier + 1) as Tier]}</span>

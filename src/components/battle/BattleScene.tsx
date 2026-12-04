@@ -237,7 +237,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
   }, [banner]);
 
   const queueGuide = useCallback((id: string) => {
-    if (useGameStore.getState().seenGuides.includes(id)) return;
+    if (ended.current || useGameStore.getState().seenGuides.includes(id)) return;
     setGuides((g) => (g.includes(id) ? g : [...g, id]));
   }, []);
 
@@ -247,6 +247,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
     (victory: boolean) => {
       if (ended.current) return;
       ended.current = true;
+      setGuides([]);
       const s = sRef.current;
       const r = finishBattle({
         victory,
@@ -865,7 +866,8 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
   const remaining = enemiesRemaining(s);
   const cmdUsed = commandUsed(s);
   const cmdCap = commandCap(s);
-  const guide = guides.length ? guideById(guides[0]) : undefined;
+  // 판이 끝나면 남은 안내 카드는 띄우지 않는다 (결과 화면 위로 겹치지 않게)
+  const guide = guides.length && !s.outcome ? guideById(guides[0]) : undefined;
 
   // 1-1 단계 배너 (SPEC §2.4)
   let tutorialStep: string | null = null;
@@ -1045,7 +1047,8 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
       );
   }
 
-  const hasNext = ref.difficulty === "NORMAL" ? ref.index < STAGE_COUNT : ref.index < STAGE_COUNT && !!useGameStore.getState().stageRecords[stageKey("NORMAL", ref.index + 1)]?.cleared;
+  // 이긴 판의 다음 스테이지 — 일반 · 영웅 모두 같은 난이도 안에서 차례로 열린다
+  const hasNext = ref.index < STAGE_COUNT;
 
   return (
     <div className="absolute inset-0 overflow-hidden bg-black">

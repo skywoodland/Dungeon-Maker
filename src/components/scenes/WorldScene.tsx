@@ -13,7 +13,7 @@ import { CHAPTER_NAMES, ENEMIES, FIRST_CLEAR_MUL, HEROIC_MUL, REPLAY_MUL, baseGo
 import { getStage, stageHeadcount, stageKey } from "@/data/stages";
 import { dailyMissionsFor, currentDaily, DAILY_MISSIONS } from "@/data/missions";
 import { highestClearedNormal } from "@/data/guides";
-import { isStageUnlocked, useGameStore } from "@/store/useGameStore";
+import { highestClearedHeroic, isStageUnlocked, useGameStore } from "@/store/useGameStore";
 import type { Difficulty } from "@/types/game";
 
 import { CurrencyHud, GameButton, IconButton, OverlayButtons, Segmented, Stars, cx, fmt } from "../ui/GameUI";
@@ -40,10 +40,20 @@ export function WorldScene() {
   const daily = useGameStore((s) => s.daily);
 
   const progress = highestClearedNormal({ stageRecords });
-  const frontier = Math.min(20, progress + 1);
-  const [chapter, setChapter] = useState(Math.ceil(frontier / 4));
-  const [difficulty, setDifficulty] = useState<Difficulty>("NORMAL");
-  const [selected, setSelected] = useState(frontier);
+  const heroicProgress = highestClearedHeroic({ stageRecords });
+  const frontierOf = (d: Difficulty) => Math.min(20, (d === "HEROIC" ? heroicProgress : progress) + 1);
+  const [chapter, setChapter] = useState(Math.ceil(frontierOf("NORMAL") / 4));
+  const [difficulty, setDifficultyRaw] = useState<Difficulty>("NORMAL");
+  const [selected, setSelected] = useState(frontierOf("NORMAL"));
+  // 난이도마다 진행이 따로라, 바꾸면 그 난이도의 최전선으로 옮긴다
+  const frontier = frontierOf(difficulty);
+  const setDifficulty = (d: Difficulty) => {
+    if (d === difficulty) return;
+    setDifficultyRaw(d);
+    const f = frontierOf(d);
+    setChapter(Math.ceil(f / 4));
+    setSelected(f);
+  };
 
   const S = Math.min(Math.max(selected, (chapter - 1) * 4 + 1), chapter * 4);
   const stage = useMemo(() => getStage(difficulty, S), [difficulty, S]);
@@ -67,7 +77,7 @@ export function WorldScene() {
           <ChevronLeft className="size-5" />
         </IconButton>
         <p className="text-[15px] font-extrabold text-bone">월드맵</p>
-        <span className="text-[11px] text-ash">진행 {progress}/20</span>
+        <span className="text-[11px] text-ash">{difficulty === "HEROIC" ? "영웅 " : ""}진행 {difficulty === "HEROIC" ? heroicProgress : progress}/20</span>
         <div className="ml-auto flex items-center gap-1.5">
           <CurrencyHud />
           <IconButton label="일일 임무" className="touch-hit-down relative" onClick={() => openOverlay("MISSIONS")}>
@@ -121,7 +131,7 @@ export function WorldScene() {
               onChange={setDifficulty}
               options={[
                 { value: "NORMAL", label: "일반" },
-                { value: "HEROIC", label: "영웅", disabled: !heroicOpen((chapter - 1) * 4 + 1) },
+                { value: "HEROIC", label: "영웅", disabled: !heroicOpen(1) },
               ]}
             />
           </div>
@@ -183,7 +193,7 @@ export function WorldScene() {
             <MapThumb mapId={stage.mapId} boss={stage.isBoss} className="h-[92px] w-full" />
           </div>
           <div className="mt-1.5 grid grid-cols-3 gap-1 text-center">
-            <Info label="웨이브" value="10" />
+            <Info label="웨이브" value={`${stage.waves.length}`} />
             <Info label="모험가" value={`${stageHeadcount(stage)}`} />
             <Info label="생명" value={<span className="inline-flex items-center gap-0.5"><Heart className="size-3 fill-red-500 text-red-500" />{stage.lives}</span>} />
           </div>
@@ -219,7 +229,7 @@ export function WorldScene() {
               </>
             ) : (
               <>
-                <Lock className="size-4" /> {difficulty === "HEROIC" ? "일반 클리어 필요" : "이전 스테이지 클리어"}
+                <Lock className="size-4" /> {difficulty === "HEROIC" && S === 1 ? "일반 1-1 클리어 필요" : difficulty === "HEROIC" ? "이전 영웅 스테이지 클리어" : "이전 스테이지 클리어"}
               </>
             )}
           </GameButton>
