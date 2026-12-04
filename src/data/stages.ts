@@ -6,9 +6,10 @@
  * - 웨이브마다 들어오는 입구를 정하고, 그룹마다 경로를 나눠 갈림길 선택을 강요한다
  */
 
-import type { ChapterId, Difficulty, EnemyId, SpawnGroup, StageDef, StageKey, StoryCard, WaveDef } from "../types/game";
+import type { ChapterId, Difficulty, EnemyId, SpawnGroup, StageDef, StageKey, WaveDef } from "../types/game";
 import { CHAPTER_BOSS, CHAPTER_ECONOMY, ENEMIES, LIVES, STAGES_PER_CHAPTER, STAGE_COUNT, CHAPTER_CROWD, enemyMultiplier, waveCountFor } from "./balance";
 import { MAPS, mulberry32 } from "./maps";
+import { NIGHTMARE_STORY, STAGE_STORY } from "./story";
 
 export const stageKey = (difficulty: Difficulty, index: number): StageKey => `${difficulty}-${index}`;
 
@@ -28,25 +29,7 @@ export function stageLabel(S: number): string {
 /* 서사                                                                 */
 /* ------------------------------------------------------------------ */
 
-const STORY: Record<number, StoryCard> = {
-  1: { title: "던전이 깨어나다", lines: ["오래 잠든 던전의 심장이 다시 뛴다.", "소문을 들은 견습 모험가들이 몰려온다.", "군단을 세우고, 코어를 지켜라."] },
-  4: { title: "용병왕 그롬", lines: ["\"던전의 보물은 내 거다!\"", "용병왕이 부하를 이끌고 동굴 끝까지 밀고 들어온다."] },
-  5: { title: "붉은 협곡", lines: ["동굴 너머 협곡에 사냥꾼 길드가 진을 쳤다.", "하늘에서 그리폰 기수가 내려온다."] },
-  8: { title: "사냥꾼 여왕 실바", lines: ["\"네 군주의 가죽은 내 벽에 걸리겠지.\"", "여왕의 화살은 세 갈래로 날아온다."] },
-  9: { title: "수정 광산", lines: ["깊은 광산의 수정이 마력으로 빛난다.", "왕립 마법원이 광맥을 노린다."] },
-  12: { title: "대현자 오르빈", lines: ["\"던전의 심장을 연구하겠다.\"", "순간이동하는 현자를 붙잡아라."] },
-  13: { title: "무너진 성당", lines: ["폐허가 된 성당 아래에 던전이 닿았다.", "성기사단이 정화를 선언했다."] },
-  16: { title: "대성녀 엘리아", lines: ["\"쓰러진 자들이여, 다시 일어나라.\"", "성녀는 죽은 모험가를 되살린다."] },
-  17: { title: "용암 심연", lines: ["던전이 대지의 심장까지 내려왔다.", "마지막 용사 파티가 모든 길로 쳐들어온다."] },
-  20: { title: "용사 레온", lines: ["\"이 던전을 끝내러 왔다.\"", "모든 입구에서 빛이 쏟아진다. 최후의 결전."] },
-};
 
-const REPORTS = [
-  "모험가들이 물러갔다. 던전의 소문이 더 퍼진다.",
-  "갈림길을 지켜 냈다. 보조 코어가 마력을 모은다.",
-  "약탈자들이 빈손으로 돌아갔다.",
-  "던전이 한층 깊어졌다.",
-];
 
 /* ------------------------------------------------------------------ */
 /* 웨이브 생성                                                           */
@@ -320,8 +303,7 @@ function makeStage(difficulty: Difficulty, S: number): StageDef {
     commandCap: eco.command,
     factor: eco.factor,
     lives: LIVES[difficulty],
-    storyCard: difficulty === "NORMAL" ? STORY[S] : undefined,
-    report: STORY[S] ? undefined : REPORTS[S % REPORTS.length],
+    storyCard: difficulty === "NORMAL" ? STAGE_STORY[S] : S === 1 ? NIGHTMARE_STORY : undefined,
     newEnemies: [...here].filter((id) => !seen.has(id)),
   };
 }

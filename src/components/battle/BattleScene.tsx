@@ -17,6 +17,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as
 
 import { ENEMIES, FEATURE_TEXT, LORDS, SKILLS, SKILL_AIM_SLOWMO, LORD_TIER_STAT, STAGE_COUNT, STAR_LIVES, TRAPS } from "@/data/balance";
 import { cardBrief, enemyTags, enemyWeakness } from "@/data/describe";
+import { BOSS_LINES, ENDINGS, HERO_LINES, LORD_JOIN, guildReport } from "@/data/story";
 import { battleFeatures, guideById, introGuidesFor } from "@/data/guides";
 import { getStage, stageHeadcount, stageKey, waveSummary } from "@/data/stages";
 import {
@@ -67,7 +68,7 @@ import {
 } from "@/engine/battle";
 import { playSfx, type SfxName } from "@/engine/sound";
 import { useGameStore, type StageRef, type StageResult } from "@/store/useGameStore";
-import { BATTLE_SPEEDS, type Branch, type CardRef, type Tier, type Vec2 } from "@/types/game";
+import { BATTLE_SPEEDS, type Branch, type CardRef, type EnemyId, type StoryCard, type Tier, type Vec2 } from "@/types/game";
 
 import { StoryCardModal } from "../modals/StoryCardModal";
 import { GuideCard, skipAllGuides } from "../ui/GuideCard";
@@ -199,6 +200,10 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
   const leakT = useRef(-99);
   const [banner, setBanner] = useState<Banner | null>(null);
   const [result, setResult] = useState<StageResult | null>(null);
+  /** 승리 직후 연출 카드 (군주 합류 · 엔딩) */
+  const [postStory, setPostStory] = useState<StoryCard[]>([]);
+  const bossSeen = useRef(new Map<number, { name: string; id: EnemyId; half: boolean; down: boolean }>());
+  const bossCheckRef = useRef<() => void>(() => undefined);
   const [story, setStory] = useState(() => !!stage.storyCard && !useGameStore.getState().seenStoryCards.includes(key));
   const [guides, setGuides] = useState<string[]>(() => {
     const seen = useGameStore.getState().seenGuides;
@@ -255,6 +260,12 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
       ended.current = true;
       setGuides([]);
       const s = sRef.current;
+      const st = useGameStore.getState();
+      const wasCleared = !!st.stageRecords[stageKey(stage.difficulty, stage.index)]?.cleared;
+      const cards: StoryCard[] = [];
+      if (victory && stage.index === STAGE_COUNT && !wasCleared) cards.push(ENDINGS[stage.difficulty]);
+      const join = LORD_JOIN[stage.index];
+      if (victory && stage.difficulty === "NORMAL" && !wasCleared && join && !st.ownedLords.includes(join.lord)) cards.push(join.card);
       const r = finishBattle({
         victory,
         lives: s.lives,
@@ -270,7 +281,10 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
       });
       setRing(null);
       setAimSlot(null);
-      setTimeout(() => setResult(r), 900);
+      setTimeout(() => {
+        setPostStory(cards);
+        setResult(r);
+      }, 900);
     },
     [finishBattle],
   );
@@ -330,14 +344,18 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
           case "LORD_BACK":
             showToast(`${LORDS[s.lordId].name} 부활!`);
             break;
-          case "HERO":
-            pushBanner({ title: `영웅 등장 — ${e.name}`, sub: "통과하면 생명 -3", tone: "hero" });
+          case "HERO": {
+            const hid = (Object.keys(ENEMIES) as EnemyId[]).find((k) => ENEMIES[k].name === e.name);
+            pushBanner({ title: `영웅 등장 — ${e.name}`, sub: `${(hid && HERO_LINES[hid]) || ""}  통과하면 생명 -3`, tone: "hero" });
             queueGuide("b-hero");
             break;
-          case "BOSS":
-            pushBanner({ title: `보스 등장 — ${e.name}`, sub: "통과하면 패배!", tone: "boss" });
+          }
+          case "BOSS": {
+            const bid = (Object.keys(ENEMIES) as EnemyId[]).find((k) => ENEMIES[k].name === e.name);
+            pushBanner({ title: `보스 등장 — ${e.name}`, sub: `${(bid && BOSS_LINES[bid]?.enter) || ""}  통과하면 즉시 패배!`, tone: "boss" });
             queueGuide("b-boss");
             break;
+          }
           case "SOUND": {
             const n = SFX[e.sfx];
             if (n) playSfx(n);
@@ -416,6 +434,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
         if (n >= 40) acc = 0;
         const ev = drainEvents(s);
         if (ev.length) handleEventsRef.current(ev);
+        bossCheckRef.current();
       } else acc = 0;
       drawBattle(ctx, s, camRef.current, uiRef.current, pixelK.current);
       mm += dt;
@@ -913,6 +932,34 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
           : "④ 입구의 해골을 두 번 눌러 웨이브를 시작하세요";
   }
 
+  // 보스 대사: 체력 절반 · 쓰러짐 (매 프레임 확인)
+  bossCheckRef.current = () => {
+    const bs = sRef.current;
+    for (const u of bs.units) {
+      if (!u.isBoss || u.side !== "ENEMY") continue;
+      let rec = bossSeen.current.get(u.uid);
+      if (!rec) {
+        rec = { name: u.name, id: u.defId as EnemyId, half: false, down: false };
+        bossSeen.current.set(u.uid, rec);
+      }
+      const lines = BOSS_LINES[rec.id];
+      if (!lines) continue;
+      if (!u.dead && !rec.half && u.hp < u.maxHp * 0.5) {
+        rec.half = true;
+        pushBanner({ title: rec.name, sub: lines.half, tone: "boss" });
+      }
+    }
+    for (const [uid, rec] of bossSeen.current) {
+      if (rec.down) continue;
+      const u = unitById(bs, uid);
+      if ((!u || u.dead) && bs.outcome !== "DEFEAT" && bs.lives > 0) {
+        rec.down = true;
+        const lines = BOSS_LINES[rec.id];
+        if (lines) pushBanner({ title: `${rec.name} 쓰러짐`, sub: lines.down, tone: "hero" });
+      }
+    }
+  };
+
   // 원형 메뉴 화면 좌표
   let ringNode: ReactNode = null;
   let infoNode: ReactNode = null;
@@ -1318,7 +1365,16 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
         <ResultPanel
           result={result}
           stage={stage}
-          report={stage.report}
+          report={guildReport({
+            victory: result.outcome.victory,
+            lives: result.outcome.lives,
+            maxLives: s.maxLives,
+            kills: result.outcome.kills,
+            leaks: result.outcome.leaks,
+            lordDeaths: result.outcome.lordDeaths,
+            earlyCalls: result.outcome.earlyCalls,
+            S: stage.index,
+          })}
           hasNext={hasNext}
           onNext={() => startStage({ difficulty: ref.difficulty, index: ref.index + 1 })}
           onRetry={() => restartBattle()}
@@ -1326,6 +1382,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
           onLegion={() => changeScene("LEGION")}
         />
       ) : null}
+      {result && postStory.length ? <StoryCardModal card={postStory[0]} isBoss={false} label={stage.label} onDone={() => setPostStory((q) => q.slice(1))} /> : null}
     </div>
   );
 }

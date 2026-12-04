@@ -250,6 +250,8 @@ export interface GroundZone {
   delay?: number;
   payload?: number;
   power?: number;
+  /** 피해 기여 키 (함정 장판) */
+  tag?: string;
 }
 
 export interface FloatText {
@@ -301,6 +303,8 @@ export interface BattleStats {
   lordDeaths: number;
   /** 군주(스킬 포함)가 마무리한 처치 */
   lordKills: number;
+  /** 적에게 준 피해 — "MONSTER:goblin" · "TRAP:mine" · "LORD" · "STATUS"(상태이상) */
+  damageBy: Record<string, number>;
 }
 
 export interface BattleFeatures {
@@ -368,6 +372,8 @@ export interface BattleState {
   skillMax: [number, number];
   outcome: "VICTORY" | "DEFEAT" | null;
   stats: BattleStats;
+  /** 출처 없는 피해(함정 · 장판 · 상태이상)의 기여 키 */
+  dmgTag: string | null;
   shake: number;
   recentDead: { enemy: EnemyId; route: number; dist: number }[];
   heroSeen: Set<string>;
@@ -547,7 +553,8 @@ export function createBattle(cfg: BattleConfig): BattleState {
     skillCds: [0, 0],
     skillMax: [0, 0],
     outcome: null,
-    stats: { kills: 0, leaks: 0, earlyCalls: 0, skills: 0, upgrades: 0, summons: 0, subcoresLost: 0, manaEarned: 0, lordDeaths: 0, lordKills: 0 },
+    stats: { kills: 0, leaks: 0, earlyCalls: 0, skills: 0, upgrades: 0, summons: 0, subcoresLost: 0, manaEarned: 0, lordDeaths: 0, lordKills: 0, damageBy: {} },
+    dmgTag: null,
     shake: 0,
     recentDead: [],
     heroSeen: new Set(),
@@ -1353,6 +1360,19 @@ function vulnerability(s: BattleState, u: Unit): number {
 }
 
 /** 피해 적용. 반환: 실제 피해량 */
+function damageKey(s: BattleState, source: Unit | null): string | null {
+  if (source) {
+    if (source.kind === "LORD") return "LORD";
+    if (source.card) return `${source.card.kind}:${source.card.id}`;
+    if (source.owner >= 0) {
+      const o = unitById(s, source.owner);
+      if (o?.card) return `${o.card.kind}:${o.card.id}`;
+    }
+    return null;
+  }
+  return s.dmgTag;
+}
+
 export function dealDamage(s: BattleState, target: Unit, raw: number, nature: DamageNature, source: Unit | null, opts: { crit?: boolean; dot?: boolean; silent?: boolean } = {}): number {
   if (target.dead || raw <= 0) return 0;
   if (target.invulnT > 0) {
@@ -1376,6 +1396,10 @@ export function dealDamage(s: BattleState, target: Unit, raw: number, nature: Da
     if (dmg <= 0) return absorbed;
   }
   dmg = Math.max(0.5, dmg);
+  if (target.side === "ENEMY") {
+    const key = damageKey(s, source);
+    if (key) s.stats.damageBy[key] = (s.stats.damageBy[key] ?? 0) + Math.min(dmg, Math.max(0, target.hp));
+  }
   // 듀라한 불사
   if (target.hp - dmg <= 0 && target.mods.undyingSec && !target.undyingUsed) {
     target.undyingUsed = true;
@@ -1653,6 +1677,7 @@ function chainLightning(s: BattleState, src: Unit | null, first: Unit, dmg: numb
 
 function updateStatuses(s: BattleState, u: Unit, dt: number) {
   if (u.statuses.length === 0) return;
+  s.dmgTag = "STATUS";
   for (const st of u.statuses) {
     st.t -= dt;
     if (st.id === "BLEED") {
@@ -1663,8 +1688,12 @@ function updateStatuses(s: BattleState, u: Unit, dt: number) {
     } else if (st.id === "BURN") {
       dealDamage(s, u, st.casterAtk * BURN_ATK_RATIO * dt, "MAGIC", null, { dot: true, silent: true });
     }
-    if (u.dead) return;
+    if (u.dead) {
+      s.dmgTag = null;
+      return;
+    }
   }
+  s.dmgTag = null;
   u.statuses = u.statuses.filter((st) => st.t > 0);
 }
 
@@ -2415,6 +2444,7 @@ function explodeTrap(s: BattleState, t: Trap) {
       side: "ALLY",
       slow: t.mods.slow,
       vulnerable: t.mods.vulnerable,
+      tag: `TRAP:${def.id}`,
     });
     addFx(s, "BOOM", t.pos, 0.5, p.aoe * 0.6, "#a3e635");
     sound(s, "BOOM");
@@ -2430,12 +2460,13 @@ function explodeTrap(s: BattleState, t: Trap) {
   addFx(s, "BOOM", t.pos, 0.5, p.aoe, "#fb923c");
   s.shake = Math.max(s.shake, 0.12);
   sound(s, "BOOM");
-  if (t.mods.fireZone) s.zones.push({ id: s.nextUid++, kind: "FIRE", pos: { ...t.pos }, radius: p.aoe * 0.8, t: 0, dur: 4, dps: p.atk * 0.25, side: "ALLY" });
+  if (t.mods.fireZone) s.zones.push({ id: s.nextUid++, kind: "FIRE", pos: { ...t.pos }, radius: p.aoe * 0.8, t: 0, dur: 4, dps: p.atk * 0.25, side: "ALLY", tag: `TRAP:${def.id}` });
 }
 
 function updateTraps(s: BattleState, dt: number) {
   for (const t of s.traps) {
     const def = TRAPS[t.defId as keyof typeof TRAPS];
+    s.dmgTag = `TRAP:${t.defId}`;
     if (def.kind === "FLOOR") {
       const p = trapPower(s, t);
       for (const e of enemiesNear(s, t.pos, p.aoe, false)) {
@@ -2505,6 +2536,7 @@ function updateTraps(s: BattleState, dt: number) {
 function updateZones(s: BattleState, dt: number) {
   for (const z of s.zones) {
     z.t += dt;
+    s.dmgTag = z.tag ?? null;
     if (z.kind === "POISON" || z.kind === "FIRE") {
       for (const e of enemiesNear(s, z.pos, z.radius, false)) {
         if (z.kind === "POISON") {
@@ -2530,6 +2562,7 @@ function updateZones(s: BattleState, dt: number) {
       sound(s, "BOOM");
     }
   }
+  s.dmgTag = null;
   s.zones = s.zones.filter((z) => z.t < z.dur);
 }
 
@@ -2715,6 +2748,7 @@ export function stepBattle(s: BattleState, dt: number) {
   for (const u of s.units) if (u.side === "ALLY") updateAlly(s, u, dt);
   for (const u of s.units) if (u.side === "ENEMY" && !u.dead) updateEnemy(s, u, dt);
   updateTraps(s, dt);
+  s.dmgTag = null;
   updateProjectiles(s, dt);
   updateZones(s, dt);
   updateSubCores(s, dt);

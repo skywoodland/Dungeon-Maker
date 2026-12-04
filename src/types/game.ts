@@ -457,6 +457,10 @@ export interface WaveDef {
 export interface StoryCard {
   title: string;
   lines: string[];
+  /** 카드 종류 — 머리글 · 색 (v5) */
+  kind?: "CHAPTER" | "STAGE" | "BOSS" | "NIGHTMARE" | "ENDING" | "JOIN";
+  /** 집사 모르그 한마디 */
+  morg?: string;
 }
 
 export interface StageDef {
