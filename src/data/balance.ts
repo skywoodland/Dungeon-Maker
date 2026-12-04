@@ -44,6 +44,8 @@ export const DRAG_GHOST_OFFSET_Y = 45;
 export const MAX_LEVEL = 10;
 /** 정예 등급만 Lv.20 까지 강화 가능 (Lv.10 각성은 그대로) */
 export const ELITE_MAX_LEVEL = 20;
+/** 함정 최대 레벨 (8종 모두 해금 시 강화 한도) */
+export const TRAP_MAX_LEVEL = 12;
 
 /** 등급별 최대 레벨 */
 export function maxUnitLevel(tier: UnitTier): number {
@@ -147,9 +149,9 @@ export function unitLevelMultiplier(lv: number): number {
   return 1 + (clampLevel(lv, ELITE_MAX_LEVEL) - 1) * 0.22;
 }
 
-/** 함정 Lv.1~10: base * 1.42^(lv - 1) */
+/** 함정 Lv.1~12: base * 1.3^(lv - 1) */
 export function trapLevelMultiplier(lv: number): number {
-  return Math.pow(1.42, clampLevel(lv) - 1);
+  return Math.pow(1.3, clampLevel(lv, TRAP_MAX_LEVEL) - 1);
 }
 
 /** 일반 스테이지 S(1~50) 적 배율: 1.068^(S - 1) */
@@ -293,9 +295,10 @@ export function unitUpgradeCost(tier: UnitTier, lv: number): UpgradeCost | null 
 
 /** 현재 레벨 lv → lv+1 강화 비용. 최대 레벨이면 null */
 export function trapUpgradeCost(lv: number): UpgradeCost | null {
-  if (lv >= MAX_LEVEL) return null;
-  const g = Math.pow(1.62, clampLevel(lv) - 1);
-  return { gold: Math.round(60 * g), magicStone: Math.round(6 * g) };
+  if (lv >= TRAP_MAX_LEVEL) return null;
+  // 기존 60·1.62^(lv-1) 곡선을 Lv.12까지 늘리고 단계마다 x1.2 (총량 +20%)
+  const g = Math.pow(1.62, clampLevel(lv, TRAP_MAX_LEVEL) - 1);
+  return { gold: Math.round(72 * g), magicStone: Math.round(7.2 * g) };
 }
 
 /* ------------------------------------------------------------------ */
@@ -812,7 +815,7 @@ export const TRAPS: Record<TrapId, TrapDef> = {
     zone: "WALL_OR_FLOOR",
     layer: "GROUND_TRAP",
     hp: 180,
-    atk: 18,
+    atk: 15,
     aspd: 1.4,
     radii: { footprint: 14, attack: 115, aoe: 0 },
     shape: "SINGLE",
@@ -837,8 +840,8 @@ export const TRAPS: Record<TrapId, TrapDef> = {
     canHitAir: false,
     damageNature: "MAGIC",
     singleUse: false,
-    description: "부채꼴로 화염을 뿜어 화상을 입힌다.",
-    abilities: [{ kind: "APPLY_STATUS", status: "BURN" }],
+    description: "부채꼴로 화염을 뿜는다. 화염에서 벗어난 적은 3초간 초당 ATK의 50% 잔불 피해.",
+    abilities: [{ kind: "LINGER_DOT", status: "BURN", dpsAtkRatio: 0.5, durationSec: 3, afterContact: true }],
     unlock: { kind: "STAGE_REACHED", stage: 12 },
   },
 
@@ -849,7 +852,7 @@ export const TRAPS: Record<TrapId, TrapDef> = {
     category: "AMBUSH",
     zone: "FLOOR",
     layer: "GROUND_TRAP",
-    atk: 115,
+    atk: 80,
     radii: { footprint: 12, trigger: 24, aoe: 58 },
     shape: "CIRCLE",
     canHitAir: false,
@@ -865,7 +868,7 @@ export const TRAPS: Record<TrapId, TrapDef> = {
     category: "AMBUSH",
     zone: "FLOOR",
     layer: "GROUND_TRAP",
-    atk: 65,
+    atk: 60,
     radii: { footprint: 14, trigger: 28, aoe: 50 },
     shape: "CIRCLE",
     canHitAir: false,
@@ -891,8 +894,8 @@ export const TRAPS: Record<TrapId, TrapDef> = {
     canHitAir: false,
     damageNature: "MAGIC",
     singleUse: true,
-    description: "5초간 광역 독 장판을 깐다 (초당 ATK 피해).",
-    abilities: [{ kind: "GROUND_ZONE", status: "POISON", durationSec: 5, dpsAtkRatio: 1 }],
+    description: "폭발 범위 안의 적을 중독시켜 5초간 초당 ATK 피해 (+ 받는 회복량 50% 감소).",
+    abilities: [{ kind: "LINGER_DOT", status: "POISON", dpsAtkRatio: 1, durationSec: 5 }],
     unlock: { kind: "STAGE_REACHED", stage: 7 },
   },
   "lightning-trap": {
@@ -901,14 +904,17 @@ export const TRAPS: Record<TrapId, TrapDef> = {
     category: "AMBUSH",
     zone: "WALL_OR_FLOOR",
     layer: "GROUND_TRAP",
-    atk: 150,
+    atk: 65,
     radii: { footprint: 12, trigger: 32, aoe: 38 },
     shape: "CIRCLE",
     canHitAir: false,
     damageNature: "MAGIC",
     singleUse: true,
-    description: "벼락으로 극딜 + 1.8초 기절.",
-    abilities: [{ kind: "APPLY_STATUS", status: "STUN", durationSec: 1.8 }],
+    description: "벼락으로 피해 + 1.8초 기절. 맞은 적에서 가까운 적에게 연쇄 (적마다 1회만).",
+    abilities: [
+      { kind: "APPLY_STATUS", status: "STUN", durationSec: 1.8 },
+      { kind: "CHAIN", jumpRange: 60 },
+    ],
     unlock: { kind: "STAGE_REACHED", stage: 18 },
   },
 
@@ -919,14 +925,14 @@ export const TRAPS: Record<TrapId, TrapDef> = {
     category: "INSTALL",
     zone: "WALL_SPAN",
     layer: "GROUND_TRAP",
-    atk: 140,
+    atk: 70,
     radii: { footprint: 10, trigger: 18, aoe: 28 },
     shape: "SPAN_LINE",
     canHitAir: false,
     damageNature: "MAGIC",
     singleUse: true,
-    description: "벽에 스냅하면 반대편 벽까지 자동 연결. 접촉 시 선 전체가 일렬 폭발하며 화상.",
-    abilities: [{ kind: "APPLY_STATUS", status: "BURN" }],
+    description: "벽에 스냅하면 반대편 벽까지 자동 연결. 접촉 시 선 전체가 일렬 폭발하고 2초간 초당 ATK의 50% 화상.",
+    abilities: [{ kind: "LINGER_DOT", status: "BURN", dpsAtkRatio: 0.5, durationSec: 2 }],
     unlock: { kind: "STAGE_REACHED", stage: 25 },
   },
   "crusher-wall": {
@@ -935,7 +941,7 @@ export const TRAPS: Record<TrapId, TrapDef> = {
     category: "INSTALL",
     zone: "WALL",
     layer: "GROUND_TRAP",
-    atk: 165,
+    atk: 120,
     radii: { footprint: 14, trigger: 38, aoe: 48 },
     shape: "RECT_ALONG_NORMAL",
     canHitAir: false,

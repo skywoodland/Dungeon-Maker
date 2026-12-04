@@ -189,6 +189,13 @@ export type Ability =
   | { kind: "UNDYING"; durationSec: number; charges: number }
   /** 처치 시 최대HP 비율 회복 (+ 즉시 재도약) */
   | { kind: "ON_KILL_HEAL"; maxHpRatio: number; resetLeap: boolean }
+  /**
+   * 함정 지속 피해 — 초당 ATK x dpsAtkRatio, durationSec 동안.
+   * afterContact: 공격이 계속 닿는 동안은 보류, 닿지 않게 된 순간부터 시작 (화염 방사 포탑)
+   */
+  | { kind: "LINGER_DOT"; status: "BURN" | "POISON"; dpsAtkRatio: number; durationSec: number; afterContact?: boolean }
+  /** 연쇄 — 맞은 적에서 jumpRange 안의 다른 적에게 계속 번진다 (같은 적은 1회만) */
+  | { kind: "CHAIN"; jumpRange: number }
   /** 착탄 지점 지속 장판 */
   | { kind: "GROUND_ZONE"; status: DotStatusId; durationSec: number; dpsAtkRatio: number }
   /** 공격 시 주변(aoe 반경) 아군 최대HP 비율 치유 */

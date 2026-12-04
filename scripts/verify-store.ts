@@ -109,7 +109,7 @@ async function main() {
     assert.deepEqual(S().upgradeUnit("troll"), { ok: false, reason: "LOCKED" });
   });
 
-  await test("함정 강화 한도 = 해금 수, 새 함정은 직전 한도 레벨, 8종 해금 시 Lv.10", () => {
+  await test("함정 강화 한도 = 해금 수, 새 함정은 직전 한도 레벨, 8종 해금 시 Lv.12", () => {
     give(1e9, 1e9);
     assert.equal(S().upgradeTrap("mine").ok, true);
     assert.deepEqual(S().upgradeTrap("mine"), { ok: false, reason: "TRAP_CAP" });
@@ -123,8 +123,8 @@ async function main() {
     const blocked = S().upgradeTrap("mine");
     assert.ok(!blocked.ok);
     assert.equal(S().upgradeTrap("arrow-turret").ok, true);
-    store.setState({ trapLevels: { "arrow-turret": 9, mine: 9, "spike-floor": 9, "poison-gas": 9, "flame-turret": 9, "lightning-trap": 9, "fire-tripwire": 9, "crusher-wall": 9 } });
-    assert.equal(S().upgradeTrap("mine").ok, true, "8종 해금 → 한도 Lv.10");
+    store.setState({ trapLevels: { "arrow-turret": 11, mine: 11, "spike-floor": 11, "poison-gas": 11, "flame-turret": 11, "lightning-trap": 11, "fire-tripwire": 11, "crusher-wall": 11 } });
+    assert.equal(S().upgradeTrap("mine").ok, true, "8종 해금 → 한도 Lv.12");
     assert.deepEqual(S().upgradeTrap("mine"), { ok: false, reason: "MAX_LEVEL" });
   });
 
