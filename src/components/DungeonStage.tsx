@@ -2324,7 +2324,7 @@ function EntityPopup({
       [ref.id === "poison-gas" ? "ATK/s" : "ATK", fmt(s.atk)],
       ...(s.aspd !== undefined ? ([["AS", s.aspd.toFixed(1)]] as [string, string][]) : []),
     ];
-    tag = d.singleUse ? "1회성 · 자동 복구" : "터렛 · 파괴 가능";
+    tag = d.category === "AMBUSH" ? "1회성 · 유물로만 복구" : d.singleUse ? "1회성 · 발동 후 소멸" : "터렛 · 파괴 가능";
     desc = d.description;
   } else {
     const d = ALLY_BOSSES[ref.id];
