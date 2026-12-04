@@ -17,7 +17,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as
 
 import { ENEMIES, FEATURE_TEXT, LORDS, SKILLS, SKILL_AIM_SLOWMO, STAGE_COUNT, TRAPS } from "@/data/balance";
 import { battleFeatures, guideById, introGuidesFor } from "@/data/guides";
-import { getStage, stageHeadcount, stageKey } from "@/data/stages";
+import { getStage, stageHeadcount, stageKey, waveSummary } from "@/data/stages";
 import {
   FIXED_DT,
   callNextWave,
@@ -37,6 +37,8 @@ import {
   enemiesRemaining,
   isPrep,
   lordUnit,
+  lordUpgradeBlock,
+  lordUpgradeCost,
   manaRegen,
   nextWaveIn,
   placeCard,
@@ -55,6 +57,7 @@ import {
   upgrade,
   upgradeBlock,
   upgradeCost,
+  upgradeLord,
   wavesCleared,
   zonesAt,
   type BattleEvent,
@@ -272,7 +275,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
         switch (e.kind) {
           case "WAVE_START": {
             const w = s.stage.waves[e.wave - 1];
-            const sum = w ? w.groups.reduce((m, g) => m.set(g.enemy, (m.get(g.enemy) ?? 0) + g.count), new Map<string, number>()) : new Map();
+            const sum = new Map(w ? waveSummary(w).map((x) => [x.enemy, x.count] as const) : []);
             const sub = [...sum.entries()]
               .slice(0, 4)
               .map(([id, n]) => `${ENEMIES[id as keyof typeof ENEMIES].name} ${n}`)
@@ -714,6 +717,22 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
     setRing({ kind: "UNIT", uid, confirm: null });
   };
 
+  const onLordUpgrade = () => {
+    const s = sRef.current;
+    const fail = lordUpgradeBlock(s);
+    if (fail === "LOCKED") {
+      lockToast("군주 강화", FEATURE_TEXT.LORD_SKILL);
+      return;
+    }
+    if (fail === "MANA") {
+      toast.show(`마력 부족 — ${manaWait(lordUpgradeCost(s) ?? 0)}초 뒤`);
+      return;
+    }
+    if (fail) return;
+    upgradeLord(s);
+    toast.show(`${LORDS[s.lordId].name} ${TIER_NAME[s.lordTier]} 강화!`);
+  };
+
   const onRecall = (uid: number) => {
     if (ring?.kind !== "UNIT" || ring.confirm !== "RECALL") {
       setRing({ kind: "UNIT", uid, confirm: "RECALL" });
@@ -1130,6 +1149,10 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
           cds={s.skillCds}
           maxCds={s.skillMax}
           aimSlot={aimSlot}
+          tier={s.lordTier}
+          upgradeCost={lordUpgradeCost(s)}
+          canUpgrade={lordUpgradeBlock(s) === null}
+          onUpgrade={onLordUpgrade}
           onLord={onLord}
           onSkill={onSkill}
         />

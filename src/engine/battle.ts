@@ -19,11 +19,13 @@ import {
   ENEMIES,
   LICH_SKELETON,
   LORDS,
-  LORD_CHAPTER_GROWTH,
   LORD_IDLE_SEC,
   LORD_REGEN,
   LORD_REGEN_IDLE,
   LORD_RESPAWN_SEC,
+  LORD_IV_BLOCK_ADD,
+  LORD_TIER_COST,
+  LORD_TIER_STAT,
   MANA_REGEN,
   MONSTERS,
   MONSTER_LEASH,
@@ -50,6 +52,9 @@ import {
   WAVES_PER_STAGE,
   WAVE_CLEARED_GAP_SEC,
   WAVE_GAP_SEC,
+  PARTY_DR,
+  HUNTER_DETECT,
+  HUNTER_GIVE_UP,
 } from "../data/balance";
 import { CORE_RADIUS, SIDE_MAX, SIDE_MIN, SPAWN_RADIUS, SUBCORE_RADIUS, distToPath, mulberry32, nearestPathPoint, resolveMap } from "../data/maps";
 import { talentEffects, type TalentEffects } from "../data/talents";
@@ -171,6 +176,9 @@ export interface Unit {
   backline: boolean;
   sprite: string;
   spriteScale: number;
+  /** 파티 id (-1 = 없음) · 선두 여부 */
+  party: number;
+  partyLead: boolean;
 }
 
 export type TrapState = "ARMED" | "FUSE" | "REARM" | "IDLE";
@@ -291,6 +299,8 @@ export interface BattleStats {
   subcoresLost: number;
   manaEarned: number;
   lordDeaths: number;
+  /** 군주(스킬 포함)가 마무리한 처치 */
+  lordKills: number;
 }
 
 export interface BattleFeatures {
@@ -317,6 +327,10 @@ export interface SpawnTicket {
   enemy: EnemyId;
   route: number;
   wave: number;
+  /** 같은 파티 키 = 함께 나온다. slot 0 이 선두 */
+  party?: number;
+  slot?: number;
+  size?: number;
 }
 
 export interface BattleState {
@@ -343,9 +357,13 @@ export interface BattleState {
   waveEnds: number[];
   nextWaveAt: number;
   queue: SpawnTicket[];
+  /** 파티 id → 파티원 uid */
+  parties: Map<number, number[]>;
   lordUid: number;
   lordId: LordId;
   lordRespawnAt: number;
+  /** 군주 전투 중 강화 단계 (부활해도 유지) */
+  lordTier: Tier;
   skillCds: [number, number];
   skillMax: [number, number];
   outcome: "VICTORY" | "DEFEAT" | null;
@@ -485,6 +503,8 @@ function blankUnit(s: BattleState, side: Side, kind: UnitKind, defId: string, na
     backline: false,
     sprite: defId,
     spriteScale: 1,
+    party: -1,
+    partyLead: false,
   };
 }
 
@@ -519,13 +539,15 @@ export function createBattle(cfg: BattleConfig): BattleState {
     waveEnds: [],
     nextWaveAt: PREP_SEC,
     queue: [],
+    parties: new Map(),
     lordUid: -1,
     lordId: cfg.deck.lord,
     lordRespawnAt: -1,
+    lordTier: 1,
     skillCds: [0, 0],
     skillMax: [0, 0],
     outcome: null,
-    stats: { kills: 0, leaks: 0, earlyCalls: 0, skills: 0, upgrades: 0, summons: 0, subcoresLost: 0, manaEarned: 0, lordDeaths: 0 },
+    stats: { kills: 0, leaks: 0, earlyCalls: 0, skills: 0, upgrades: 0, summons: 0, subcoresLost: 0, manaEarned: 0, lordDeaths: 0, lordKills: 0 },
     shake: 0,
     recentDead: [],
     heroSeen: new Set(),
@@ -535,7 +557,7 @@ export function createBattle(cfg: BattleConfig): BattleState {
   };
   const lord = LORDS[cfg.deck.lord];
   s.skillMax = [lord.skills[0].cd * fx.skillCdMul, lord.skills[1].cd * fx.skillCdMul];
-  s.skillCds = [s.skillMax[0] / 2, s.skillMax[1] / 2];
+  s.skillCds = [s.skillMax[0], s.skillMax[1]];
   spawnLord(s);
   return s;
 }
@@ -548,16 +570,26 @@ export function lordHome(s: BattleState): Vec2 {
 
 function spawnLord(s: BattleState) {
   const def = LORDS[s.lordId];
-  const growth = 1 + LORD_CHAPTER_GROWTH * (s.stage.chapter - 1);
-  const home = lordHome(s);
-  const u = blankUnit(s, "ALLY", "LORD", def.id, def.name, home);
-  u.maxHp = u.hp = Math.round(def.hp * growth * s.fx.lordHp);
-  u.atk = def.atk * growth;
+  const u = blankUnit(s, "ALLY", "LORD", def.id, def.name, lordHome(s));
+  applyLordStats(s, u);
+  u.hp = u.maxHp;
+  addUnit(s, u);
+  s.lordUid = u.uid;
+}
+
+function applyLordStats(s: BattleState, u: Unit) {
+  const def = LORDS[s.lordId];
+  const k = LORD_TIER_STAT[s.lordTier];
+  const ratio = u.maxHp > 1 ? u.hp / u.maxHp : 1;
+  u.tier = s.lordTier;
+  u.maxHp = Math.round(def.hp * k * s.fx.lordHp);
+  u.hp = u.dead ? 0 : Math.max(1, Math.round(u.maxHp * ratio));
+  u.atk = def.atk * k;
   u.aspd = def.aspd;
   u.range = def.range;
   u.detect = def.detect;
   u.move = def.move;
-  u.size = def.size;
+  u.size = def.size * TIER_SIZE[s.lordTier];
   u.armor = def.mods.armor ?? 0;
   u.mr = def.mods.magicResist ?? 0;
   u.shape = def.shape;
@@ -565,11 +597,47 @@ function spawnLord(s: BattleState) {
   u.nature = def.nature;
   u.canHitAir = def.canHitAir;
   u.flying = def.flying;
-  u.blockCap = def.block;
+  u.blockCap = def.block > 0 ? def.block + (s.lordTier === 4 ? LORD_IV_BLOCK_ADD : 0) : 0;
   u.mods = def.mods;
   u.spriteScale = def.spriteScale;
-  addUnit(s, u);
-  s.lordUid = u.uid;
+}
+
+/** 다음 단계로 올리는 마력. 이미 Ⅳ면 null */
+export function lordUpgradeCost(s: BattleState): number | null {
+  if (s.lordTier >= 4) return null;
+  const to = (s.lordTier + 1) as Exclude<Tier, 1>;
+  return Math.round((LORD_TIER_COST[to] * LORDS[s.lordId].tierCostMul) / 5) * 5;
+}
+
+export type LordUpgradeFail = "MAX" | "MANA" | "LOCKED" | "ENDED";
+
+export function lordUpgradeBlock(s: BattleState): LordUpgradeFail | null {
+  if (s.outcome) return "ENDED";
+  if (!s.cfg.features.lordSkill) return "LOCKED";
+  const cost = lordUpgradeCost(s);
+  if (cost === null) return "MAX";
+  if (s.mana < cost) return "MANA";
+  return null;
+}
+
+/** 군주 강화 — 쓰러져 있어도 올릴 수 있고, 부활 후에도 단계가 유지된다 */
+export function upgradeLord(s: BattleState): LordUpgradeFail | null {
+  const block = lordUpgradeBlock(s);
+  if (block) return block;
+  const cost = lordUpgradeCost(s)!;
+  s.mana -= cost;
+  s.stats.upgrades++;
+  s.lordTier = (s.lordTier + 1) as Tier;
+  const u = lordUnit(s);
+  if (u) {
+    applyLordStats(s, u);
+    if (!u.dead) {
+      u.hp = Math.min(u.maxHp, u.hp + u.maxHp * 0.25);
+      addFx(s, "UPGRADE", u.pos, 0.8, u.size * 2.6, s.lordTier === 4 ? "#f0abfc" : "#fde68a");
+    }
+  }
+  sound(s, "UPGRADE");
+  return null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1063,7 +1131,16 @@ function startWave(s: BattleState, early: boolean, bonus: number) {
   s.waveEnds[idx] = s.time + w.duration;
   for (const g of w.groups) {
     const route = Math.max(0, s.map.routes.findIndex((r) => r.id === g.route));
-    for (let k = 0; k < g.count; k++) s.queue.push({ at: s.time + g.start + k * g.interval, enemy: g.enemy, route, wave: idx + 1 });
+    for (let k = 0; k < g.count; k++) {
+      const at = s.time + g.start + k * g.interval;
+      if (!g.party?.length) {
+        s.queue.push({ at, enemy: g.enemy, route, wave: idx + 1 });
+        continue;
+      }
+      const members = [g.enemy, ...g.party];
+      const key = s.nextUid++;
+      members.forEach((enemy, slot) => s.queue.push({ at: at + slot * 0.001, enemy, route, wave: idx + 1, party: key, slot, size: members.length }));
+    }
   }
   s.queue.sort((a, b) => a.at - b.at);
   s.nextWaveAt = s.waveIdx < WAVES_PER_STAGE ? s.time + w.duration + WAVE_GAP_SEC : Infinity;
@@ -1075,7 +1152,7 @@ export function canCallWave(s: BattleState): boolean {
   if (s.outcome || s.waveIdx >= WAVES_PER_STAGE) return false;
   if (s.waveIdx === 0) return true;
   if (!s.cfg.features.earlyCall) return false;
-  // 현재 웨이브가 60% 출현한 뒤부터 (SPEC §5.4) — 남은 40%와 다음 웨이브가 겹친다
+  // 현재 웨이브가 80% 출현한 뒤부터 (SPEC §5.4) — 남은 20%와 다음 웨이브가 겹친다
   const st = s.waveStarts[s.waveIdx - 1];
   const at = st + (s.waveEnds[s.waveIdx - 1] - st) * EARLY_CALL_SPAWN_RATIO;
   return s.time >= at && s.time - st >= EARLY_CALL_MIN_ELAPSED;
@@ -1156,6 +1233,7 @@ function spawnEnemy(s: BattleState, id: EnemyId, routeIdx: number, dist = 0, hpR
   u.blinkCd = def.blink ? def.blink.every : 0;
   if (def.multiShot) u.mods = { multiShot: def.multiShot };
   if (def.crit) u.mods = { ...u.mods, crit: def.crit };
+  if (def.onHit) u.mods = { ...u.mods, onHit: def.onHit };
   addUnit(s, u);
   if ((u.isHero || isBoss) && !s.heroSeen.has(id)) {
     s.heroSeen.add(id);
@@ -1244,6 +1322,28 @@ function auraDR(s: BattleState, u: Unit): number {
   return mul;
 }
 
+/** 파티원이 90 안에 하나라도 붙어 있으면 받는 피해 -10% (SPEC_V4 §10.4) */
+function partyDR(s: BattleState, u: Unit): number {
+  const list = s.parties.get(u.party);
+  if (!list) return 1;
+  for (const id of list) {
+    if (id === u.uid) continue;
+    const m = unitById(s, id);
+    if (m && !m.dead && distance(m.pos, u.pos) <= 90) return 1 - PARTY_DR;
+  }
+  return 1;
+}
+
+/** 살아 있는 파티 선두 (자기 자신 제외) */
+function partyLeader(s: BattleState, u: Unit): Unit | null {
+  if (u.party < 0 || u.partyLead) return null;
+  for (const id of s.parties.get(u.party) ?? []) {
+    const m = unitById(s, id);
+    if (m && m.partyLead && !m.dead) return m;
+  }
+  return null;
+}
+
 function vulnerability(s: BattleState, u: Unit): number {
   let v = 1;
   for (const z of s.zones) if (z.vulnerable && z.side === "ALLY" && distance(z.pos, u.pos) <= z.radius) v = Math.max(v, 1 + z.vulnerable);
@@ -1264,6 +1364,8 @@ export function dealDamage(s: BattleState, target: Unit, raw: number, nature: Da
   let dmg = raw;
   if (!opts.dot) dmg *= nature === "PHYSICAL" ? 1 - target.armor : 1 - target.mr;
   dmg *= auraDR(s, target);
+  if (target.party >= 0) dmg *= partyDR(s, target);
+  if (target.kind === "LORD" && source?.side === "ENEMY") dmg *= ENEMIES[source.defId as EnemyId]?.lordDamageMul ?? 1;
   if (target.side === "ENEMY") dmg *= vulnerability(s, target);
   if (target.shield > 0) {
     const absorbed = Math.min(target.shield, dmg);
@@ -1334,6 +1436,7 @@ function kill(s: BattleState, u: Unit, source: Unit | null) {
     s.mana += gain;
     s.stats.manaEarned += gain;
     s.stats.kills++;
+    if (source?.kind === "LORD") s.stats.lordKills++;
     floatText(s, { x: u.pos.x, y: u.pos.y - 10 }, `+${gain}`, "#c4b5fd", 0.9);
     if (u.isBoss || u.isHero) {
       s.shake = Math.max(s.shake, u.isBoss ? 0.8 : 0.3);
@@ -1837,6 +1940,8 @@ function updateAlly(s: BattleState, u: Unit, dt: number) {
 
 function enemyTargetInRange(s: BattleState, u: Unit, range: number): Unit | null {
   const def = ENEMIES[u.defId as EnemyId];
+  const lead = partyLeader(s, u);
+  const focus = lead && lead.blockedBy >= 0 ? lead.blockedBy : -1;
   let best: Unit | null = null;
   let bestScore = -Infinity;
   for (const a of s.units) {
@@ -1846,6 +1951,10 @@ function enemyTargetInRange(s: BattleState, u: Unit, range: number): Unit | null
     if (d > range + a.size) continue;
     let score = -d;
     if (def.preferAir && a.flying) score += 500;
+    // 후열 · 영웅 · 사냥꾼은 사거리 안의 군주를 먼저 노린다
+    if (a.kind === "LORD" && (def.backline || def.cls === "HERO" || def.lordHunter)) score += 300;
+    // 파티는 선두를 막고 있는 몬스터를 집중 공격
+    if (focus === a.uid) score += 400;
     if (def.sapper && a.kind === "TURRET") score += 800;
     if (score > bestScore) {
       bestScore = score;
@@ -1969,6 +2078,19 @@ function distSeg(p: Vec2, a: Vec2, b: Vec2): number {
   return Math.hypot(p.x - (a.x + abx * t), p.y - (a.y + aby * t));
 }
 
+/** 행군 중 닿은 아군 저지형에게 막힌다 */
+function catchByBlocker(s: BattleState, u: Unit) {
+  for (const a of s.units) {
+    if (a.side !== "ALLY" || a.dead || a.blockCap <= 0 || a.flying || a.moveTo) continue;
+    if (a.blocking.length >= a.blockCap) continue;
+    if (distance(a.pos, u.pos) <= a.size + u.size + 2) {
+      tryBlock(a, u);
+      if (a.target < 0) a.target = u.uid;
+      return;
+    }
+  }
+}
+
 function updateEnemy(s: BattleState, u: Unit, dt: number) {
   updateStatuses(s, u, dt);
   if (u.dead) return;
@@ -2067,12 +2189,15 @@ function updateEnemy(s: BattleState, u: Unit, dt: number) {
     const tgt = u.detourTarget;
     if (typeof tgt === "number") {
       const t = unitById(s, tgt);
-      if (!t || t.dead) {
+      if (!t || t.dead || (t.kind === "LORD" && distance(t.pos, u.pos) > HUNTER_GIVE_UP)) {
         u.state = "RETURN";
       } else {
         const d = distance(u.pos, t.pos);
-        if (d > u.size + t.size + 4) moveToward(u, t.pos, speed, dt);
-        else if (u.cd <= 0) {
+        if (d > u.size + t.size + 4) {
+          moveToward(u, t.pos, speed, dt);
+          // 군주를 쫓는 사냥꾼도 길목의 저지형 몬스터에게는 붙잡힌다
+          if (def.lordHunter) catchByBlocker(s, u);
+        } else if (u.cd <= 0) {
           performAttack(s, u, t);
           u.cd = 1 / attackSpeed(u);
         }
@@ -2110,6 +2235,16 @@ function updateEnemy(s: BattleState, u: Unit, dt: number) {
       }
     }
   }
+  // 현상금 사냥꾼: HUNTER_DETECT 안의 군주를 쫓는다 (HUNTER_GIVE_UP 넘게 벌어지면 포기 — RETURN)
+  if (def.lordHunter && u.state === "MARCH") {
+    const lord = lordUnit(s);
+    if (lord && !lord.dead && !lord.flying && distance(lord.pos, u.pos) < HUNTER_DETECT) {
+      u.state = "DETOUR";
+      u.detourTarget = lord.uid;
+      u.dist = nearestDistOnRoute(r, u.pos);
+      return;
+    }
+  }
   // 도적: 260 안 보조 코어로
   if (def.thief && u.state === "MARCH") {
     for (const c of s.subCores) {
@@ -2137,6 +2272,20 @@ function updateEnemy(s: BattleState, u: Unit, dt: number) {
     if (t && t.flying) {
       performAttack(s, u, t);
       u.cd = 1 / attackSpeed(u);
+    }
+  }
+
+  // 파티: 선두를 막은 몬스터의 저지 칸이 다 차 있으면, 옆의 근접 파티원이 함께 친다 (붙잡히지 않은 채)
+  const lead = u.flying || u.range > 40 || u.atk <= 0 ? null : partyLeader(s, u);
+  if (lead && lead.blockedBy >= 0) {
+    const b = unitById(s, lead.blockedBy);
+    if (b && !b.dead && b.blocking.length >= b.blockCap && distance(b.pos, u.pos) <= b.size + u.size + 22) {
+      u.facing = b.pos.x < u.pos.x ? -1 : 1;
+      if (u.cd <= 0) {
+        performAttack(s, u, b);
+        u.cd = 1 / attackSpeed(u);
+      }
+      return;
     }
   }
 
@@ -2168,15 +2317,7 @@ function updateEnemy(s: BattleState, u: Unit, dt: number) {
     u.pos = lanePos(r, u.dist, u.lane * 1.6);
   } else {
     u.pos = lanePos(r, u.dist, u.lane);
-    for (const a of s.units) {
-      if (a.side !== "ALLY" || a.dead || a.blockCap <= 0 || a.flying || a.moveTo) continue;
-      if (a.blocking.length >= a.blockCap) continue;
-      if (distance(a.pos, u.pos) <= a.size + u.size + 2) {
-        tryBlock(a, u);
-        if (a.target < 0) a.target = u.uid;
-        break;
-      }
-    }
+    catchByBlocker(s, u);
   }
   const { dir } = routePoint(r, u.dist);
   if (Math.abs(dir.x) > 0.2) u.facing = dir.x < 0 ? -1 : 1;
@@ -2379,7 +2520,7 @@ function updateZones(s: BattleState, dt: number) {
         for (const a of alliesNear(s, z.pos, z.radius, true)) dealDamage(s, a, a.maxHp * (z.payload ?? 0.2), "MAGIC", null);
         addFx(s, "BOOM", z.pos, 0.7, z.radius, "#c4b5fd");
       } else {
-        for (const e of enemiesNear(s, z.pos, z.radius, true)) dealDamage(s, e, e.maxHp * (e.isBoss ? 0.05 : 0.18) * (z.power ?? 1) + (z.payload ?? 0), "MAGIC", lordUnit(s) ?? null);
+        for (const e of enemiesNear(s, z.pos, z.radius, true)) dealDamage(s, e, e.maxHp * (e.isBoss ? 0.04 : 0.1) * (z.power ?? 1) + (z.payload ?? 0), "MAGIC", lordUnit(s) ?? null);
         addFx(s, "BOOM", z.pos, 0.8, z.radius, "#f97316");
       }
       s.shake = Math.max(s.shake, 0.3);
@@ -2488,7 +2629,7 @@ export function castSkill(s: BattleState, slot: 0 | 1, pos: Vec2): CastFail | nu
     }
     case "chain-lightning": {
       const first = enemiesNear(s, pos, SKILLS["chain-lightning"].radius, true).sort((a, b) => distance(a.pos, pos) - distance(b.pos, pos))[0];
-      if (first) chainLightning(s, u, first, atk * power, 6, 110, "MAGIC", false, 0, 0.15 * power);
+      if (first) chainLightning(s, u, first, atk * power, 6, 110, "MAGIC", false, 0, 0.09 * power);
       break;
     }
     case "mana-barrier": {
@@ -2549,7 +2690,17 @@ export function stepBattle(s: BattleState, dt: number) {
   if (s.time >= s.nextWaveAt && s.waveIdx < WAVES_PER_STAGE) startWave(s, false, 0);
   while (s.queue.length && s.queue[0].at <= s.time) {
     const t = s.queue.shift()!;
-    spawnEnemy(s, t.enemy, t.route);
+    if (t.party === undefined) {
+      spawnEnemy(s, t.enemy, t.route);
+      continue;
+    }
+    // 파티: 선두가 맨 앞, 파티원은 14 간격으로 뒤따른다
+    const e = spawnEnemy(s, t.enemy, t.route, ((t.size ?? 1) - 1 - (t.slot ?? 0)) * 14);
+    e.party = t.party;
+    e.partyLead = t.slot === 0;
+    const list = s.parties.get(t.party) ?? [];
+    list.push(e.uid);
+    s.parties.set(t.party, list);
   }
   // 현재 웨이브를 다 처리하면 대기 단축
   if (s.waveIdx > 0 && s.waveIdx < WAVES_PER_STAGE && s.queue.length === 0 && enemiesAlive(s) === 0 && s.nextWaveAt - s.time > WAVE_CLEARED_GAP_SEC) {

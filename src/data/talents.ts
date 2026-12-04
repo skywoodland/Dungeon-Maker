@@ -27,7 +27,7 @@ export const TALENTS: TalentDef[] = [
   { id: "trap-double", branch: "TRAP", name: "연쇄 반응", desc: "매복 함정 20% 확률로 두 번 발동", maxRank: 1, cost: 2000, value: 0.2 },
 
   { id: "lord-hp", branch: "LORD", name: "강인함", desc: "군주 HP +10%", maxRank: 3, cost: 300, value: 0.1 },
-  { id: "lord-regen", branch: "LORD", name: "재생", desc: "군주 자동 회복 +0.5%/초", maxRank: 2, cost: 500, value: 0.005 },
+  { id: "lord-regen", branch: "LORD", name: "재생", desc: "군주 자동 회복 +0.15%/초", maxRank: 2, cost: 500, value: 0.0015 },
   { id: "lord-respawn", branch: "LORD", name: "불멸의 의지", desc: "군주 부활 -10초", maxRank: 2, cost: 800, value: 10 },
   { id: "lord-skill1", branch: "LORD", name: "스킬 1 숙련", desc: "스킬 1 위력 +25%", maxRank: 2, cost: 900, value: 0.25 },
   { id: "lord-skill2", branch: "LORD", name: "스킬 2 숙련", desc: "스킬 2 위력 +25%", maxRank: 2, cost: 900, value: 0.25 },

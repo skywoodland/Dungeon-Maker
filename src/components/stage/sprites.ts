@@ -1003,6 +1003,31 @@ function thief(c: C, t: number) {
   fs(c, "#ca8a04");
 }
 
+function hunter(c: C, t: number) {
+  humanBody(c, "#57412b", "#1c1309", false);
+  // 깃털 달린 넓은 모자
+  ell(c, 0, -0.62, 0.62, 0.14);
+  fs(c, "#292017");
+  circ(c, 0, -0.32, 0.4);
+  fs(c, radial(c, 0, -0.32, 0.4, "#fde7cf", "#d6a77a"));
+  rrect(c, -0.3, -0.42, 0.6, 0.12, 0.04);
+  fs(c, "#7f1d1d", null);
+  eyes(c, -0.3, 0.13, 0.05, "#fca5a5", true);
+  poly(c, [0.3, -0.7, 0.62, -1.05, 0.42, -0.66]);
+  fs(c, "#dc2626");
+  // 사슬 올가미
+  c.save();
+  c.translate(0.62, 0.35);
+  c.rotate(Math.sin(t * 6) * 0.35);
+  seg(c, 0, 0, 0.35, -0.5, "#a8a29e", 0.06);
+  circ(c, 0.38, -0.56, 0.12);
+  fs(c, "#d6d3d1");
+  c.restore();
+  // 현상금 쪽지
+  rrect(c, -0.6, 0.25, 0.3, 0.36, 0.04);
+  fs(c, "#fef3c7", "#78350f");
+}
+
 function shieldbearer(c: C) {
   humanBody(c, "#64748b", "#1e293b", false);
   circ(c, 0, -0.32, 0.46);
@@ -1144,6 +1169,9 @@ export function drawSprite(ctx: C, id: SpriteId, r: number, o: SpriteOpts) {
       break;
     case "thief":
       thief(ctx, t);
+      break;
+    case "hunter":
+      hunter(ctx, t);
       break;
     case "shieldbearer":
       shieldbearer(ctx);

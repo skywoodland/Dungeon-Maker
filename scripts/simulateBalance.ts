@@ -21,6 +21,7 @@ import {
   createBattle,
   drainEvents,
   lordUnit,
+  lordUpgradeCost,
   placeBlock,
   placeCard,
   rebuildBlock,
@@ -31,6 +32,7 @@ import {
   upgrade,
   upgradeBlock,
   upgradeCost,
+  upgradeLord,
   wavesCleared,
   type BattleState,
 } from "../src/engine/battle";
@@ -151,7 +153,11 @@ function botTick(s: BattleState, plan: Plan[], policy: Policy, t: { lastLord: nu
   const reserve = allPlaced ? 0 : 60;
   const owned = plan.filter((p) => p.uid !== undefined && p.uid >= 0);
   owned.sort((a, b) => tierOf(s, a.uid!) - tierOf(s, b.uid!));
-  for (const p of owned) {
+  // 군주도 한 칸으로 취급 — 가장 낮은 단계의 개체와 같거나 낮으면 군주부터
+  const minTier = owned.length ? tierOf(s, owned[0].uid!) : 1;
+  const lordCost = lordUpgradeCost(s);
+  if (owned.length >= 3 && lordCost !== null && s.lordTier <= minTier + 1 && s.mana - reserve >= lordCost) upgradeLord(s);
+  else for (const p of owned) {
     const tier = tierOf(s, p.uid!);
     if (tier >= 4) continue;
     const branch: Branch | undefined = tier === 3 ? ((s.cfg.branches[`${p.card.kind}:${p.card.id}`] ?? [])[0] as Branch | undefined) : undefined;
@@ -239,6 +245,8 @@ export function simulate(S: number, policy: Policy, difficulty: Difficulty = "NO
     subLost: s.stats.subcoresLost,
     waves: s.waveIdx,
     lordDeaths: s.stats.lordDeaths,
+    lordShare: s.stats.kills ? s.stats.lordKills / s.stats.kills : 0,
+    lordTier: s.lordTier,
     calls: s.stats.earlyCalls,
     state: s,
   };
@@ -255,7 +263,7 @@ if (isMain) {
   const stages = (arg("--stages") ?? Array.from({ length: 20 }, (_, i) => i + 1).join(",")).split(",").map(Number);
   const dt = Number(arg("--dt") ?? 0.05);
   const diff = (arg("--difficulty") ?? "NORMAL") as Difficulty;
-  console.log(`stage | policy | result | lives | min | waves | calls | gold | ★ | kills | subLost | lordDeaths`);
+  console.log(`stage | policy | result | lives | min | waves | calls | gold | ★ | kills | subLost | lordDeaths | lord% | lordT`);
   for (const S of stages) {
     for (const policy of ["CALM", "GREEDY"] as Policy[]) {
       const t0 = Date.now();
@@ -274,6 +282,8 @@ if (isMain) {
           String(r.kills).padStart(3),
           r.subLost,
           r.lordDeaths,
+          `${Math.round(r.lordShare * 100)}%`,
+          r.lordTier,
           `${((Date.now() - t0) / 1000).toFixed(1)}s`,
         ].join(" | "),
       );

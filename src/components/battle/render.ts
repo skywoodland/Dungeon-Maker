@@ -877,6 +877,41 @@ function drawOverlays(c: C, s: BattleState, ui: RenderUi, t: number) {
   }
 }
 
+/** 파티: 파티원끼리 옅은 금색 줄로 잇고, 선두 발밑에 깃발 표시 (SPEC_V4 §10.4) */
+function drawParties(c: C, s: BattleState, cam: Camera) {
+  c.save();
+  c.lineWidth = 1.4;
+  c.setLineDash([4, 4]);
+  for (const ids of s.parties.values()) {
+    let lead: Unit | null = null;
+    const alive: Unit[] = [];
+    for (const id of ids) {
+      const u = s.index.get(id);
+      if (!u || u.dead) continue;
+      alive.push(u);
+      if (u.partyLead) lead = u;
+    }
+    if (alive.length < 2 || !onScreen(cam, alive[0].pos, 200)) continue;
+    c.strokeStyle = "rgba(253, 224, 71, 0.35)";
+    c.beginPath();
+    c.moveTo(alive[0].pos.x, alive[0].pos.y + 4);
+    for (const u of alive.slice(1)) c.lineTo(u.pos.x, u.pos.y + 4);
+    c.stroke();
+    if (lead) {
+      c.setLineDash([]);
+      c.fillStyle = "rgba(250, 204, 21, 0.85)";
+      c.beginPath();
+      c.moveTo(lead.pos.x - lead.size * 0.9, lead.pos.y - lead.size * 1.9);
+      c.lineTo(lead.pos.x - lead.size * 0.9 + 9, lead.pos.y - lead.size * 1.9 + 3.5);
+      c.lineTo(lead.pos.x - lead.size * 0.9, lead.pos.y - lead.size * 1.9 + 7);
+      c.closePath();
+      c.fill();
+      c.setLineDash([4, 4]);
+    }
+  }
+  c.restore();
+}
+
 export function drawBattle(c: C, s: BattleState, cam: Camera, ui: RenderUi, pixelK: number) {
   const t = s.time;
   c.setTransform(pixelK, 0, 0, pixelK, 0, 0);
@@ -900,6 +935,7 @@ export function drawBattle(c: C, s: BattleState, cam: Camera, ui: RenderUi, pixe
   drawSubCores(c, s, t, ui);
   for (const tr of s.traps) if (onScreen(cam, tr.pos, 120)) drawTrap(c, s, tr, t, cam.zoom, ui.selectedUid === tr.uid);
 
+  drawParties(c, s, cam);
   const list = s.units.filter((u) => onScreen(cam, u.dead ? u.home : u.pos, 60));
   list.sort((a, b) => (a.flying === b.flying ? a.pos.y - b.pos.y : a.flying ? 1 : -1));
   for (const u of list) drawUnit(c, s, u, t, cam.zoom, ui);

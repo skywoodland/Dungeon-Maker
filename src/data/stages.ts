@@ -1,5 +1,5 @@
 /**
- * v4 스테이지 20 x 2 난이도 · 웨이브 10개 (SPEC §2, §10.4)
+ * v4 스테이지 20 x 2 난이도 · 웨이브 10개 (SPEC §2, §10.4 파티, §10.5)
  *
  * 웨이브는 스테이지 번호로 시드를 고정한 생성기로 만든다 (같은 스테이지 = 항상 같은 웨이브).
  * - 위협도(현상금 합) W(i) = 기준(S) x (1 + 0.32 x (i-1)), 4 · 7웨이브 고비 x1.25, 10웨이브 최종 x1.4
@@ -85,8 +85,9 @@ function weightOf(id: EnemyId, S: number, isNew: boolean): number {
     griffin: 1.2,
     sapper: 1.4,
     berserker: 2,
+    hunter: 0.8,
   };
-  return (base[id] ?? 1) * (isNew ? 2.2 : 1);
+  return (base[id] ?? 1) * (isNew ? (id === "hunter" ? 1.4 : 2.2) : 1);
 }
 
 /**
@@ -95,25 +96,25 @@ function weightOf(id: EnemyId, S: number, isNew: boolean): number {
  */
 export const STAGE_TUNE: Record<number, number> = {
   1: 1,
-  2: 1.05,
-  3: 1.3,
-  4: 1.4,
-  5: 1.15,
-  6: 1.15,
-  7: 1.05,
-  8: 1.0,
-  9: 1.08,
-  10: 1.08,
-  11: 1.05,
-  12: 0.7,
-  13: 0.88,
-  14: 0.95,
-  15: 0.95,
+  2: 1.4,
+  3: 1.1,
+  4: 1.5,
+  5: 1.5,
+  6: 1.35,
+  7: 1.5,
+  8: 1.7,
+  9: 0.9,
+  10: 1.05,
+  11: 0.6,
+  12: 0.75,
+  13: 0.45,
+  14: 0.45,
+  15: 0.6,
   16: 0.6,
-  17: 1.6,
-  18: 1.55,
-  19: 1.55,
-  20: 1.4,
+  17: 1.2,
+  18: 0.6,
+  19: 0.45,
+  20: 0.6,
 };
 
 function budgetBase(S: number): number {
@@ -130,6 +131,23 @@ function waveBudget(S: number, i: number): number {
 
 function targetDuration(S: number, i: number): number {
   return S === 1 ? 40 + 2 * i : 45 + 3 * i;
+}
+
+/**
+ * 파티 구성 (SPEC_V4 §10.4) — 탱커 1 + 딜러 2 + 사제 1 (사제가 아직 안 나오면 딜러)
+ * escort = 영웅 호위대 (영웅이 선두라 탱커 대신 딜러부터)
+ */
+function partyOf(pool: EnemyId[], rnd: () => number, escort: boolean): EnemyId[] {
+  const has = (id: EnemyId) => pool.includes(id);
+  const pickFrom = (ids: EnemyId[]) => {
+    const c = ids.filter(has);
+    return c.length ? c[Math.floor(rnd() * c.length)] : "recruit";
+  };
+  const tank = pickFrom(["knight", "knight", "shieldbearer"]);
+  const dps1 = pickFrom(["archer", "mage", "archer"]);
+  const dps2 = pickFrom(["recruit", "berserker", "mage", "archer"]);
+  const support = has("priest") && rnd() < 0.5 ? "priest" : pickFrom(["archer", "recruit", "mage"]);
+  return escort ? [tank, dps1, support] : [tank, dps1, dps2, support];
 }
 
 function buildWaves(S: number): WaveDef[] {
@@ -158,15 +176,38 @@ function buildWaves(S: number): WaveDef[] {
     let budget = waveBudget(S, i);
     const groups: SpawnGroup[] = [];
 
-    // 영웅: 3층 이상, 6 · 8 · 9 · 10웨이브에 1명 (보스 웨이브 제외)
-    if (heroPool.length && i >= 6 && i !== 7 && tag !== "BOSS") {
+    // 영웅 파티: 1-3부터 5 · 10웨이브는 "영웅 + 호위 파티" 고비 (보스 웨이브는 5웨이브만)
+    // 단독 영웅: 8웨이브, 2-4(S8)부터 9웨이브에도
+    if (heroPool.length && (i === 5 || (i === 10 && tag !== "BOSS"))) {
       const hero = heroPool[Math.floor(rnd() * heroPool.length)];
       const sp = waveSpawns[Math.floor(rnd() * waveSpawns.length)];
       const routes = routesBySpawn.get(sp)!;
-      groups.push({ enemy: hero, count: i === 10 && heroPool.length > 1 && S >= 8 ? 2 : 1, route: routes[Math.floor(rnd() * routes.length)], start: 20, interval: 6 });
+      const escort = partyOf(pool, rnd, true);
+      const count = i === 10 && heroPool.length > 1 && S >= 8 ? 2 : 1;
+      groups.push({ enemy: hero, party: escort, count, route: routes[Math.floor(rnd() * routes.length)], start: 18, interval: 9 });
+      budget -= (ENEMIES[hero].bounty * 0.6 + escort.reduce((a, id) => a + ENEMIES[id].bounty, 0)) * count;
+    } else if (heroPool.length && (i === 8 || (i === 9 && S >= 8)) && tag !== "BOSS") {
+      const hero = heroPool[Math.floor(rnd() * heroPool.length)];
+      const sp = waveSpawns[Math.floor(rnd() * waveSpawns.length)];
+      const routes = routesBySpawn.get(sp)!;
+      groups.push({ enemy: hero, count: 1, route: routes[Math.floor(rnd() * routes.length)], start: 20, interval: 6 });
       budget -= ENEMIES[hero].bounty * 0.6;
     }
     if (tag === "BOSS") budget *= 0.75;
+
+    // 일반 파티: 1-2부터 3웨이브 이후, 예산의 25% → 후반 챕터 40%
+    if (S >= 2 && i >= 3) {
+      const share = Math.min(0.4, 0.25 + 0.01 * (S - 2));
+      const members = partyOf(pool, rnd, false);
+      const lead = members[0];
+      const rest = members.slice(1);
+      const cost = members.reduce((a, id) => a + ENEMIES[id].bounty, 0);
+      const n = Math.max(1, Math.round((budget * share) / cost));
+      const sp = waveSpawns[i % waveSpawns.length];
+      const routes = routesBySpawn.get(sp)!;
+      groups.push({ enemy: lead, party: rest, count: n, route: routes[(i + 1) % routes.length], start: 8, interval: 7 });
+      budget -= n * cost;
+    }
 
     // 그룹 구성: 2~4종
     const kinds = Math.min(pool.length, i <= 2 ? 2 : i <= 6 ? 3 : 4);
@@ -174,7 +215,8 @@ function buildWaves(S: number): WaveDef[] {
     // 고비 웨이브와 새 적 등장 스테이지의 2 · 4웨이브에는 새 적을 반드시 넣는다
     if (fresh.length && (i === 2 || i === 4 || i === 7 || i === 9)) chosen.push(fresh[Math.floor(rnd() * fresh.length)]);
     while (chosen.length < kinds) {
-      const cand = pool.filter((id) => !chosen.includes(id));
+      // 보스 웨이브에는 현상금 사냥꾼이 오지 않는다 (보스전이 군주 저격 한 번에 갈리지 않게)
+      const cand = pool.filter((id) => !chosen.includes(id) && !(tag === "BOSS" && id === "hunter"));
       if (!cand.length) break;
       const total = cand.reduce((s, id) => s + weightOf(id, S, fresh.includes(id)), 0);
       let pick = rnd() * total;
@@ -238,7 +280,7 @@ function buildWaves(S: number): WaveDef[] {
 function tutorialFilter(S: number, waves: WaveDef[]): WaveDef[] {
   if (S === 1) {
     // 1-1: 견습 전사 · 기사 · 궁수만
-    for (const w of waves) w.groups = w.groups.filter((g) => ["recruit", "knight", "archer"].includes(g.enemy));
+    for (const w of waves) w.groups = w.groups.filter((g) => ["recruit", "knight", "archer"].includes(g.enemy) && !g.party);
   }
   return waves;
 }
@@ -256,9 +298,9 @@ function makeStage(difficulty: Difficulty, S: number): StageDef {
   const map = MAPS[label];
   const waves = tutorialFilter(S, buildWaves(S));
   const seen = new Set<EnemyId>();
-  for (let s = 1; s < S; s++) for (const w of tutorialFilter(s, buildWaves(s))) for (const g of w.groups) seen.add(g.enemy);
+  for (let s = 1; s < S; s++) for (const w of tutorialFilter(s, buildWaves(s))) for (const g of w.groups) for (const id of groupMembers(g)) seen.add(id);
   const here = new Set<EnemyId>();
-  for (const w of waves) for (const g of w.groups) here.add(g.enemy);
+  for (const w of waves) for (const g of w.groups) for (const id of groupMembers(g)) here.add(id);
   return {
     key: stageKey(difficulty, S),
     difficulty,
@@ -284,6 +326,11 @@ function makeStage(difficulty: Difficulty, S: number): StageDef {
 
 const STAGE_CACHE = new Map<StageKey, StageDef>();
 
+/** 밸런스 도구용 — STAGE_TUNE 을 바꾼 뒤 다시 생성 */
+export function clearStageCache() {
+  STAGE_CACHE.clear();
+}
+
 export function getStage(difficulty: Difficulty, S: number): StageDef {
   const key = stageKey(difficulty, S);
   let st = STAGE_CACHE.get(key);
@@ -298,8 +345,13 @@ export function allStages(difficulty: Difficulty): StageDef[] {
   return Array.from({ length: STAGE_COUNT }, (_, i) => getStage(difficulty, i + 1));
 }
 
+/** 그룹 한 번 출현에 나오는 적 (파티면 선두 + 파티원) */
+export function groupMembers(g: SpawnGroup): EnemyId[] {
+  return g.party?.length ? [g.enemy, ...g.party] : [g.enemy];
+}
+
 export function waveHeadcount(w: WaveDef): number {
-  return w.groups.reduce((s, g) => s + g.count, 0);
+  return w.groups.reduce((s, g) => s + g.count * groupMembers(g).length, 0);
 }
 
 export function stageHeadcount(st: StageDef): number {
@@ -309,6 +361,6 @@ export function stageHeadcount(st: StageDef): number {
 /** 웨이브 구성 한 줄 (예: 기사 4 · 궁수 2) */
 export function waveSummary(w: WaveDef): { enemy: EnemyId; count: number }[] {
   const m = new Map<EnemyId, number>();
-  for (const g of w.groups) m.set(g.enemy, (m.get(g.enemy) ?? 0) + g.count);
+  for (const g of w.groups) for (const id of groupMembers(g)) m.set(id, (m.get(id) ?? 0) + g.count);
   return [...m.entries()].map(([enemy, count]) => ({ enemy, count }));
 }

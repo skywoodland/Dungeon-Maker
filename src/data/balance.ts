@@ -74,7 +74,7 @@ export const WAVE_GAP_SEC = 30;
 export const WAVE_CLEARED_GAP_SEC = 8;
 export const EARLY_CALL_MIN_ELAPSED = 10;
 /** 현재 웨이브 출현 시간의 이 비율이 지나면 다음 웨이브를 부를 수 있다 (1 = 모두 나온 뒤) — 웨이브 겹침의 크기 */
-export const EARLY_CALL_SPAWN_RATIO = 0.6;
+export const EARLY_CALL_SPAWN_RATIO = 0.8;
 export const EARLY_CALL_MANA_PER_SEC = 1.5;
 export const EARLY_CALL_GOLD_STEP = 0.03;
 export const EARLY_CALL_GOLD_CAP = 0.3;
@@ -90,10 +90,16 @@ export const TIER_LABEL: Record<Tier, string> = { 1: "Ⅰ", 2: "Ⅱ", 3: "Ⅲ", 
 export const MONSTER_RESPAWN_SEC = 15;
 export const TURRET_REBUILD_SEC = 25;
 export const LORD_RESPAWN_SEC = 60;
-export const LORD_REGEN = 0.015;
-export const LORD_REGEN_IDLE = 0.05;
+/** 군주 자동 회복 (최대 HP 비율/초) — 싸우는 중에는 거의 차지 않고, 4초 동안 안 맞으면 빠르게 찬다 */
+export const LORD_REGEN = 0.003;
+export const LORD_REGEN_IDLE = 0.025;
 export const LORD_IDLE_SEC = 4;
-export const LORD_CHAPTER_GROWTH = 0.25;
+/** 군주 전투 중 마력 강화 Ⅰ→Ⅳ (SPEC_V4 §7.0) — Ⅳ는 해금 시점 최고 몬스터의 Ⅳ보다 조금 강하게 */
+export const LORD_TIER_STAT: Record<Tier, number> = { 1: 1, 2: 1.5, 3: 2.05, 4: 2.7 };
+/** Ⅱ·Ⅲ·Ⅳ로 올리는 마력 (군주별 tierCostMul 을 곱한다) */
+export const LORD_TIER_COST: Record<Exclude<Tier, 1>, number> = { 2: 110, 3: 170, 4: 260 };
+/** Ⅳ에서 저지 +1 */
+export const LORD_IV_BLOCK_ADD = 1;
 export const MONSTER_LEASH = 120;
 export const RALLY_RANGE = 160;
 export const SKILL_AIM_SLOWMO = 0.3;
@@ -102,7 +108,13 @@ export const SKILL_AIM_SLOWMO = 0.3;
 /* 적 배율 · 보상 (SPEC §5.5, §8.1)                                       */
 /* ------------------------------------------------------------------ */
 
-export const ENEMY_GROWTH = 1.055;
+export const ENEMY_GROWTH = 1.06;
+
+/** 파티 (SPEC_V4 §10.4) — 파티원이 붙어 있으면 받는 피해 감소 */
+export const PARTY_DR = 0.1;
+/** 현상금 사냥꾼: 군주 감지 · 추격 포기 거리 */
+export const HUNTER_DETECT = 200;
+export const HUNTER_GIVE_UP = 420;
 
 export function enemyMultiplier(S: number, difficulty: Difficulty): { hp: number; atk: number } {
   const base = Math.pow(ENEMY_GROWTH, S - 1);
@@ -686,14 +698,15 @@ export const LORDS: Record<LordId, LordDef> = {
     name: "펜리르",
     afterChapter: 0,
     price: 0,
+    tierCostMul: 1,
     flying: false,
-    hp: 1800,
-    atk: 52,
+    hp: 1100,
+    atk: 30,
     aspd: 1.3,
     move: 95,
     range: 0,
     detect: 150,
-    block: 3,
+    block: 2,
     size: 22,
     shape: "SINGLE",
     aoe: 0,
@@ -701,8 +714,8 @@ export const LORDS: Record<LordId, LordDef> = {
     canHitAir: false,
     mods: { onHit: [{ status: "BLEED" }] },
     skills: [
-      { id: "roar", cd: 30 },
-      { id: "pounce", cd: 18 },
+      { id: "roar", cd: 38 },
+      { id: "pounce", cd: 24 },
     ],
     spriteScale: 1.5,
     short: "빠른 늑대 군주 · 출혈",
@@ -713,14 +726,15 @@ export const LORDS: Record<LordId, LordDef> = {
     name: "키메라",
     afterChapter: 1,
     price: 2500,
+    tierCostMul: 1.2,
     flying: false,
-    hp: 2600,
-    atk: 64,
+    hp: 1300,
+    atk: 36,
     aspd: 1.0,
     move: 70,
     range: 0,
     detect: 150,
-    block: 3,
+    block: 2,
     size: 24,
     shape: "CONE",
     aoe: 70,
@@ -728,8 +742,8 @@ export const LORDS: Record<LordId, LordDef> = {
     canHitAir: true,
     mods: { onHit: [{ status: "POISON" }, { status: "BURN" }] },
     skills: [
-      { id: "meteor", cd: 24 },
-      { id: "chain-lightning", cd: 20 },
+      { id: "meteor", cd: 32 },
+      { id: "chain-lightning", cd: 26 },
     ],
     spriteScale: 1.6,
     short: "독+화염 브레스 광역",
@@ -740,14 +754,15 @@ export const LORDS: Record<LordId, LordDef> = {
     name: "고대 마도 병기",
     afterChapter: 2,
     price: 5000,
+    tierCostMul: 1.4,
     flying: false,
-    hp: 3600,
-    atk: 80,
+    hp: 1450,
+    atk: 50,
     aspd: 0.7,
     move: 55,
     range: 150,
     detect: 160,
-    block: 4,
+    block: 3,
     size: 26,
     shape: "LINE",
     aoe: 22,
@@ -755,8 +770,8 @@ export const LORDS: Record<LordId, LordDef> = {
     canHitAir: true,
     mods: { magicResist: 0.5 },
     skills: [
-      { id: "chain-lightning", cd: 18 },
-      { id: "mana-barrier", cd: 32 },
+      { id: "chain-lightning", cd: 24 },
+      { id: "mana-barrier", cd: 40 },
     ],
     spriteScale: 1.6,
     short: "직선 관통 레이저 · 마법 저항",
@@ -767,14 +782,15 @@ export const LORDS: Record<LordId, LordDef> = {
     name: "타락한 세계수",
     afterChapter: 3,
     price: 8000,
+    tierCostMul: 1.6,
     flying: false,
-    hp: 4800,
-    atk: 58,
+    hp: 2000,
+    atk: 36,
     aspd: 0.65,
     move: 45,
     range: 0,
     detect: 140,
-    block: 5,
+    block: 4,
     size: 28,
     shape: "CIRCLE",
     aoe: 80,
@@ -783,8 +799,8 @@ export const LORDS: Record<LordId, LordDef> = {
     mods: { onHit: [{ status: "ROOT", dur: 1 }] },
     healAllies: 0.04,
     skills: [
-      { id: "entangle", cd: 20 },
-      { id: "life-spring", cd: 34 },
+      { id: "entangle", cd: 26 },
+      { id: "life-spring", cd: 44 },
     ],
     spriteScale: 1.6,
     short: "광역 속박 · 아군 회복",
@@ -795,9 +811,10 @@ export const LORDS: Record<LordId, LordDef> = {
     name: "드래곤",
     afterChapter: 4,
     price: 12000,
+    tierCostMul: 1.8,
     flying: true,
-    hp: 4200,
-    atk: 120,
+    hp: 1600,
+    atk: 72,
     aspd: 0.8,
     move: 80,
     range: 120,
@@ -810,8 +827,8 @@ export const LORDS: Record<LordId, LordDef> = {
     canHitAir: true,
     mods: { onHit: [{ status: "BURN" }] },
     skills: [
-      { id: "meteor", cd: 18 },
-      { id: "terror-roar", cd: 30 },
+      { id: "meteor", cd: 24 },
+      { id: "terror-roar", cd: 38 },
     ],
     spriteScale: 1.7,
     short: "비행 · 광역 화염 브레스",
@@ -824,8 +841,8 @@ export const LORD_IDS = Object.keys(LORDS) as LordId[];
 export const SKILLS: Record<SkillId, SkillDef> = {
   roar: { id: "roar", name: "사냥의 포효", aimed: false, radius: 200, desc: "군주 주변 200 아군 공격력 +40% · 8초" },
   pounce: { id: "pounce", name: "질풍 도약", aimed: true, radius: 70, desc: "지정 지점으로 도약, 광역 70에 공격력 x3 + 1초 기절" },
-  meteor: { id: "meteor", name: "메테오", aimed: true, radius: 80, desc: "0.8초 뒤 낙하, 광역 80에 최대 HP 18% (보스 5%) + 공격력 x2" },
-  "chain-lightning": { id: "chain-lightning", name: "천둥번개", aimed: true, radius: 110, desc: "최대 6명 연쇄, 첫 대상 최대 HP 15% (보스 4%)" },
+  meteor: { id: "meteor", name: "메테오", aimed: true, radius: 80, desc: "0.8초 뒤 낙하, 광역 80에 최대 HP 10% (보스 4%) + 공격력 x2" },
+  "chain-lightning": { id: "chain-lightning", name: "천둥번개", aimed: true, radius: 110, desc: "최대 6명 연쇄, 첫 대상 최대 HP 9% (보스 3%)" },
   "mana-barrier": { id: "mana-barrier", name: "마력 방벽", aimed: true, radius: 160, desc: "160 안 아군에게 최대 HP 30% 보호막 · 8초" },
   entangle: { id: "entangle", name: "뿌리 속박", aimed: true, radius: 100, desc: "광역 100에 2.5초 속박 + 최대 HP 6%" },
   "life-spring": { id: "life-spring", name: "생명의 샘", aimed: true, radius: 140, desc: "140 안 아군 6초간 초당 최대 HP 6% 회복" },
@@ -847,67 +864,72 @@ const enemy = (d: Omit<EnemyDef, "flying" | "canHitAir" | "nature" | "aoe" | "sp
 
 export const ENEMIES: Record<EnemyId, EnemyDef> = {
   recruit: enemy({
-    id: "recruit", name: "견습 전사", cls: "BASIC", hp: 80, atk: 7, aspd: 1.0, move: 50, range: 0, armor: 0, magicResist: 0,
+    id: "recruit", name: "견습 전사", cls: "BASIC", hp: 96, atk: 7, aspd: 1.0, move: 50, range: 0, armor: 0, magicResist: 0,
     bounty: 3, lives: 1, size: 12, firstStage: 1, sprite: "recruit", description: "수가 많은 잡병. 무리 지어 몰려온다.",
   }),
   knight: enemy({
-    id: "knight", name: "기사", cls: "BASIC", hp: 230, atk: 13, aspd: 0.9, move: 38, range: 0, armor: 0.35, magicResist: 0,
+    id: "knight", name: "기사", cls: "BASIC", hp: 276, atk: 13, aspd: 0.9, move: 38, range: 0, armor: 0.35, magicResist: 0,
     bounty: 6, lives: 1, size: 14, firstStage: 1, sprite: "knight", description: "갑옷으로 물리 피해 35%를 막는다. 마법에 약하다.",
   }),
   archer: enemy({
-    id: "archer", name: "궁수", cls: "BASIC", hp: 110, atk: 12, aspd: 1.0, move: 42, range: 120, armor: 0, magicResist: 0,
+    id: "archer", name: "궁수", cls: "BASIC", hp: 132, atk: 12, aspd: 1.0, move: 42, range: 120, armor: 0, magicResist: 0,
     bounty: 5, lives: 1, size: 12, firstStage: 1, canHitAir: true, preferAir: true, backline: true, sprite: "archer",
     description: "걸으며 화살을 쏜다. 비행 몬스터를 먼저 노린다.",
   }),
   mage: enemy({
-    id: "mage", name: "마법사", cls: "BASIC", hp: 100, atk: 18, aspd: 0.7, move: 38, range: 110, aoe: 36, armor: 0, magicResist: 0.4,
+    id: "mage", name: "마법사", cls: "BASIC", hp: 120, atk: 18, aspd: 0.7, move: 38, range: 110, aoe: 36, armor: 0, magicResist: 0.4,
     bounty: 7, lives: 1, size: 12, firstStage: 2, canHitAir: true, nature: "MAGIC", backline: true, sprite: "mage",
     description: "광역 마법으로 몰려 있는 몬스터를 노린다. 마법 저항 40%.",
   }),
   priest: enemy({
-    id: "priest", name: "사제", cls: "BASIC", hp: 120, atk: 0, aspd: 0, move: 38, range: 0, armor: 0, magicResist: 0.2,
-    bounty: 7, lives: 1, size: 12, firstStage: 3, backline: true, heal: { amount: 26, every: 1.5, radius: 120 }, sprite: "healer",
+    id: "priest", name: "사제", cls: "BASIC", hp: 144, atk: 0, aspd: 0, move: 38, range: 0, armor: 0, magicResist: 0.2,
+    bounty: 7, lives: 1, size: 12, firstStage: 3, backline: true, heal: { amount: 32, every: 1.5, radius: 120 }, sprite: "healer",
     description: "1.5초마다 주변 아군을 회복한다. 먼저 잡아야 한다.",
   }),
   thief: enemy({
-    id: "thief", name: "도적", cls: "BASIC", hp: 140, atk: 11, aspd: 1.2, move: 64, range: 0, armor: 0, magicResist: 0,
+    id: "thief", name: "도적", cls: "BASIC", hp: 168, atk: 11, aspd: 1.2, move: 64, range: 0, armor: 0, magicResist: 0,
     bounty: 6, lives: 1, size: 12, firstStage: 2, evasion: 0.3, thief: true, sprite: "thief",
     description: "빠르고 물리 공격 30%를 피한다. 보조 코어를 노리며 코어에 피해 3배.",
   }),
   shieldbearer: enemy({
-    id: "shieldbearer", name: "방패병", cls: "BASIC", hp: 620, atk: 16, aspd: 0.7, move: 26, range: 0, armor: 0.6, magicResist: 0.1,
+    id: "shieldbearer", name: "방패병", cls: "BASIC", hp: 744, atk: 16, aspd: 0.7, move: 26, range: 0, armor: 0.6, magicResist: 0.1,
     bounty: 14, lives: 2, size: 16, firstStage: 4, sprite: "shieldbearer", description: "물리 피해 60%를 막는 거대한 방패. 통과하면 생명 2.",
   }),
   griffin: enemy({
-    id: "griffin", name: "그리폰 기수", cls: "BASIC", hp: 220, atk: 14, aspd: 1.0, move: 50, range: 0, armor: 0, magicResist: 0,
+    id: "griffin", name: "그리폰 기수", cls: "BASIC", hp: 264, atk: 14, aspd: 1.0, move: 50, range: 0, armor: 0, magicResist: 0,
     bounty: 9, lives: 1, size: 16, firstStage: 5, flying: true, canHitAir: true, sprite: "griffin",
     description: "하늘을 날아 저지되지 않는다. 공중 공격이 되는 개체만 맞힌다.",
   }),
   sapper: enemy({
-    id: "sapper", name: "공병", cls: "BASIC", hp: 180, atk: 26, aspd: 0.8, move: 44, range: 0, armor: 0.1, magicResist: 0,
+    id: "sapper", name: "공병", cls: "BASIC", hp: 216, atk: 26, aspd: 0.8, move: 44, range: 0, armor: 0.1, magicResist: 0,
     bounty: 8, lives: 1, size: 13, firstStage: 6, sapper: true, sprite: "sapper", description: "160 안의 포탑으로 달려가 부순다. 포탑에 피해 2.5배.",
   }),
   berserker: enemy({
-    id: "berserker", name: "광전사", cls: "BASIC", hp: 330, atk: 24, aspd: 1.0, move: 46, range: 0, armor: 0.15, magicResist: 0,
+    id: "berserker", name: "광전사", cls: "BASIC", hp: 396, atk: 24, aspd: 1.0, move: 46, range: 0, armor: 0.15, magicResist: 0,
     bounty: 9, lives: 1, size: 14, firstStage: 9, berserk: true, sprite: "berserker", description: "HP가 절반 아래로 떨어지면 공격 속도 1.6배.",
   }),
+  hunter: enemy({
+    id: "hunter", name: "현상금 사냥꾼", cls: "BASIC", hp: 400, atk: 26, aspd: 1.1, move: 60, range: 0, armor: 0.2, magicResist: 0.15,
+    bounty: 12, lives: 1, size: 14, firstStage: 9, lordHunter: true, lordDamageMul: 1.5, onHit: [{ status: "BLEED" }, { status: "SLOW" }], sprite: "hunter",
+    description: "군주의 목에 걸린 현상금을 노린다. 200 안의 군주를 쫓아가 출혈·둔화를 걸고, 군주에게 피해 1.5배.",
+  }),
   paladin: enemy({
-    id: "paladin", name: "팔라딘", cls: "HERO", hp: 1400, atk: 30, aspd: 0.85, move: 34, range: 0, armor: 0.4, magicResist: 0.3,
+    lordDamageMul: 1.5, id: "paladin", name: "팔라딘", cls: "HERO", hp: 1400, atk: 30, aspd: 0.85, move: 34, range: 0, armor: 0.4, magicResist: 0.3,
     bounty: 40, lives: 3, size: 18, firstStage: 3, auraDR: { ratio: 0.2, radius: 90 }, shield: { every: 8, ratio: 0.2 }, sprite: "paladin",
     spriteScale: 1.2, description: "영웅. 주변 아군이 받는 피해 -20%, 8초마다 보호막.",
   }),
   ranger: enemy({
-    id: "ranger", name: "레인저", cls: "HERO", hp: 900, atk: 30, aspd: 1.25, move: 46, range: 150, armor: 0.1, magicResist: 0.1,
+    lordDamageMul: 1.5, id: "ranger", name: "레인저", cls: "HERO", hp: 900, atk: 30, aspd: 1.25, move: 46, range: 150, armor: 0.1, magicResist: 0.1,
     bounty: 40, lives: 3, size: 16, firstStage: 7, canHitAir: true, preferAir: true, backline: true, multiShot: 2,
     crit: { chance: 0.25, mul: 1.6 }, sprite: "ranger", spriteScale: 1.2, description: "영웅. 두 명을 동시에 쏘고 치명타를 노린다.",
   }),
   archmage: enemy({
-    id: "archmage", name: "대마법사", cls: "HERO", hp: 850, atk: 46, aspd: 0.7, move: 36, range: 130, aoe: 60, armor: 0, magicResist: 0.5,
+    lordDamageMul: 1.5, id: "archmage", name: "대마법사", cls: "HERO", hp: 850, atk: 46, aspd: 0.7, move: 36, range: 130, aoe: 60, armor: 0, magicResist: 0.5,
     bounty: 40, lives: 3, size: 16, firstStage: 11, canHitAir: true, nature: "MAGIC", backline: true, blink: { every: 12, dist: 100 },
     sprite: "archmage", spriteScale: 1.2, description: "영웅. 큰 광역 마법, 12초마다 저지를 끊고 순간이동.",
   }),
   saint: enemy({
-    id: "saint", name: "성녀", cls: "HERO", hp: 1000, atk: 0, aspd: 0, move: 36, range: 0, armor: 0.2, magicResist: 0.4,
+    lordDamageMul: 1.5, id: "saint", name: "성녀", cls: "HERO", hp: 1000, atk: 0, aspd: 0, move: 36, range: 0, armor: 0.2, magicResist: 0.4,
     bounty: 40, lives: 3, size: 16, firstStage: 14, backline: true, heal: { amount: 90, every: 6, radius: 140, cleanse: true },
     sprite: "saint", spriteScale: 1.2, description: "영웅. 6초마다 광역 회복과 상태이상 정화.",
   }),
@@ -930,7 +952,7 @@ export const ENEMIES: Record<EnemyId, EnemyDef> = {
     description: "2장 보스. 세 발씩 쏘고 그리폰 기수를 부른다.",
   }),
   "boss-orvin": enemy({
-    id: "boss-orvin", name: "대현자 오르빈", cls: "BOSS", hp: 9500, atk: 70, aspd: 0.6, move: 30, range: 140, aoe: 70, armor: 0, magicResist: 0.55,
+    id: "boss-orvin", name: "대현자 오르빈", cls: "BOSS", hp: 7100, atk: 70, aspd: 0.6, move: 30, range: 140, aoe: 70, armor: 0, magicResist: 0.55,
     bounty: 150, lives: 20, size: 24, firstStage: 12, canHitAir: true, nature: "MAGIC", sprite: "boss-orvin", spriteScale: 1.8,
     bossSkills: [
       { kind: "BLINK", every: 14, dist: 110 },
@@ -949,12 +971,12 @@ export const ENEMIES: Record<EnemyId, EnemyDef> = {
     description: "4장 보스. 아군을 치유하고 쓰러진 모험가를 일으킨다.",
   }),
   "boss-leon": enemy({
-    id: "boss-leon", name: "용사 레온", cls: "BOSS", hp: 17000, atk: 110, aspd: 0.9, move: 34, range: 0, aoe: 60, armor: 0.35, magicResist: 0.35,
+    id: "boss-leon", name: "용사 레온", cls: "BOSS", hp: 12800, atk: 110, aspd: 0.9, move: 34, range: 0, aoe: 60, armor: 0.35, magicResist: 0.35,
     bounty: 150, lives: 20, size: 26, firstStage: 20, sprite: "boss-leon", spriteScale: 1.9,
     bossSkills: [
       { kind: "HOLY_WAVE", every: 12, length: 220, ratio: 0.3 },
       { kind: "ENRAGE", below: 0.5, atkMul: 1.5, moveMul: 1.3 },
-      { kind: "SUMMON", every: 16, enemy: "paladin", count: 1 },
+      { kind: "SUMMON", every: 40, enemy: "paladin", count: 1 },
     ],
     description: "최종 보스. 성검 파동과 광폭화. 팔라딘을 부른다.",
   }),
