@@ -4,10 +4,11 @@
  * 전투 화면 DOM 부품 (SPEC_V4 §4) — 원형 메뉴 · 군주 패널 · 웨이브 미리보기 · 일시정지 · 결과
  */
 
-import { ArrowDownToLine, ChevronsUp, Coins, Flag, Heart, Lock, Pause, Play, RotateCcw, Settings, Skull, Star, Swords, Timer, Users, X } from "lucide-react";
-import type { ReactNode } from "react";
+import { ArrowDownToLine, ChevronsUp, Coins, Flag, Flame, Footprints, Heart, HeartPulse, Lock, Megaphone, Pause, Play, RotateCcw, Settings, ShieldPlus, Skull, Sprout, Star, Swords, Timer, Users, X, Zap, type LucideIcon } from "lucide-react";
+import { useRef, type ReactNode } from "react";
 
 import { ENEMIES, FEATURE_TEXT, LORDS, MONSTERS, SKILLS, TRAPS } from "@/data/balance";
+import { enemyTags } from "@/data/describe";
 import { waveSummary } from "@/data/stages";
 import type { StageResult } from "@/store/useGameStore";
 import type { Branch, CardRef, StageDef, Tier, WaveDef } from "@/types/game";
@@ -15,6 +16,56 @@ import type { Branch, CardRef, StageDef, Tier, WaveDef } from "@/types/game";
 import { GameButton, Stars, cx, fmt } from "../ui/GameUI";
 import { SpriteToken } from "../ui/SpriteToken";
 import { stageLabelS } from "../ui/labels";
+
+/** 길게 누르기 (모바일 툴팁) — 짧게 누르면 onClick, 0.45초 이상 누르면 onLong (클릭은 무시) */
+export function usePress(onClick: () => void, onLong?: () => void) {
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fired = useRef(false);
+  const clear = () => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+  };
+  return {
+    onPointerDown: () => {
+      fired.current = false;
+      if (!onLong) return;
+      clear();
+      timer.current = setTimeout(() => {
+        fired.current = true;
+        onLong();
+      }, 450);
+    },
+    onPointerUp: clear,
+    onPointerLeave: clear,
+    onPointerCancel: clear,
+    onContextMenu: (e: { preventDefault: () => void }) => {
+      e.preventDefault();
+      if (onLong && !fired.current) {
+        fired.current = true;
+        onLong();
+      }
+    },
+    onClick: () => {
+      clear();
+      if (fired.current) {
+        fired.current = false;
+        return;
+      }
+      onClick();
+    },
+  };
+}
+
+const SKILL_ICON: Record<string, LucideIcon> = {
+  roar: Megaphone,
+  pounce: Footprints,
+  meteor: Flame,
+  "chain-lightning": Zap,
+  "mana-barrier": ShieldPlus,
+  entangle: Sprout,
+  "life-spring": HeartPulse,
+  "terror-roar": Skull,
+};
 
 export function cardSprite(c: CardRef): string {
   return c.kind === "MONSTER" ? MONSTERS[c.id].sprites[0] : c.id;
@@ -98,7 +149,9 @@ export function WavePreview({
   locked,
   bonus,
   onCall,
+  fresh = [],
 }: {
+  fresh?: string[];
   wave: WaveDef;
   index: number;
   x: number;
@@ -119,11 +172,19 @@ export function WavePreview({
       </p>
       <div className="mt-1 flex flex-wrap gap-1">
         {list.map((e) => (
-          <div key={e.enemy} className="flex items-center gap-0.5 rounded bg-black/50 py-0.5 pr-1.5 pl-0.5">
+          <div key={e.enemy} className={cx("relative flex items-center gap-0.5 rounded py-0.5 pr-1.5 pl-0.5", fresh.includes(e.enemy) ? "bg-amber-900/60 ring-1 ring-amber-400/70" : "bg-black/50")}>
             <SpriteToken id={ENEMIES[e.enemy].sprite} size={22} animate={false} />
             <span className="text-[10px] font-bold text-bone">
               {ENEMIES[e.enemy].name} <span className="font-mono text-amber-200">x{e.count}</span>
+              {enemyTags(e.enemy as keyof typeof ENEMIES)
+                .slice(0, 2)
+                .map((t) => (
+                  <span key={t.icon} className="ml-0.5 text-[9px] text-sky-200" title={t.text}>
+                    {t.icon}
+                  </span>
+                ))}
             </span>
+            {fresh.includes(e.enemy) ? <span className="absolute -top-1.5 -right-1 rounded bg-amber-400 px-0.5 text-[7px] font-black text-black">NEW</span> : null}
           </div>
         ))}
       </div>
@@ -142,7 +203,7 @@ export function WavePreview({
           )}
         </GameButton>
       )}
-      <p className="mt-1 text-center text-[9px] text-ash">해골을 한 번 더 눌러도 호출돼요</p>
+      <p className="mt-1 text-center text-[9px] text-ash">✈ 비행 · ✚ 회복 · ★ 영웅 · ☠ 보스 · 적을 누르면 약점 — 해골을 한 번 더 눌러도 호출</p>
     </div>
   );
 }
@@ -178,7 +239,11 @@ export function LordPanel({
   onUpgrade,
   onLord,
   onSkill,
+  onInfo,
+  upgradeInfo,
 }: {
+  onInfo: (text: string) => void;
+  upgradeInfo: string;
   lordId: keyof typeof LORDS;
   hpFrac: number;
   deadFor: number | null;
@@ -196,6 +261,7 @@ export function LordPanel({
   onSkill: (slot: 0 | 1) => void;
 }) {
   const def = LORDS[lordId];
+  const upPress = usePress(onUpgrade, () => onInfo(upgradeInfo));
   return (
     <div className="absolute bottom-2 left-2 z-10 flex items-end gap-1.5" onPointerDown={(e) => e.stopPropagation()}>
       <button type="button" onClick={onLord} className="relative size-[60px] rounded-full" aria-label="군주 선택">
@@ -223,51 +289,93 @@ export function LordPanel({
       </button>
       <button
         type="button"
-        onClick={onUpgrade}
+        {...upPress}
         disabled={upgradeCost === null}
         aria-label="군주 강화"
         className={cx(
-          "mb-1 flex h-[46px] w-[40px] flex-col items-center justify-center rounded-lg border-2 bg-gradient-to-b leading-none",
+          "mb-1 flex h-[46px] w-[44px] flex-col items-center justify-center rounded-lg border-2 bg-gradient-to-b leading-none",
           upgradeCost === null ? "border-fuchsia-400/60 from-fuchsia-950 to-black" : canUpgrade ? "border-amber-300 from-amber-700 to-stone-950" : "border-stone-600 from-stone-800 to-stone-950 opacity-80",
         )}
       >
-        {skillLocked ? null : <ChevronsUp className={cx("size-4", canUpgrade ? "text-amber-100" : "text-stone-400")} />}
         {upgradeCost === null ? (
           <span className="text-[9px] font-black text-fuchsia-100">MAX</span>
         ) : skillLocked ? (
-          <Lock className="size-3.5 text-stone-400" />
+          <>
+            <Lock className="size-3.5 text-stone-400" />
+            <span className="mt-0.5 text-[8px] font-bold text-stone-400">강화</span>
+          </>
         ) : (
           <>
-            <span className="text-[9px] font-black text-bone">{TIER_NAME[(tier + 1) as Tier]}</span>
-            <span className={cx("font-mono text-[9px] font-bold", canUpgrade ? "text-violet-200" : "text-stone-400")}>{upgradeCost}</span>
+            <span className="flex items-center text-[9px] font-black text-bone">
+              <ChevronsUp className={cx("size-3", canUpgrade ? "text-amber-100" : "text-stone-400")} />
+              강화
+            </span>
+            <span className="text-[9px] font-black text-amber-100">→{TIER_NAME[(tier + 1) as Tier]}</span>
+            <span className={cx("font-mono text-[9px] font-bold", canUpgrade ? "text-violet-200" : "text-stone-400")}>◆{upgradeCost}</span>
           </>
         )}
       </button>
-      {def.skills.map((sk, i) => {
-        const slot = i as 0 | 1;
-        const ready = cds[slot] <= 0;
-        const skill = SKILLS[sk.id];
-        return (
-          <button
-            key={sk.id}
-            type="button"
-            onClick={() => onSkill(slot)}
-            aria-label={skill.name}
-            className={cx("relative mb-1 size-[46px] rounded-full", aimSlot === slot && "ring-[3px] ring-sky-300")}
-          >
-            <div
-              className={cx(
-                "absolute inset-[3px] flex flex-col items-center justify-center rounded-full border-2 bg-gradient-to-b text-center",
-                ready && !skillLocked && deadFor === null ? "border-sky-300 from-sky-700 to-indigo-950" : "border-stone-600 from-stone-800 to-stone-950",
-              )}
-            >
-              {skillLocked ? <Lock className="size-4 text-stone-400" /> : <span className="px-0.5 text-[8.5px] leading-[1.05] font-extrabold text-sky-50">{skill.name}</span>}
-            </div>
-            {!skillLocked ? <Arc frac={1 - cds[slot] / Math.max(1, maxCds[slot])} color={ready ? "#7dd3fc" : "#64748b"} size={46} width={3.5} /> : null}
-            {!ready && !skillLocked ? <span className="absolute -top-1 right-0 rounded bg-black/85 px-0.5 font-mono text-[9px] font-bold text-stone-200">{Math.ceil(cds[slot])}</span> : null}
-          </button>
-        );
-      })}
+      {def.skills.map((sk, i) => (
+        <SkillButton
+          key={sk.id}
+          skillId={sk.id}
+          slot={i as 0 | 1}
+          cd={cds[i]}
+          maxCd={maxCds[i]}
+          aiming={aimSlot === i}
+          locked={skillLocked}
+          lordDown={deadFor !== null}
+          onSkill={onSkill}
+          onInfo={onInfo}
+        />
+      ))}
+    </div>
+  );
+}
+
+function SkillButton({
+  skillId,
+  slot,
+  cd,
+  maxCd,
+  aiming,
+  locked,
+  lordDown,
+  onSkill,
+  onInfo,
+}: {
+  skillId: keyof typeof SKILLS;
+  slot: 0 | 1;
+  cd: number;
+  maxCd: number;
+  aiming: boolean;
+  locked: boolean;
+  lordDown: boolean;
+  onSkill: (slot: 0 | 1) => void;
+  onInfo: (text: string) => void;
+}) {
+  const skill = SKILLS[skillId];
+  const ready = cd <= 0;
+  const Icon = SKILL_ICON[skillId] ?? Zap;
+  const press = usePress(
+    () => onSkill(slot),
+    () => onInfo(`${skill.name} (대기 ${Math.round(maxCd)}초${skill.aimed ? " · 지점 지정" : " · 즉시"}) — ${skill.desc}`),
+  );
+  return (
+    <div className="mb-1 flex flex-col items-center">
+      <button type="button" {...press} aria-label={skill.name} className={cx("relative size-[44px] rounded-full", aiming && "ring-[3px] ring-sky-300")}>
+        <div
+          className={cx(
+            "absolute inset-[3px] flex items-center justify-center rounded-full border-2 bg-gradient-to-b",
+            ready && !locked && !lordDown ? "border-sky-300 from-sky-700 to-indigo-950" : "border-stone-600 from-stone-800 to-stone-950",
+          )}
+        >
+          {locked ? <Lock className="size-4 text-stone-400" /> : <Icon className={cx("size-5", ready ? "text-sky-50" : "text-stone-400")} />}
+        </div>
+        {!locked ? <Arc frac={1 - cd / Math.max(1, maxCd)} color={ready ? "#7dd3fc" : "#64748b"} size={44} width={3.5} /> : null}
+        {!ready && !locked ? <span className="absolute -top-1 right-0 rounded bg-black/85 px-0.5 font-mono text-[9px] font-bold text-stone-200">{Math.ceil(cd)}</span> : null}
+      </button>
+      <span className="mt-0.5 max-w-[56px] truncate rounded bg-black/80 px-1 text-[8.5px] font-bold text-sky-100">{skill.name}</span>
     </div>
   );
 }
