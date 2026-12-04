@@ -164,4 +164,8 @@ body {
 .touch-hit-y::after {
   inset: -5px 0;
 }
+/* 화면 맨 위 버튼 — 손가락은 버튼보다 아래쪽을 누르기 쉬우므로 아래로 더 넓힌다 */
+.touch-hit-down::after {
+  inset: -5px -3px -12px;
+}
 }

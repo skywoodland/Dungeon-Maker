@@ -12,8 +12,6 @@ import {
   useState,
   useSyncExternalStore,
   type ButtonHTMLAttributes,
-  type MouseEvent as ReactMouseEvent,
-  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
 
@@ -95,76 +93,6 @@ export function tapFeedback() {
   playSfx("CLICK");
 }
 
-/* ------------------------------------------------------------------ */
-/* 탭 판정 — click 이 사라져도 손을 떼는 순간 동작                          */
-/* ------------------------------------------------------------------ */
-
-/** 손을 뗄 때 버튼 밖으로 이만큼(px)까지 벗어나도 탭으로 인정 */
-const TAP_SLOP_PX = 18;
-/** pointerup 으로 동작한 직후 뒤따르는 click 을 버리는 시간 */
-const GHOST_CLICK_MS = 450;
-
-let ghostClickUntil = 0;
-let ghostGuardInstalled = false;
-
-/** pointerup 으로 이미 처리한 탭의 뒤늦은 click 이 (바뀐 화면의) 다른 버튼을 누르지 않게 버린다 */
-function swallowGhostClick() {
-  ghostClickUntil = performance.now() + GHOST_CLICK_MS;
-  if (ghostGuardInstalled || typeof document === "undefined") return;
-  ghostGuardInstalled = true;
-  document.addEventListener(
-    "click",
-    (e) => {
-      if (performance.now() > ghostClickUntil || e.detail === 0) return; // detail 0 = 키보드(Enter/Space)
-      ghostClickUntil = 0;
-      e.preventDefault();
-      e.stopPropagation();
-    },
-    true,
-  );
-}
-
-/**
- * 모바일에서 손가락이 살짝 흔들리거나 페이지의 touchmove 차단 때문에 click 이 발생하지 않는 경우가 있다.
- * 누른 버튼 위(+여백)에서 손을 떼면 그 즉시 onClick 을 실행하고, 뒤따르는 click 은 버린다.
- * 스크롤 등으로 pointercancel 이 오면 탭으로 치지 않는다. 키보드 click 은 그대로 동작.
- */
-function useTapHandlers(
-  onClick: ((e: ReactMouseEvent<HTMLButtonElement>) => void) | undefined,
-  disabled: boolean | undefined,
-  handlers: {
-    onPointerUp?: (e: ReactPointerEvent<HTMLButtonElement>) => void;
-    onPointerCancel?: (e: ReactPointerEvent<HTMLButtonElement>) => void;
-  },
-) {
-  const pressRef = useRef<number | null>(null);
-  return {
-    onPointerDownTap: (e: ReactPointerEvent<HTMLButtonElement>) => {
-      if (e.pointerType === "mouse" && e.button !== 0) return;
-      pressRef.current = e.pointerId;
-    },
-    onPointerUp: (e: ReactPointerEvent<HTMLButtonElement>) => {
-      handlers.onPointerUp?.(e);
-      const pressed = pressRef.current === e.pointerId;
-      pressRef.current = null;
-      if (!pressed || disabled || !onClick || e.defaultPrevented) return;
-      const r = e.currentTarget.getBoundingClientRect();
-      const inside =
-        e.clientX >= r.left - TAP_SLOP_PX && e.clientX <= r.right + TAP_SLOP_PX && e.clientY >= r.top - TAP_SLOP_PX && e.clientY <= r.bottom + TAP_SLOP_PX;
-      if (!inside) return;
-      swallowGhostClick();
-      onClick(e);
-    },
-    onPointerCancel: (e: ReactPointerEvent<HTMLButtonElement>) => {
-      pressRef.current = null;
-      handlers.onPointerCancel?.(e);
-    },
-    onClick: (e: ReactMouseEvent<HTMLButtonElement>) => {
-      if (!disabled) onClick?.(e);
-    },
-  };
-}
-
 export function GameButton({
   variant = "secondary",
   className,
@@ -172,19 +100,15 @@ export function GameButton({
   disabled,
   silent,
   onPointerDown,
-  onPointerUp,
-  onPointerCancel,
-  onClick,
   ...rest
 }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; silent?: boolean }) {
-  const { onPointerDownTap, ...tap } = useTapHandlers(onClick, disabled, { onPointerUp, onPointerCancel });
   return (
     <button
       type="button"
       disabled={disabled}
+      {...rest}
       onPointerDown={(e) => {
         if (!silent && !disabled) tapFeedback();
-        onPointerDownTap(e);
         onPointerDown?.(e);
       }}
       className={cx(
@@ -193,8 +117,6 @@ export function GameButton({
         disabled && "pointer-events-none opacity-40 grayscale",
         className,
       )}
-      {...rest}
-      {...tap}
     >
       {children}
     </button>
@@ -205,30 +127,22 @@ export function IconButton({
   label,
   children,
   className,
-  disabled,
   onPointerDown,
-  onPointerUp,
-  onPointerCancel,
-  onClick,
   ...rest
 }: ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
-  const { onPointerDownTap, ...tap } = useTapHandlers(onClick, disabled, { onPointerUp, onPointerCancel });
   return (
     <button
       type="button"
       aria-label={label}
-      disabled={disabled}
+      {...rest}
       onPointerDown={(e) => {
-        if (!disabled) tapFeedback();
-        onPointerDownTap(e);
+        tapFeedback();
         onPointerDown?.(e);
       }}
       className={cx(
         "touch-hit flex size-9 items-center justify-center rounded-lg border border-stone-600/50 bg-gradient-to-b from-stone-800 to-stone-950 text-bone/90 shadow-[inset_0_1px_0_rgb(255_255_255/0.08),0_2px_6px_rgb(0_0_0/0.6)] active:scale-95",
         className,
       )}
-      {...rest}
-      {...tap}
     >
       {children}
     </button>
@@ -282,7 +196,7 @@ export function FullscreenButton() {
   const on = useSyncExternalStore(subscribeFullscreen, isFullscreen, () => false);
   if (!supported) return null;
   return (
-    <IconButton label={on ? "전체 화면 끄기" : "전체 화면"} onClick={() => void toggleFullscreen()}>
+    <IconButton className="touch-hit-down" label={on ? "전체 화면 끄기" : "전체 화면"} onClick={() => void toggleFullscreen()}>
       {on ? <Minimize className="size-4" /> : <Maximize className="size-4" />}
     </IconButton>
   );
@@ -293,10 +207,10 @@ export function OverlayButtons() {
   return (
     <div className="flex items-center gap-1.5">
       <FullscreenButton />
-      <IconButton label="도감" onClick={() => openOverlay("CODEX")}>
+      <IconButton className="touch-hit-down" label="도감" onClick={() => openOverlay("CODEX")}>
         <BookOpen className="size-4" />
       </IconButton>
-      <IconButton label="설정" onClick={() => openOverlay("SETTINGS")}>
+      <IconButton className="touch-hit-down" label="설정" onClick={() => openOverlay("SETTINGS")}>
         <Settings className="size-4" />
       </IconButton>
     </div>
@@ -308,7 +222,7 @@ export function SceneTopBar({ title, onBack, right }: { title: ReactNode; onBack
   return (
     <div className="relative z-10 flex h-12 shrink-0 items-center gap-2 border-b border-amber-900/30 bg-gradient-to-b from-black/80 to-black/30 px-2.5">
       {onBack ? (
-        <IconButton label="뒤로" onClick={onBack}>
+        <IconButton label="뒤로" onClick={onBack} className="touch-hit-down">
           <ChevronLeft className="size-5" />
         </IconButton>
       ) : null}
@@ -335,30 +249,34 @@ export function Segmented<T extends string>({
 }) {
   return (
     <div className={cx("flex rounded-lg border border-stone-700/70 bg-black/60 p-0.5 shadow-[inset_0_2px_4px_rgb(0_0_0/0.8)]", className)}>
-      {options.map((o) => {
-        const active = o.value === value;
-        return (
-          <button
-            key={o.value}
-            type="button"
-            disabled={o.disabled}
-            onPointerDown={() => {
-              if (!o.disabled && !active) tapFeedback();
-            }}
-            onClick={() => onChange(o.value)}
-            className={cx(
-              "touch-hit-y flex min-h-8 flex-1 items-center justify-center gap-1 rounded-md px-2 py-1.5 text-xs font-bold transition-colors",
-              active
-                ? "bg-gradient-to-b from-amber-600 to-orange-900 text-amber-50 shadow-[inset_0_1px_0_rgb(255_220_160/0.5)]"
-                : "text-ash active:text-bone",
-              o.disabled && "opacity-40",
-            )}
-          >
-            {o.label}
-          </button>
-        );
-      })}
+      {options.map((o) => (
+        <SegmentButton key={o.value} active={o.value === value} disabled={o.disabled} onSelect={() => onChange(o.value)}>
+          {o.label}
+        </SegmentButton>
+      ))}
     </div>
+  );
+}
+
+function SegmentButton({ active, disabled, onSelect, children }: { active: boolean; disabled?: boolean; onSelect: () => void; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onPointerDown={() => {
+        if (!disabled && !active) tapFeedback();
+      }}
+      onClick={onSelect}
+      className={cx(
+        "touch-hit-y flex min-h-8 flex-1 items-center justify-center gap-1 rounded-md px-2 py-1.5 text-xs font-bold transition-colors",
+        active
+          ? "bg-gradient-to-b from-amber-600 to-orange-900 text-amber-50 shadow-[inset_0_1px_0_rgb(255_220_160/0.5)]"
+          : "text-ash active:text-bone",
+        disabled && "opacity-40",
+      )}
+    >
+      {children}
+    </button>
   );
 }
 
