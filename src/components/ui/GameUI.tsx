@@ -12,6 +12,7 @@ import {
   useState,
   useSyncExternalStore,
   type ButtonHTMLAttributes,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
 
@@ -284,18 +285,97 @@ function SegmentButton({ active, disabled, onSelect, children }: { active: boole
 /* 바텀 시트 / 다이얼로그 (스테이지 720x405 내부 절대 배치)                    */
 /* ------------------------------------------------------------------ */
 
+/** 손잡이를 이만큼(가상 px) 끌어내리거나 빠르게 튕기면 시트를 닫는다 */
+const SHEET_CLOSE_DRAG = 70;
+const SHEET_CLOSE_VELOCITY = 0.6; // 가상 px / ms
+const SHEET_CLOSE_MS = 180;
+
+/**
+ * 바텀 시트 — 상단 손잡이(드래그 바)를 아래로 끌어 닫는다.
+ * - 손잡이 영역은 touch-action: none 이라 내용 스크롤과 겹치지 않는다
+ * - 끌기 거리는 뷰포트 transform: scale 을 보정해 가상 px 로 환산
+ * - 짧게 끌면 제자리로 복귀, 탭(거의 안 움직임)은 아무 일도 하지 않음
+ */
 export function BottomSheet({ onClose, children, className }: { onClose: () => void; children: ReactNode; className?: string }) {
+  const panelRef = useRef<HTMLDivElement>(null);
+  const dragRef = useRef<{ id: number; startY: number; scale: number; lastY: number; lastT: number; v: number } | null>(null);
+  const [offset, setOffset] = useState(0);
+  const [settling, setSettling] = useState(false);
+  const [closing, setClosing] = useState(false);
+
+  const close = useCallback(() => {
+    if (closing) return;
+    setClosing(true);
+    setSettling(true);
+    setOffset(panelRef.current?.offsetHeight ?? 400);
+    setTimeout(onClose, SHEET_CLOSE_MS);
+  }, [closing, onClose]);
+
+  const onDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (closing || dragRef.current) return;
+    const el = panelRef.current;
+    if (!el) return;
+    const scale = el.getBoundingClientRect().height / (el.offsetHeight || 1) || 1;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragRef.current = { id: e.pointerId, startY: e.clientY, scale, lastY: e.clientY, lastT: performance.now(), v: 0 };
+    setSettling(false);
+  };
+  const onMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const d = dragRef.current;
+    if (!d || d.id !== e.pointerId) return;
+    const now = performance.now();
+    const dt = Math.max(1, now - d.lastT);
+    d.v = (e.clientY - d.lastY) / d.scale / dt;
+    d.lastY = e.clientY;
+    d.lastT = now;
+    const dy = (e.clientY - d.startY) / d.scale;
+    // 위로는 살짝만 (고무줄 저항)
+    setOffset(dy >= 0 ? dy : dy / 4);
+  };
+  const onEnd = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const d = dragRef.current;
+    if (!d || d.id !== e.pointerId) return;
+    dragRef.current = null;
+    const dy = (e.clientY - d.startY) / d.scale;
+    if (e.type === "pointerup" && (dy > SHEET_CLOSE_DRAG || (dy > 12 && d.v > SHEET_CLOSE_VELOCITY))) {
+      close();
+      return;
+    }
+    setSettling(true);
+    setOffset(0);
+  };
+
   return (
     <div className="absolute inset-0 z-30 flex flex-col items-center justify-end">
-      <button type="button" aria-label="닫기" className="absolute inset-0 bg-black/60" onClick={onClose} />
+      <button
+        type="button"
+        aria-label="닫기"
+        className={cx("absolute inset-0 bg-black/60 transition-opacity", closing && "opacity-0")}
+        style={{ transitionDuration: `${SHEET_CLOSE_MS}ms` }}
+        onClick={close}
+      />
       <div
+        ref={panelRef}
         className={cx(
-          "panel-stone game-scroll relative max-h-[96%] w-[620px] animate-sheet-up overflow-y-auto rounded-t-2xl border-b-0 px-4 pt-2 pb-3",
+          "panel-stone relative flex max-h-[96%] w-[620px] animate-sheet-up flex-col rounded-t-2xl border-b-0",
+          settling && "transition-[translate] ease-out",
           className,
         )}
+        style={{ translate: `0 ${offset}px`, transitionDuration: settling ? `${SHEET_CLOSE_MS}ms` : undefined }}
       >
-        <div className="mx-auto mb-2 h-1 w-10 rounded-full bg-stone-600" />
-        {children}
+        {/* 드래그 바 — 아래로 끌어 닫기 */}
+        <div
+          data-raw-pointer
+          aria-hidden
+          className="flex h-5 shrink-0 cursor-grab touch-none items-center justify-center rounded-t-2xl active:cursor-grabbing"
+          onPointerDown={onDown}
+          onPointerMove={onMove}
+          onPointerUp={onEnd}
+          onPointerCancel={onEnd}
+        >
+          <div className={cx("h-1 w-10 rounded-full transition-colors", offset > 4 ? "bg-amber-400/80" : "bg-stone-500")} />
+        </div>
+        <div className="game-scroll min-h-0 flex-1 overflow-y-auto px-4 pb-3">{children}</div>
       </div>
     </div>
   );
