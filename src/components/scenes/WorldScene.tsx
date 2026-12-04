@@ -13,7 +13,7 @@ import { CHAPTER_NAMES, ENEMIES, FIRST_CLEAR_MUL, HEROIC_MUL, REPLAY_MUL, STAR_L
 import { CHALLENGES, challengeGold } from "@/data/challenges";
 import { ENDLESS_UNLOCK_S, MUTATORS, endlessBase, weekKey, weeklyFor, weeklyGold } from "@/data/modes";
 import { GIMMICK_TEXT } from "@/engine/battle";
-import type { EnemyId } from "@/types/game";
+import type { EnemyId, MapTheme } from "@/types/game";
 import { getStage, stageHeadcount, stageKey } from "@/data/stages";
 import { dailyMissionsFor, currentDaily, DAILY_MISSIONS } from "@/data/missions";
 import { highestClearedNormal } from "@/data/guides";
@@ -22,6 +22,7 @@ import type { Difficulty } from "@/types/game";
 
 import { CurrencyHud, Dialog, GameButton, IconButton, OverlayButtons, Segmented, Stars, cx, fmt } from "../ui/GameUI";
 import { SceneGuide } from "../ui/GuideCard";
+import { ChapterArt } from "../ui/ChapterArt";
 import { MapThumb } from "../ui/MapThumb";
 import { SpriteToken } from "../ui/SpriteToken";
 import { DungeonBackdrop } from "./DungeonBackdrop";
@@ -34,7 +35,8 @@ const NODE_POS = [
   { x: 330, y: 95 },
 ];
 
-const CHAPTER_TINT = ["#4d5a2a", "#7a3a22", "#2c4a7a", "#5a4a5a", "#8a2a1a"];
+const CHAPTER_TINT = ["#1c2214", "#28170f", "#111624", "#1c181d", "#1b0e0a"];
+const CHAPTER_THEME: MapTheme[] = ["moss", "canyon", "crystal", "cathedral", "lava"];
 
 export function WorldScene() {
   const changeScene = useGameStore((s) => s.changeScene);
@@ -138,7 +140,7 @@ export function WorldScene() {
         {/* 챕터 지도 */}
         <div
           className="relative min-w-0 flex-1 overflow-hidden rounded-xl border border-amber-900/50"
-          style={{ background: `radial-gradient(ellipse at 40% 40%, ${CHAPTER_TINT[chapter - 1]}cc, #0d0b0e 75%)` }}
+          style={{ background: CHAPTER_TINT[chapter - 1] }}
         >
           <div className="absolute top-2 left-2 z-10 w-[150px]">
             <Segmented<Difficulty>
@@ -150,15 +152,7 @@ export function WorldScene() {
               ]}
             />
           </div>
-          <svg className="pointer-events-none absolute inset-0 size-full" viewBox="0 0 380 300" preserveAspectRatio="none">
-            <polyline
-              points={NODE_POS.map((p) => `${p.x},${p.y}`).join(" ")}
-              fill="none"
-              stroke="rgba(240,162,58,0.45)"
-              strokeWidth="4"
-              strokeDasharray="8 8"
-            />
-          </svg>
+          <ChapterArt theme={CHAPTER_THEME[chapter - 1]} nodes={NODE_POS} className="pointer-events-none absolute inset-0 size-full" />
           {NODE_POS.map((p, f) => {
             const s = (chapter - 1) * 4 + f + 1;
             const st = getStage(difficulty, s);

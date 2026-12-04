@@ -7,7 +7,6 @@
  */
 
 import { MONSTERS, TRAPS } from "@/data/balance";
-import { mulberry32 } from "@/data/maps";
 import {
   canCallWave,
   lordUnit,
@@ -21,242 +20,13 @@ import {
   type Trap,
   type Unit,
 } from "@/engine/battle";
-import type { CardRef, MapTheme, ResolvedMap, Vec2 } from "@/types/game";
+import type { CardRef, Vec2 } from "@/types/game";
 
-import { drawSprite } from "../stage/sprites";
+import { drawSprite, drawSpriteLit } from "../stage/sprites";
 import { VIEW_H, VIEW_W, worldToScreen, type Camera } from "./camera";
+import { THEMES, getTerrain } from "./terrain";
 
 type C = CanvasRenderingContext2D;
-
-/* ------------------------------------------------------------------ */
-/* 테마                                                                 */
-/* ------------------------------------------------------------------ */
-
-interface Palette {
-  ground: string;
-  ground2: string;
-  speck: string;
-  edge: string;
-  path: string;
-  path2: string;
-  accent: string;
-}
-
-const THEMES: Record<MapTheme, Palette> = {
-  moss: { ground: "#1b1f14", ground2: "#252b1b", speck: "#3a4426", edge: "#14110b", path: "#4c4231", path2: "#5c513c", accent: "#84cc16" },
-  canyon: { ground: "#24150f", ground2: "#321d14", speck: "#4a2a1b", edge: "#140a06", path: "#6b4b33", path2: "#7d5a3e", accent: "#f97316" },
-  crystal: { ground: "#10141f", ground2: "#171d2c", speck: "#24304a", edge: "#080a12", path: "#3b4258", path2: "#4a5370", accent: "#60a5fa" },
-  cathedral: { ground: "#1a161b", ground2: "#231e25", speck: "#352c37", edge: "#0c0a0d", path: "#4c4349", path2: "#5d5359", accent: "#fde68a" },
-  lava: { ground: "#1a0d0a", ground2: "#26130e", speck: "#3d1a10", edge: "#0a0403", path: "#4a2c22", path2: "#5c3628", accent: "#ef4444" },
-};
-
-/* ------------------------------------------------------------------ */
-/* 지형 (오프스크린)                                                     */
-/* ------------------------------------------------------------------ */
-
-const terrainCache = new Map<string, HTMLCanvasElement>();
-
-function strokeRoutes(c: C, map: ResolvedMap, width: number, color: string, dash?: number[]) {
-  c.save();
-  c.lineCap = "round";
-  c.lineJoin = "round";
-  c.lineWidth = width;
-  c.strokeStyle = color;
-  if (dash) c.setLineDash(dash);
-  for (const r of map.routes) {
-    c.beginPath();
-    r.points.forEach((p, i) => (i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y)));
-    c.stroke();
-  }
-  c.restore();
-}
-
-function drawDecor(c: C, map: ResolvedMap, pal: Palette) {
-  for (const d of map.decor) {
-    const rnd = mulberry32(d.seed);
-    const { x, y } = d.pos;
-    const r = d.r;
-    c.save();
-    switch (d.kind) {
-      case "rock": {
-        c.beginPath();
-        const n = 7;
-        for (let i = 0; i < n; i++) {
-          const a = (i / n) * Math.PI * 2;
-          const rr = r * (0.75 + rnd() * 0.35);
-          const px = x + Math.cos(a) * rr;
-          const py = y + Math.sin(a) * rr * 0.8;
-          if (i) c.lineTo(px, py);
-          else c.moveTo(px, py);
-        }
-        c.closePath();
-        const g = c.createLinearGradient(x, y - r, x, y + r);
-        g.addColorStop(0, "#6b6560");
-        g.addColorStop(1, "#2a2624");
-        c.fillStyle = g;
-        c.fill();
-        c.strokeStyle = "#0d0a0c";
-        c.lineWidth = 3;
-        c.stroke();
-        break;
-      }
-      case "pillar": {
-        c.fillStyle = "rgba(0,0,0,0.4)";
-        c.beginPath();
-        c.ellipse(x + 6, y + r * 0.6, r, r * 0.45, 0, 0, Math.PI * 2);
-        c.fill();
-        const g = c.createLinearGradient(x - r, 0, x + r, 0);
-        g.addColorStop(0, "#57534e");
-        g.addColorStop(0.5, "#a8a29e");
-        g.addColorStop(1, "#44403c");
-        c.fillStyle = g;
-        c.fillRect(x - r * 0.6, y - r * 1.6, r * 1.2, r * 2);
-        c.fillStyle = "#78716c";
-        c.fillRect(x - r * 0.8, y - r * 1.75, r * 1.6, r * 0.3);
-        c.fillRect(x - r * 0.8, y + r * 0.3, r * 1.6, r * 0.3);
-        break;
-      }
-      case "crystal": {
-        for (let k = 0; k < 3; k++) {
-          const ox = (rnd() - 0.5) * r;
-          const h = r * (0.9 + rnd() * 0.8);
-          c.beginPath();
-          c.moveTo(x + ox - r * 0.3, y);
-          c.lineTo(x + ox, y - h);
-          c.lineTo(x + ox + r * 0.3, y);
-          c.closePath();
-          c.fillStyle = pal.accent;
-          c.globalAlpha = 0.75;
-          c.fill();
-          c.globalAlpha = 1;
-          c.strokeStyle = "#0d0a0c";
-          c.lineWidth = 2;
-          c.stroke();
-        }
-        break;
-      }
-      case "bones": {
-        c.strokeStyle = "#d6d3d1";
-        c.lineWidth = 4;
-        c.lineCap = "round";
-        for (let k = 0; k < 3; k++) {
-          const a = rnd() * Math.PI;
-          c.beginPath();
-          c.moveTo(x + Math.cos(a) * r * 0.6, y + Math.sin(a) * r * 0.4);
-          c.lineTo(x - Math.cos(a) * r * 0.6, y - Math.sin(a) * r * 0.4);
-          c.stroke();
-        }
-        c.fillStyle = "#e7e5e4";
-        c.beginPath();
-        c.arc(x + r * 0.3, y - r * 0.2, r * 0.28, 0, Math.PI * 2);
-        c.fill();
-        break;
-      }
-      case "pool": {
-        c.fillStyle = pal.accent === "#ef4444" ? "#7f1d1d" : "#0c2a2e";
-        c.beginPath();
-        c.ellipse(x, y, r, r * 0.6, 0, 0, Math.PI * 2);
-        c.fill();
-        c.strokeStyle = pal.accent === "#ef4444" ? "#f97316" : "#155e75";
-        c.lineWidth = 3;
-        c.stroke();
-        break;
-      }
-      case "torch": {
-        c.fillStyle = "#44403c";
-        c.fillRect(x - 3, y - 10, 6, 18);
-        break;
-      }
-      case "mushroom": {
-        for (let k = 0; k < 3; k++) {
-          const ox = (rnd() - 0.5) * r * 1.2;
-          const oy = (rnd() - 0.5) * r * 0.6;
-          c.fillStyle = "#e7e5e4";
-          c.fillRect(x + ox - 2, y + oy - 2, 4, 8);
-          c.fillStyle = rnd() < 0.5 ? "#a855f7" : "#22d3ee";
-          c.beginPath();
-          c.ellipse(x + ox, y + oy - 3, r * 0.3, r * 0.2, 0, Math.PI, 0);
-          c.fill();
-        }
-        break;
-      }
-    }
-    c.restore();
-  }
-}
-
-export function getTerrain(map: ResolvedMap): HTMLCanvasElement {
-  const key = map.def.id;
-  const hit = terrainCache.get(key);
-  if (hit) return hit;
-  const { width: w, height: h, theme } = map.def;
-  const pal = THEMES[theme];
-  const cv = document.createElement("canvas");
-  cv.width = w;
-  cv.height = h;
-  const c = cv.getContext("2d")!;
-  // 지면
-  const g = c.createRadialGradient(w / 2, h / 2, 100, w / 2, h / 2, Math.max(w, h) * 0.7);
-  g.addColorStop(0, pal.ground2);
-  g.addColorStop(1, pal.ground);
-  c.fillStyle = g;
-  c.fillRect(0, 0, w, h);
-  const rnd = mulberry32(w * 31 + h);
-  for (let i = 0; i < (w * h) / 900; i++) {
-    c.fillStyle = rnd() < 0.5 ? pal.speck : "rgba(0,0,0,0.35)";
-    const s = 2 + rnd() * 6;
-    c.fillRect(rnd() * w, rnd() * h, s, s * 0.7);
-  }
-  // 바위 결 (큰 반점)
-  for (let i = 0; i < (w * h) / 60000; i++) {
-    c.fillStyle = "rgba(0,0,0,0.18)";
-    c.beginPath();
-    c.ellipse(rnd() * w, rnd() * h, 40 + rnd() * 120, 20 + rnd() * 60, rnd() * Math.PI, 0, Math.PI * 2);
-    c.fill();
-  }
-  // 통로
-  const pw = map.def.pathWidth;
-  strokeRoutes(c, map, pw + 26, "rgba(0,0,0,0.45)");
-  strokeRoutes(c, map, pw + 10, pal.edge);
-  strokeRoutes(c, map, pw, pal.path);
-  strokeRoutes(c, map, pw * 0.55, pal.path2);
-  // 통로 자갈
-  c.save();
-  for (const r of map.routes) {
-    for (let i = 0; i < r.points.length - 1; i++) {
-      const a = r.points[i];
-      const b = r.points[i + 1];
-      for (let k = 0; k < 4; k++) {
-        const t = rnd();
-        const off = (rnd() - 0.5) * pw * 0.8;
-        const dx = b.x - a.x;
-        const dy = b.y - a.y;
-        const l = Math.hypot(dx, dy) || 1;
-        c.fillStyle = rnd() < 0.5 ? "rgba(0,0,0,0.25)" : "rgba(255,255,255,0.06)";
-        c.beginPath();
-        c.arc(a.x + dx * t - (dy / l) * off, a.y + dy * t + (dx / l) * off, 2 + rnd() * 4, 0, Math.PI * 2);
-        c.fill();
-      }
-    }
-  }
-  c.restore();
-  // 진행 방향 표시
-  strokeRoutes(c, map, 4, "rgba(240,162,58,0.16)", [18, 30]);
-  drawDecor(c, map, pal);
-  // 입구 (동굴 입)
-  for (const sp of map.spawns) {
-    const gg = c.createRadialGradient(sp.pos.x, sp.pos.y, 10, sp.pos.x, sp.pos.y, 90);
-    gg.addColorStop(0, "rgba(0,0,0,0.95)");
-    gg.addColorStop(0.6, "rgba(40,8,6,0.6)");
-    gg.addColorStop(1, "rgba(0,0,0,0)");
-    c.fillStyle = gg;
-    c.beginPath();
-    c.arc(sp.pos.x, sp.pos.y, 90, 0, Math.PI * 2);
-    c.fill();
-  }
-  terrainCache.set(key, cv);
-  return cv;
-}
 
 /* ------------------------------------------------------------------ */
 /* 입구 해골 (화면 공간)                                                  */
@@ -405,41 +175,156 @@ function hpBar(c: C, x: number, y: number, w: number, frac: number, color: strin
 
 const TIER_ROMAN = ["", "Ⅰ", "Ⅱ", "Ⅲ", "Ⅳ"];
 
+/** 떠 있는 다면 수정 — 왼쪽 밝은 면 · 오른쪽 어두운 면 · 안쪽 빛 */
+export function gem(c: C, x: number, y: number, h: number, w: number, hi: string, mid: string, lo: string, pulse: number) {
+  const top = { x, y: y - h * 0.62 };
+  const bot = { x, y: y + h * 0.38 };
+  const l = { x: x - w, y: y - h * 0.1 };
+  const r = { x: x + w, y: y - h * 0.1 };
+  const cl = { x: x - w * 0.35, y: y - h * 0.18 };
+  const cr = { x: x + w * 0.35, y: y - h * 0.18 };
+  const face = (pts: { x: number; y: number }[], fill: string | CanvasGradient) => {
+    c.beginPath();
+    pts.forEach((p, i) => (i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y)));
+    c.closePath();
+    c.fillStyle = fill;
+    c.fill();
+  };
+  face([top, l, cl], hi);
+  face([top, cl, cr], mid);
+  face([top, cr, r], lo);
+  face([l, bot, cl], mid);
+  face([cl, bot, cr], lo);
+  face([cr, bot, r], lo);
+  // 안쪽 빛
+  const g = c.createRadialGradient(x, y - h * 0.1, 0, x, y - h * 0.1, w * 1.1);
+  g.addColorStop(0, `rgba(255,255,255,${0.35 + pulse * 0.35})`);
+  g.addColorStop(1, "rgba(255,255,255,0)");
+  face([top, r, bot, l], g);
+  c.strokeStyle = "rgba(10,6,20,0.9)";
+  c.lineWidth = 2;
+  c.beginPath();
+  c.moveTo(top.x, top.y);
+  c.lineTo(r.x, r.y);
+  c.lineTo(bot.x, bot.y);
+  c.lineTo(l.x, l.y);
+  c.closePath();
+  c.stroke();
+  c.strokeStyle = "rgba(255,255,255,0.35)";
+  c.lineWidth = 1;
+  c.beginPath();
+  c.moveTo(l.x, l.y);
+  c.lineTo(cl.x, cl.y);
+  c.lineTo(cr.x, cr.y);
+  c.lineTo(r.x, r.y);
+  c.moveTo(cl.x, cl.y);
+  c.lineTo(top.x, top.y);
+  c.lineTo(cr.x, cr.y);
+  c.stroke();
+}
+
+/** 돌 제단 */
+export function dais(c: C, x: number, y: number, rx: number, ry: number, glow: string, t: number) {
+  c.fillStyle = "rgba(0,0,0,0.5)";
+  c.beginPath();
+  c.ellipse(x + 4, y + ry * 0.9, rx * 1.1, ry * 1.1, 0, 0, Math.PI * 2);
+  c.fill();
+  // 옆면
+  const side = c.createLinearGradient(x - rx, 0, x + rx, 0);
+  side.addColorStop(0, "#4a4440");
+  side.addColorStop(0.5, "#2c2724");
+  side.addColorStop(1, "#1a1715");
+  c.fillStyle = side;
+  c.beginPath();
+  c.ellipse(x, y + ry * 0.55, rx, ry, 0, 0, Math.PI);
+  c.lineTo(x - rx, y);
+  c.ellipse(x, y, rx, ry, 0, Math.PI, 0, true);
+  c.closePath();
+  c.fill();
+  // 윗면
+  const topg = c.createRadialGradient(x - rx * 0.3, y - ry * 0.3, 0, x, y, rx);
+  topg.addColorStop(0, "#6b625a");
+  topg.addColorStop(1, "#38322e");
+  c.fillStyle = topg;
+  c.beginPath();
+  c.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+  c.fill();
+  c.strokeStyle = "rgba(10,8,8,0.9)";
+  c.lineWidth = 2;
+  c.stroke();
+  // 도는 룬 고리
+  c.save();
+  c.strokeStyle = glow;
+  c.lineWidth = 2.2;
+  c.setLineDash([7, 5]);
+  c.lineDashOffset = -t * 18;
+  c.beginPath();
+  c.ellipse(x, y, rx * 0.72, ry * 0.72, 0, 0, Math.PI * 2);
+  c.stroke();
+  c.restore();
+}
+
 function drawCore(c: C, s: BattleState, t: number) {
   const p = s.map.core;
   const k = s.lives / s.maxLives;
-  const glow = c.createRadialGradient(p.x, p.y, 10, p.x, p.y, 120);
-  glow.addColorStop(0, `rgba(139,123,255,${0.45 + Math.sin(t * 2) * 0.1})`);
-  glow.addColorStop(1, "rgba(139,123,255,0)");
+  const pulse = 0.5 + Math.sin(t * 2.4) * 0.5;
+  const danger = k <= 0.35;
+  const col = danger ? "248,113,113" : "167,139,250";
+  // 바닥 빛
+  c.save();
+  c.globalCompositeOperation = "lighter";
+  const glow = c.createRadialGradient(p.x, p.y + 10, 10, p.x, p.y + 10, 150);
+  glow.addColorStop(0, `rgba(${col},${0.35 + pulse * 0.12})`);
+  glow.addColorStop(1, `rgba(${col},0)`);
   c.fillStyle = glow;
   c.beginPath();
-  c.arc(p.x, p.y, 120, 0, Math.PI * 2);
+  c.arc(p.x, p.y + 10, 150, 0, Math.PI * 2);
   c.fill();
-  // 받침
-  c.fillStyle = "#292524";
-  c.beginPath();
-  c.ellipse(p.x, p.y + 18, 54, 22, 0, 0, Math.PI * 2);
-  c.fill();
-  c.strokeStyle = "#0d0a0c";
-  c.lineWidth = 3;
-  c.stroke();
-  // 수정
+  c.restore();
+  dais(c, p.x, p.y + 16, 50, 20, `rgba(${col},0.75)`, t);
+  // 빛기둥
   c.save();
-  c.translate(p.x, p.y - 8 + Math.sin(t * 2) * 3);
-  const g = c.createLinearGradient(0, -50, 0, 30);
-  g.addColorStop(0, "#e9d5ff");
-  g.addColorStop(1, k > 0.35 ? "#6d28d9" : "#991b1b");
-  c.fillStyle = g;
+  c.globalCompositeOperation = "lighter";
+  const beam = c.createLinearGradient(0, p.y - 150, 0, p.y + 10);
+  beam.addColorStop(0, `rgba(${col},0)`);
+  beam.addColorStop(1, `rgba(${col},${0.18 + pulse * 0.1})`);
+  c.fillStyle = beam;
   c.beginPath();
-  c.moveTo(0, -52);
-  c.lineTo(24, -6);
-  c.lineTo(0, 30);
-  c.lineTo(-24, -6);
+  c.moveTo(p.x - 14, p.y + 10);
+  c.lineTo(p.x - 30, p.y - 150);
+  c.lineTo(p.x + 30, p.y - 150);
+  c.lineTo(p.x + 14, p.y + 10);
   c.closePath();
   c.fill();
-  c.strokeStyle = "#0d0a0c";
-  c.lineWidth = 3;
-  c.stroke();
+  c.restore();
+  // 공전하는 조각 (뒤쪽 절반)
+  const orbit = (front: boolean) => {
+    for (let i = 0; i < 3; i++) {
+      const a = t * 1.1 + (i * Math.PI * 2) / 3;
+      const isFront = Math.sin(a) > 0;
+      if (isFront !== front) continue;
+      const ox = p.x + Math.cos(a) * 44;
+      const oy = p.y - 18 + Math.sin(a) * 12;
+      gem(c, ox, oy, 14, 4.5, danger ? "#fecaca" : "#ede9fe", danger ? "#f87171" : "#a78bfa", danger ? "#7f1d1d" : "#4c1d95", pulse);
+    }
+  };
+  orbit(false);
+  const bob = Math.sin(t * 2) * 3;
+  gem(c, p.x, p.y - 26 + bob, 74, 26, danger ? "#fee2e2" : "#f3e8ff", danger ? "#ef4444" : "#a78bfa", danger ? "#7f1d1d" : "#5b21b6", pulse);
+  orbit(true);
+  // 반짝임
+  c.save();
+  c.globalCompositeOperation = "lighter";
+  for (let i = 0; i < 4; i++) {
+    const ph = (t * 0.8 + i * 0.25) % 1;
+    const a = i * 1.7 + Math.floor(t * 0.8 + i * 0.25) * 2.1;
+    const sx = p.x + Math.cos(a) * 26;
+    const sy = p.y - 30 + Math.sin(a) * 30 - ph * 20;
+    c.fillStyle = `rgba(255,255,255,${0.8 * (1 - ph)})`;
+    c.beginPath();
+    c.arc(sx, sy, 1.6, 0, Math.PI * 2);
+    c.fill();
+  }
   c.restore();
 }
 
@@ -464,31 +349,21 @@ function drawSubCores(c: C, s: BattleState, t: number, ui: RenderUi) {
       c.fillText(s.cfg.features.rebuild ? `재건 ◆${rebuildCost(s)}` : "🔒 재건 1-2", p.x, p.y + 4);
       continue;
     }
-    const glow = c.createRadialGradient(p.x, p.y, 6, p.x, p.y, 80);
-    glow.addColorStop(0, flash ? "rgba(239,68,68,0.55)" : "rgba(56,189,248,0.4)");
+    const pulse = 0.5 + Math.sin(t * 2.6 + p.x) * 0.5;
+    c.save();
+    c.globalCompositeOperation = "lighter";
+    const glow = c.createRadialGradient(p.x, p.y, 6, p.x, p.y, 90);
+    glow.addColorStop(0, flash ? "rgba(239,68,68,0.55)" : `rgba(56,189,248,${0.3 + pulse * 0.12})`);
     glow.addColorStop(1, "rgba(56,189,248,0)");
     c.fillStyle = glow;
     c.beginPath();
-    c.arc(p.x, p.y, 80, 0, Math.PI * 2);
+    c.arc(p.x, p.y, 90, 0, Math.PI * 2);
     c.fill();
-    c.fillStyle = "#292524";
-    c.beginPath();
-    c.ellipse(p.x, p.y + 12, 36, 15, 0, 0, Math.PI * 2);
-    c.fill();
+    c.restore();
+    dais(c, p.x, p.y + 12, 32, 13, flash ? "rgba(248,113,113,0.8)" : "rgba(125,211,252,0.7)", t);
     c.save();
-    c.translate(p.x, p.y - 4 + Math.sin(t * 2.5 + p.x) * 2);
     c.globalAlpha = sc.state === "BUILDING" ? 0.5 : 1;
-    c.fillStyle = flash ? "#fca5a5" : "#7dd3fc";
-    c.beginPath();
-    c.moveTo(0, -34);
-    c.lineTo(15, -4);
-    c.lineTo(0, 20);
-    c.lineTo(-15, -4);
-    c.closePath();
-    c.fill();
-    c.strokeStyle = "#0d0a0c";
-    c.lineWidth = 2.5;
-    c.stroke();
+    gem(c, p.x, p.y - 12 + Math.sin(t * 2.5 + p.x) * 2, 46, 15, flash ? "#fee2e2" : "#e0f2fe", flash ? "#f87171" : "#38bdf8", flash ? "#7f1d1d" : "#075985", pulse);
     c.restore();
     if (sc.state === "BUILDING") {
       ring(c, p, 40, "rgba(0,0,0,0.6)", undefined, 6);
@@ -535,7 +410,7 @@ function drawTrap(c: C, s: BattleState, tr: Trap, t: number, zoom: number, selec
   c.save();
   c.translate(tr.pos.x, tr.pos.y);
   c.globalAlpha = armed ? 1 : 0.45;
-  drawSprite(c, tr.defId, tr.size * (1 + (tr.tier - 1) * 0.12), { t, hidden: !armed });
+  drawSpriteLit(c, tr.defId, tr.size * (1 + (tr.tier - 1) * 0.12), { t, hidden: !armed });
   c.restore();
   if (tr.state === "FUSE") ring(c, tr.pos, pw.aoe, "#fbbf24", "rgba(251,191,36,0.15)", 2, [5, 5]);
   if (tr.state === "REARM" && pw.period > 0) {
@@ -634,15 +509,9 @@ function drawUnit(c: C, s: BattleState, u: Unit, t: number, zoom: number, ui: Re
     }
     const skin = u.kind === "LORD" ? ui.lordFilter : undefined;
     if (skin) c.filter = skin;
-    drawSprite(c, u.sprite, r, { t: t + u.uid * 0.37, flip: u.kind !== "TURRET" && u.facing < 0, aim, baseRotation: 0 });
+    const flash = s.time - u.hurtT < 0.12 ? 0.55 * (1 - (s.time - u.hurtT) / 0.12) : 0;
+    drawSpriteLit(c, u.sprite, r, { t: t + u.uid * 0.37, flip: u.kind !== "TURRET" && u.facing < 0, aim, baseRotation: 0 }, flash);
     if (skin) c.filter = "none";
-  }
-  if (s.time - u.hurtT < 0.12) {
-    c.globalCompositeOperation = "lighter";
-    c.fillStyle = "rgba(255,80,80,0.35)";
-    c.beginPath();
-    c.arc(0, 0, r, 0, Math.PI * 2);
-    c.fill();
   }
   c.restore();
 
@@ -917,6 +786,99 @@ function drawParties(c: C, s: BattleState, cam: Camera) {
   c.restore();
 }
 
+
+/* ------------------------------------------------------------------ */
+/* 실시간 조명 · 입자 (v5 그래픽)                                          */
+/* ------------------------------------------------------------------ */
+
+function drawAmbient(c: C, s: BattleState, cam: Camera, t: number) {
+  const pal = THEMES[s.map.def.theme];
+  const lava = s.map.def.theme === "lava";
+  c.save();
+  c.globalCompositeOperation = "lighter";
+  for (const d of s.map.decor) {
+    if (!onScreen(cam, d.pos, 120)) continue;
+    const { x, y } = d.pos;
+    if (d.kind === "torch") {
+      const f = 0.75 + Math.sin(t * 11 + d.seed) * 0.12 + Math.sin(t * 23 + d.seed * 2) * 0.08;
+      const g = c.createRadialGradient(x, y - 18, 0, x, y - 18, 70 * f);
+      g.addColorStop(0, `rgba(${pal.light},${0.32 * f})`);
+      g.addColorStop(1, `rgba(${pal.light},0)`);
+      c.fillStyle = g;
+      c.beginPath();
+      c.arc(x, y - 18, 70 * f, 0, Math.PI * 2);
+      c.fill();
+      // 불꽃
+      const fh = 9 + Math.sin(t * 14 + d.seed) * 2;
+      const fg = c.createLinearGradient(x, y - 16 - fh, x, y - 14);
+      fg.addColorStop(0, "rgba(255,240,180,0)");
+      fg.addColorStop(0.3, "rgba(255,210,110,0.95)");
+      fg.addColorStop(1, "rgba(255,90,20,0.9)");
+      c.fillStyle = fg;
+      c.beginPath();
+      c.moveTo(x - 4, y - 15);
+      c.quadraticCurveTo(x - 4, y - 16 - fh * 0.6, x + Math.sin(t * 9 + d.seed) * 1.5, y - 16 - fh);
+      c.quadraticCurveTo(x + 4, y - 16 - fh * 0.6, x + 4, y - 15);
+      c.closePath();
+      c.fill();
+    } else if (d.kind === "pool" && lava) {
+      const f = 0.8 + Math.sin(t * 1.6 + d.seed) * 0.2;
+      const g = c.createRadialGradient(x, y, 0, x, y, d.r * 1.8);
+      g.addColorStop(0, `rgba(255,140,40,${0.22 * f})`);
+      g.addColorStop(1, "rgba(255,80,20,0)");
+      c.fillStyle = g;
+      c.beginPath();
+      c.ellipse(x, y, d.r * 1.8, d.r * 1.2, 0, 0, Math.PI * 2);
+      c.fill();
+      // 거품
+      const bt = (t * 0.7 + (d.seed % 97) / 97) % 1;
+      const bx = x + Math.sin(d.seed + Math.floor(t * 0.7)) * d.r * 0.5;
+      c.fillStyle = `rgba(255,230,140,${0.7 * (1 - bt)})`;
+      c.beginPath();
+      c.arc(bx, y - bt * 4, 1.5 + bt * 3, 0, Math.PI * 2);
+      c.fill();
+    } else if (d.kind === "crystal" || d.kind === "mushroom") {
+      const f = 0.5 + Math.sin(t * 2.2 + d.seed) * 0.5;
+      const col = d.kind === "crystal" ? (lava ? "248,113,113" : s.map.def.theme === "moss" ? "163,230,53" : "125,190,255") : "190,140,255";
+      const g = c.createRadialGradient(x, y - d.r * 0.5, 0, x, y - d.r * 0.5, d.r * 2);
+      g.addColorStop(0, `rgba(${col},${0.12 + f * 0.12})`);
+      g.addColorStop(1, `rgba(${col},0)`);
+      c.fillStyle = g;
+      c.beginPath();
+      c.arc(x, y - d.r * 0.5, d.r * 2, 0, Math.PI * 2);
+      c.fill();
+    }
+  }
+  // 떠다니는 먼지 · 불씨 (화면 안에서만, 시간으로 결정)
+  const vw = VIEW_W / cam.zoom;
+  const vh = VIEW_H / cam.zoom;
+  const x0 = cam.x - vw / 2;
+  const y0 = cam.y - vh / 2;
+  const n = 34;
+  for (let i = 0; i < n; i++) {
+    const sx = ((i * 0.6180339) % 1) * vw;
+    const speed = lava ? 26 + (i % 5) * 6 : 6 + (i % 4) * 3;
+    const yy = (((i * 0.3819 + 0.11) % 1) * vh - t * speed) % vh;
+    const px = x0 + ((sx + Math.sin(t * 0.6 + i) * 14 + cam.x * 0.15) % vw + vw) % vw;
+    const py = y0 + ((yy % vh) + vh) % vh;
+    const a = 0.25 + 0.25 * Math.sin(t * 1.7 + i * 1.3);
+    c.fillStyle = lava ? `rgba(255,${120 + (i % 3) * 40},40,${a + 0.2})` : `rgba(${pal.light},${a * 0.5})`;
+    c.beginPath();
+    c.arc(px, py, lava ? 1.4 + (i % 3) * 0.5 : 1 + (i % 3) * 0.4, 0, Math.PI * 2);
+    c.fill();
+  }
+  c.restore();
+}
+
+/** 화면 가장자리 어둡게 (화면 공간) */
+function drawVignette(c: C) {
+  const g = c.createRadialGradient(VIEW_W / 2, VIEW_H / 2, VIEW_H * 0.35, VIEW_W / 2, VIEW_H / 2, VIEW_W * 0.62);
+  g.addColorStop(0, "rgba(0,0,0,0)");
+  g.addColorStop(1, "rgba(0,0,0,0.42)");
+  c.fillStyle = g;
+  c.fillRect(0, 0, VIEW_W, VIEW_H);
+}
+
 export function drawBattle(c: C, s: BattleState, cam: Camera, ui: RenderUi, pixelK: number) {
   const t = s.time;
   c.setTransform(pixelK, 0, 0, pixelK, 0, 0);
@@ -933,7 +895,9 @@ export function drawBattle(c: C, s: BattleState, cam: Camera, ui: RenderUi, pixe
   }
   c.setTransform(pixelK * cam.zoom, 0, 0, pixelK * cam.zoom, pixelK * (VIEW_W / 2 - cam.x * cam.zoom + shx), pixelK * (VIEW_H / 2 - cam.y * cam.zoom + shy));
   c.imageSmoothingEnabled = true;
-  c.drawImage(getTerrain(s.map), 0, 0);
+  c.imageSmoothingQuality = "high";
+  c.drawImage(getTerrain(s.map).cv, 0, 0, s.map.def.width, s.map.def.height);
+  drawAmbient(c, s, cam, t);
 
   drawZones(c, s, t);
   drawCore(c, s, t);
@@ -952,6 +916,7 @@ export function drawBattle(c: C, s: BattleState, cam: Camera, ui: RenderUi, pixe
 
   // 화면 공간
   c.setTransform(pixelK, 0, 0, pixelK, 0, 0);
+  drawVignette(c);
   for (const m of skullMarkers(s, cam)) drawSkull(c, m, s, t, ui.selectedSkull === m.spawn);
   // 보스 · 영웅 화면 밖 표시
   for (const u of s.units) {
@@ -982,7 +947,7 @@ export function drawMinimap(c: C, s: BattleState, cam: Camera, w: number, h: num
   c.fillStyle = "rgba(10,8,12,0.92)";
   c.fillRect(0, 0, w, h);
   c.setTransform(pixelK * k, 0, 0, pixelK * k, pixelK * ox, pixelK * oy);
-  c.drawImage(getTerrain(s.map), 0, 0);
+  c.drawImage(getTerrain(s.map).cv, 0, 0, mw, mh);
   c.fillStyle = "rgba(0,0,0,0.25)";
   c.fillRect(0, 0, mw, mh);
   const dot = (p: Vec2, r: number, color: string) => {
