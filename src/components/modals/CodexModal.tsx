@@ -166,7 +166,7 @@ export function CodexModal() {
                       <Chip>{stageLabelS(e.firstStage)}~</Chip>
                     </>
                   }
-                  stats={`HP ${e.hp} · ATK ${e.atk} · 이동 ${e.move}${e.armor ? ` · 방어 ${Math.round(e.armor * 100)}%` : ""}${e.magicResist ? ` · 마저 ${Math.round(e.magicResist * 100)}%` : ""} · 생명 ${e.lives}`}
+                  stats={`HP ${e.hp} · ATK ${e.atk} · 이동 ${e.move}${e.armor ? ` · 방어 ${Math.round(e.armor * 100)}%` : ""}${e.magicResist ? ` · 마저 ${Math.round(e.magicResist * 100)}%` : ""} · ${e.cls === "BOSS" ? "통과 시 즉시 패배" : `생명 ${e.lives}`}`}
                   desc={e.description}
                 />
               );

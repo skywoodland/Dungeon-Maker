@@ -473,6 +473,8 @@ export interface StageDef {
   isBoss: boolean;
   enemyHpMul: number;
   enemyAtkMul: number;
+  /** 머릿수 배율 (3·4장) — 수는 x crowd, 일반 모험가 HP·ATK·현상금은 / crowd */
+  crowd: number;
   waves: WaveDef[];
   startMana: number;
   commandCap: number;

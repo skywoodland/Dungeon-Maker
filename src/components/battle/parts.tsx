@@ -366,7 +366,7 @@ export function ResultPanel({
             {stageLabelS(stage.index)} {stage.name}
           </p>
           <p className={cx("text-[26px] leading-tight font-black tracking-tight", win ? "text-amber-200" : "text-red-300")}>{win ? "던전 수호 성공" : "코어 함락"}</p>
-          {win ? <Stars count={reward.stars} size={26} className="mt-0.5" /> : <p className="text-[11px] text-ash">웨이브 {outcome.wavesCleared}/10 처리</p>}
+          {win ? <Stars count={reward.stars} size={26} className="mt-0.5" /> : <p className="text-[11px] text-ash">웨이브 {outcome.wavesCleared}/{stage.waves.length} 처리</p>}
           {win && report ? <p className="mt-1 text-[11px] text-bone/70 italic">{report}</p> : null}
         </div>
 

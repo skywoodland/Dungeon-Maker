@@ -12,7 +12,7 @@ import {
   REPLAY_MUL,
   STAR_GOLD_PER_S,
   STAR_LIVES,
-  WAVES_PER_STAGE,
+  waveCountFor,
   baseGold,
 } from "./balance";
 
@@ -45,7 +45,7 @@ export function computeReward(opts: {
   const stars = starsFor(difficulty, victory, lives);
   const heroic = difficulty === "HEROIC" ? HEROIC_MUL : 1;
   if (!victory) {
-    const base = Math.round(baseGold(S) * DEFEAT_GOLD_RATIO * (wavesCleared / WAVES_PER_STAGE) * heroic);
+    const base = Math.round(baseGold(S) * DEFEAT_GOLD_RATIO * (wavesCleared / waveCountFor(S)) * heroic);
     return { stars: 0, base, starBonus: 0, greedBonus: 0, total: base, firstClear: false, newStars: 0 };
   }
   const firstClear = !record?.cleared;
