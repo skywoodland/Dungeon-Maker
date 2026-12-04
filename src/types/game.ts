@@ -38,7 +38,7 @@ export type Scene =
 /** ARMORY = 유물 모달, MISSIONS = 일일 임무 모달 */
 export type OverlayModal = "CODEX" | "SETTINGS" | "ARMORY" | "MISSIONS";
 
-export type BattleSpeed = 1 | 2 | 3;
+export type BattleSpeed = 1 | 1.5 | 2;
 
 /* ------------------------------------------------------------------ */
 /* 배치 구역 & 레이어 (SPEC §3)                                          */
@@ -679,5 +679,7 @@ export interface SaveData {
   equippedRelics: RelicId[];
   /** 심연의 눈 힌트를 이미 보여 줬는지 (1회성) */
   relicHintSeen: boolean;
+  /** 이미 본 가이드 카드 (SPEC §2.4) */
+  seenGuides: string[];
   daily: DailyState;
 }

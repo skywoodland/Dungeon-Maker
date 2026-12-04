@@ -247,6 +247,10 @@ export interface GameState extends SaveFields {
   saveDeployment: (key: StageKey, entities: PlacedEntity[]) => void;
   recordBattleSummary: (summary: BattleSummary) => void;
   markStoryCardSeen: (key: StageKey) => void;
+  /** 가이드 카드를 본 것으로 기록 */
+  markGuideSeen: (id: string) => void;
+  /** 설정 › 튜토리얼 다시 보기 */
+  resetGuides: () => void;
 
   /* 육성 */
   /** 골드 훈련: 다음 레벨까지 남은 경험치를 골드로 채운다 */
@@ -306,8 +310,16 @@ export function createInitialSave(now: string = new Date().toISOString()): SaveF
     claimedRelics: [],
     equippedRelics: [],
     relicHintSeen: false,
+    seenGuides: [],
     daily: freshDaily(),
   };
+}
+
+/** 배속은 1x · 1.5x · 2x 만 (옛 세이브의 3x → 2x) */
+function sanitizeSettings(st: GameSettings): GameSettings {
+  const v = Number(st.battleSpeed);
+  const battleSpeed: GameSettings["battleSpeed"] = v >= 2 ? 2 : v >= 1.5 ? 1.5 : 1;
+  return { ...st, battleSpeed };
 }
 
 /** 일반 + 영웅 전체 별 합계 */
@@ -564,6 +576,9 @@ export const useGameStore = create<GameState>()(
         updateSettings: (patch) => set((s) => ({ settings: { ...s.settings, ...patch }, ...touch() })),
 
         recordBattleSummary: (summary) => set({ lastBattle: summary }),
+
+        markGuideSeen: (id) => set((s) => (s.seenGuides.includes(id) ? {} : { seenGuides: [...s.seenGuides, id], ...touch() })),
+        resetGuides: () => set({ seenGuides: [], ...touch() }),
 
         saveDeployment: (key, entities) =>
           set((s) => ({ lastDeployments: { ...s.lastDeployments, [key]: entities }, ...touch() })),
@@ -868,11 +883,12 @@ export const useGameStore = create<GameState>()(
           deck: sanitizeDeck(p.deck, { unitLevels, trapLevels, lordLevels }),
           stageRecords: obj(p.stageRecords, {}),
           lastDeployments: obj(p.lastDeployments, {}),
-          settings: { ...base.settings, ...obj(p.settings, {}) },
+          settings: sanitizeSettings({ ...base.settings, ...obj(p.settings, {}) }),
           seenStoryCards: Array.isArray(p.seenStoryCards) ? p.seenStoryCards : [],
           claimedRelics: Array.isArray(p.claimedRelics) ? p.claimedRelics.filter((r) => r in RELICS) : [],
           equippedRelics: Array.isArray(p.equippedRelics) ? p.equippedRelics.filter((r) => r in RELICS) : [],
           relicHintSeen: p.relicHintSeen === true,
+          seenGuides: Array.isArray(p.seenGuides) ? p.seenGuides.filter((g) => typeof g === "string") : [],
           daily: currentDaily(p.daily && typeof p.daily === "object" ? p.daily : undefined),
         };
       },

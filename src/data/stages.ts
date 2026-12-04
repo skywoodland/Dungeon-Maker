@@ -38,6 +38,7 @@ import {
   TRAP_IDS,
   TRAPS,
   enemyMultiplier,
+  shownSec,
 } from "./balance";
 import { mapForStage, variantOfFloor } from "./maps";
 import { WAVE_TRAITS, traitFor } from "./waveTraits";
@@ -94,8 +95,9 @@ export function gimmickFor(index: number): GimmickId | undefined {
 
 export const GIMMICK_INFO: Record<GimmickId, { name: string; short: string; description: string }> = {
   MANA_WELL: { name: "마력 샘", short: "샘", description: "군주가 샘 안에 서 있으면 마력 재생 2배" },
-  LAVA: { name: "용암 분출구", short: "용암", description: "8초마다 분출구 2곳이 터진다 — 적·아군 모두 피해 + 화상" },
-  ROCKFALL: { name: "낙석 지대", short: "낙석", description: "10초마다 모험가 1명 위치에 낙석 — 피해 + 1초 기절 (아군도 맞는다)" },
+  // 화면 표시 초 (전투 템포 반영, SPEC §4.1.3): 전투 시계 8초 · 10초
+  LAVA: { name: "용암 분출구", short: "용암", description: `약 ${Math.round(shownSec(8))}초마다 분출구 2곳이 터진다 — 적·아군 모두 피해 + 화상` },
+  ROCKFALL: { name: "낙석 지대", short: "낙석", description: `약 ${Math.round(shownSec(10))}초마다 모험가 1명 위치에 낙석 — 피해 + 기절 (아군도 맞는다)` },
   DARK: { name: "어둠", short: "어둠", description: "원거리 개체의 감지·사거리 -25% (아군·적 모두)" },
 };
 
@@ -109,7 +111,9 @@ const MISSION_UNITS: MonsterId[] = ["goblin", "mud-golem", "skeleton", "spider",
 export function missionFor(difficulty: Difficulty, index: number, totalEnemies: number): StageMission {
   const chapter = chapterOf(index);
   if (isBossFloor(index)) return { kind: "LORD_ALIVE" };
-  if (difficulty === "NORMAL" && index === 1) return { kind: "SKILL_CASTS", count: 1 };
+  // 1챕터 초반은 아직 배우지 않은 조작을 요구하지 않는다 (SPEC §2.4.3 단계별 기능 개방)
+  if (difficulty === "NORMAL" && index === 1) return { kind: "USE_UNIT", id: "goblin", count: 3 };
+  if (difficulty === "NORMAL" && index === 2) return { kind: "LORD_KILLS", count: Math.max(3, Math.round(totalEnemies * 0.12)) };
   const kind = MISSION_ROTATION[(index - 1 + (difficulty === "ADVANCED" ? 3 : 0)) % MISSION_ROTATION.length];
   switch (kind) {
     case "EARLY_CALLS":

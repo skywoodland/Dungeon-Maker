@@ -20,6 +20,7 @@ import {
   EARLY_CALL_MANA_PER_SEC,
   KILL_MANA,
   LORD_RESPAWN_SEC,
+  BATTLE_TEMPO,
   MAX_MANA,
   MONSTERS,
   RECALL_REFUND_RATIO,
@@ -403,7 +404,8 @@ export interface GimmickState {
 /** 엔진 → UI 이벤트 (UI 가 매 프레임 비운다) */
 export type BattleEvent =
   | { kind: "WARN"; title: string; sub: string; boss: boolean }
-  | { kind: "CORE_HIT"; sealed: boolean }
+  /** 코어 통과 — 누가 통과했고 코어 피해가 얼마인지 (SPEC §4.2.3 원인 표시) */
+  | { kind: "CORE_HIT"; sealed: boolean; name: string; damage: number; hero: boolean }
   | { kind: "TRAIT"; text: string }
   | { kind: "WAVE"; wave: number; early: boolean; bonus: number }
   | { kind: "LORD_DOWN" }
@@ -1206,7 +1208,7 @@ function startWave(s: BattleState, early = false, bonus = 0) {
   s.spawnQueue.sort((a, b) => a.time - b.time);
   // 마지막 출현 16초 뒤 다음 웨이브 (현재 웨이브를 다 처리하면 최대 5초로 단축)
   s.nextWaveAt = w < s.totalWaves - 1 ? lastSpawn + WAVE_GAP_SEC : null;
-  if (w > 0) s.events.push({ kind: "WAVE", wave: w + 1, early, bonus });
+  s.events.push({ kind: "WAVE", wave: w + 1, early, bonus });
   const trait = s.stage.waves[w].trait;
   if (trait) s.events.push({ kind: "TRAIT", text: traitShort(trait) });
   // 유물: 재조립 톱니 — 웨이브 시작마다 사라진 매복 함정 1개를 제자리에 재설치
@@ -1749,8 +1751,10 @@ function kill(s: BattleState, target: BattleUnit, src: BattleUnit | null) {
     s.kills++;
     s.stats.kills++;
     if (target.waveIndex >= 0) s.waveResolved[target.waveIndex]++;
-    // 처치 마력: 기본 1 · 영웅(층 보스) 4 x 챕터 배율
-    gainMana(s, (target.isHero || target.isBoss ? KILL_MANA.HERO : KILL_MANA.BASIC) * s.factor);
+    // 처치 마력: 기본 1 · 영웅(층 보스) 4 x 챕터 배율 — 어디서 마력이 들어왔는지 보이게 표시
+    const gain = (target.isHero || target.isBoss ? KILL_MANA.HERO : KILL_MANA.BASIC) * s.factor;
+    gainMana(s, gain);
+    pushFx(s, { kind: "TEXT", pos: { x: target.pos.x, y: target.pos.y - 26 }, text: `+${Math.round(gain * 10) / 10} 마력`, color: "#67e8f9", t0: s.time, life: 0.9, small: true });
   } else if (target.kind === "BOSS" && s.lord && s.lord.unitId === target.id) {
     // 군주 사망: 15초 뒤 코어 앞에서 부활 (패배 아님)
     s.lord.unitId = null;
@@ -2466,7 +2470,7 @@ function updateEnemy(s: BattleState, e: BattleUnit, dt: number) {
     // 유물: 수호 봉인 — 전투당 첫 통과 1회 코어 피해 무효 (층 보스 제외, 통과 수에는 포함)
     if (!e.isBoss && !s.sealUsed && s.relics.has("guardian-seal")) {
       s.sealUsed = true;
-      s.events.push({ kind: "CORE_HIT", sealed: true });
+      s.events.push({ kind: "CORE_HIT", sealed: true, name: e.name, damage: 0, hero: e.isHero || e.isBoss });
       pushFx(s, { kind: "RING", pos: { ...s.map.corePoint }, r: 34, color: "125,211,252", t0: s.time, life: 0.6, fill: true });
       pushFx(s, { kind: "TEXT", pos: { x: s.map.corePoint.x, y: s.map.corePoint.y - 22 }, text: "수호 봉인!", color: "#7dd3fc", t0: s.time, life: 1.1, big: true });
       cue(s, "HEAL");
@@ -2474,7 +2478,7 @@ function updateEnemy(s: BattleState, e: BattleUnit, dt: number) {
     }
     s.coreHp = Math.max(0, s.coreHp - dmg);
     s.coreHitAt = s.time;
-    s.events.push({ kind: "CORE_HIT", sealed: false });
+    s.events.push({ kind: "CORE_HIT", sealed: false, name: e.name, damage: dmg, hero: e.isHero || e.isBoss });
     addShake(s, 2.2, 0.22);
     cue(s, "CORE");
     pushFx(s, { kind: "RING", pos: { ...s.map.corePoint }, r: 30, color: "248,113,113", t0: s.time, life: 0.5, fill: true });
@@ -2906,7 +2910,8 @@ export function currentWave(s: BattleState): number {
 
 /** 다음 웨이브 시작까지 남은 초 (없으면 null) */
 export function nextWaveIn(s: BattleState): number | null {
-  const ws = s.waveStarts.find((w) => w > s.time);
+  // 아직 시작하지 않은 웨이브(Infinity)는 건너뛴다
+  const ws = s.waveStarts.find((w) => w > s.time && Number.isFinite(w));
   if (ws !== undefined) return ws - s.time;
   return s.nextWaveAt === null ? null : Math.max(0, s.nextWaveAt - s.time);
 }
@@ -2956,7 +2961,8 @@ export function createBattleLoop(s: BattleState, opts: BattleLoopOptions): () =>
       // 영웅 · 보스 처치 정지 연출 (실시간 기준)
       s.hitStop = Math.max(0, s.hitStop - real);
     } else if (!opts.isPaused() && !s.outcome) {
-      acc += real * Math.max(0, opts.getSpeed());
+      // 전투 기준 템포 (SPEC §4.1.3): 1x 에서도 전투 시계는 실제 시간의 BATTLE_TEMPO 배로 흐른다
+      acc += real * Math.max(0, opts.getSpeed()) * BATTLE_TEMPO;
       let steps = 0;
       const maxSteps = Math.ceil((MAX_FRAME_DT * 3) / FIXED_DT) + 1;
       while (acc >= FIXED_DT && steps < maxSteps && !s.outcome) {

@@ -19,11 +19,5 @@ export const TUTORIAL_SPOTS: TutorialSpot[] = [
 
 export const TUTORIAL_STAGE_KEY = "NORMAL-1";
 
-/** 단계 배너 문구 */
-export const TUTORIAL_STEPS = [
-  "카드를 끌어 몬스터를 배치하세요",
-  "[전투 시작]을 누르세요",
-  "마력이 차면 카드를 끌어 실시간으로 소환하세요",
-  "빈 바닥을 탭하면 군주가 그곳으로 이동합니다",
-  "[다음 웨이브]로 일찍 부르면 보너스 마력!",
-] as const;
+/** 배치 화면 단계 배너 문구 (전투 중 안내는 가이드 카드 — data/guides.ts) */
+export const TUTORIAL_STEPS = ["카드를 끌어 몬스터를 배치하세요", "[전투 시작]을 누르세요"] as const;

@@ -1,6 +1,6 @@
 "use client";
 
-import { AudioLines, AudioWaveform, Download, Lightbulb, Settings, Share2, Trash2, Vibrate, Volume2, Zap, VolumeX } from "lucide-react";
+import { AudioLines, AudioWaveform, BookOpen, Download, Lightbulb, Settings, Share2, Trash2, Vibrate, Volume2, Zap, VolumeX } from "lucide-react";
 import { useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { playSfx, syncSoundSettings } from "@/engine/sound";
@@ -110,6 +110,23 @@ function TipsRow() {
   );
 }
 
+/** 튜토리얼 가이드 카드 다시 보기 (SPEC §2.4) */
+function GuidesRow() {
+  const seen = useGameStore((s) => s.seenGuides.length);
+  const resetGuides = useGameStore((s) => s.resetGuides);
+  return (
+    <Row icon={<BookOpen className="size-4" />} label="튜토리얼">
+      {seen > 0 ? (
+        <GameButton className="h-8 px-2.5 text-[11px]" onClick={resetGuides}>
+          다시 보기
+        </GameButton>
+      ) : (
+        <span className="text-[11px] font-bold text-stone-400">처음 마주칠 때 표시</span>
+      )}
+    </Row>
+  );
+}
+
 export function SettingsModal() {
   const settings = useGameStore((s) => s.settings);
   const updateSettings = useGameStore((s) => s.updateSettings);
@@ -150,6 +167,8 @@ export function SettingsModal() {
         </Row>
 
         <TipsRow />
+
+        <GuidesRow />
 
         <AppRow />
 
