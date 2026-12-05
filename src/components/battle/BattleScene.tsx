@@ -75,7 +75,7 @@ import { StoryCardModal } from "../modals/StoryCardModal";
 import { GuideCard, skipAllGuides } from "../ui/GuideCard";
 import { cx, useToast } from "../ui/GameUI";
 import { SpriteToken } from "../ui/SpriteToken";
-import { MAX_ZOOM, VIEW_H, VIEW_W, clampCamera, fitZoom, screenToWorld, worldToScreen, zoomAt, type Camera } from "./camera";
+import { VIEW_H, VIEW_W, clampCamera, clampZoom, fitZoom, screenToWorld, worldToScreen, zoomAt, type Camera } from "./camera";
 import { InfoBar, LordPanel, PauseMenu, ResultPanel, RingButton, TIER_NAME, WavePreview, branchLabel, cardSprite, ringSlot } from "./parts";
 import { drawBattle, drawMinimap, minimapToWorld, skullMarkers, type RenderUi } from "./render";
 
@@ -502,6 +502,8 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
     const s = sRef.current;
     camRef.current = clampCamera(c, s.map.def.width, s.map.def.height);
   }, []);
+  /** 배율 한계 안으로 자른 값 — 한계에서 더 당겨도 화면이 미끄러지지 않게 zoomAt 전에 적용 */
+  const limitZoom = (z: number) => clampZoom(z, sRef.current.map.def.width, sRef.current.map.def.height);
 
   const closeAll = useCallback(() => {
     setRing(null);
@@ -580,7 +582,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
     if (!g) return;
     if (g.mode === "pinch" && pointers.current.size >= 2) {
       const { d, mid } = pinchInfo();
-      const z = Math.max(0.05, Math.min(MAX_ZOOM, (g.cam0.zoom * d) / g.d0));
+      const z = limitZoom((g.cam0.zoom * d) / g.d0);
       const c = zoomAt(g.cam0, g.mid0, z);
       setCam({ zoom: c.zoom, x: c.x - (mid.x - g.mid0.x) / c.zoom, y: c.y - (mid.y - g.mid0.y) / c.zoom });
     } else if (g.mode === "tap" && g.id === e.pointerId) {
@@ -610,7 +612,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
   const onWheel = (e: ReactWheelEvent<HTMLDivElement>) => {
     const p = toVirtual(e);
     const c = camRef.current;
-    setCam(zoomAt(c, p, Math.max(0.05, Math.min(MAX_ZOOM, c.zoom * Math.exp(-e.deltaY * 0.0015)))));
+    setCam(zoomAt(c, p, limitZoom(c.zoom * Math.exp(-e.deltaY * 0.0015))));
     if (ring) closeRing();
   };
 
@@ -918,7 +920,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
 
   /* ---------------- 카메라 버튼 ---------------- */
 
-  const zoomBy = (k: number) => setCam(zoomAt(camRef.current, { x: VIEW_W / 2, y: VIEW_H / 2 }, camRef.current.zoom * k));
+  const zoomBy = (k: number) => setCam(zoomAt(camRef.current, { x: VIEW_W / 2, y: VIEW_H / 2 }, limitZoom(camRef.current.zoom * k)));
   const fitAll = () => {
     const s = sRef.current;
     setCam({ x: s.map.def.width / 2, y: s.map.def.height / 2, zoom: 0 });
@@ -927,8 +929,14 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
     const s = sRef.current;
     setCam({ x: s.map.core.x, y: s.map.core.y, zoom: Math.max(camRef.current.zoom, 0.6) });
   };
+  // 미니맵: 누른 곳으로 이동하고, 누른 채 끌면 계속 따라간다
+  const miniDrag = useRef<number | null>(null);
   const onMinimap = (e: ReactPointerEvent<HTMLCanvasElement>) => {
     e.stopPropagation();
+    if (e.type === "pointerdown") {
+      miniDrag.current = e.pointerId;
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } else if (miniDrag.current !== e.pointerId) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const p = { x: ((e.clientX - rect.left) * MINIMAP_W) / rect.width, y: ((e.clientY - rect.top) * MINIMAP_H) / rect.height };
     const w = minimapToWorld(sRef.current, MINIMAP_W, MINIMAP_H, p);
@@ -1352,6 +1360,10 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
         <canvas
           ref={miniRef}
           onPointerDown={onMinimap}
+          onPointerMove={onMinimap}
+          onPointerUp={() => (miniDrag.current = null)}
+          onPointerCancel={() => (miniDrag.current = null)}
+          data-raw-pointer
           className="rounded-md border border-amber-800/70 shadow-[0_0_10px_rgb(0_0_0/0.9)]"
           style={{ width: MINIMAP_W, height: MINIMAP_H }}
         />

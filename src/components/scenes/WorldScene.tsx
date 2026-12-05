@@ -199,7 +199,7 @@ export function WorldScene() {
             <p className="truncate text-[13.5px] font-extrabold text-bone">{stage.name}</p>
           </div>
           <div className="mt-1.5 overflow-hidden rounded-lg border border-stone-700 bg-black">
-            <MapThumb mapId={stage.mapId} boss={stage.isBoss} className="h-[64px] w-full" />
+            <MapThumb mapId={stage.mapId} boss={stage.isBoss} className="h-[56px] w-full" />
           </div>
           <div className="mt-1.5 grid grid-cols-3 gap-1 text-center">
             <Info label="웨이브" value={`${stage.waves.length}`} />
@@ -218,7 +218,7 @@ export function WorldScene() {
               <span className="truncate text-[9.5px] text-ash">{stage.newEnemies.map((e) => ENEMIES[e].name).join(" · ")}</span>
             </div>
           ) : null}
-          <div className="game-scroll mt-1 min-h-0 flex-1 space-y-0.5 text-[9.5px] leading-snug">
+          <div className="game-scroll scroll-fade mt-1 min-h-0 flex-1 space-y-0.5 pb-2 text-[9.5px] leading-snug">
             <p className="text-ash">
               ★ 조건 · 클리어 ★1 · 생명 {STAR_LIVES[difficulty][0]}↑ ★2 · {STAR_LIVES[difficulty][1]}↑ ★3
             </p>
@@ -234,13 +234,12 @@ export function WorldScene() {
             ) : null}
             {advice.length ? <p className="text-emerald-200/80">추천 · {advice.join(" · ")}</p> : null}
           </div>
-          <div className="mt-1 flex items-center justify-between rounded-md bg-black/40 px-2 py-1">
-            <span className="text-[10.5px] text-ash">{firstClear ? "최초 클리어" : "반복 클리어"}</span>
+          <div className="mt-1 flex items-center justify-between gap-1 rounded-md bg-black/40 px-2 py-1">
+            <span className="text-[10px] text-ash">{firstClear ? "최초 클리어" : "반복 클리어"}</span>
             <span className="font-mono text-[12px] font-bold text-amber-200">+{fmt(reward)} G~</span>
-          </div>
-          <div className="mt-1 flex items-center justify-between px-1">
-            <span className="text-[10px] text-ash">최고 기록</span>
-            {record?.cleared ? <Stars count={record.stars} size={12} /> : <span className="text-[10px] text-stone-500">—</span>}
+            <span className="ml-auto flex items-center gap-1 text-[10px] text-ash">
+              최고 {record?.cleared ? <Stars count={record.stars} size={11} /> : <span className="text-stone-500">—</span>}
+            </span>
           </div>
           <GameButton
             variant={stage.isBoss ? "danger" : "primary"}
