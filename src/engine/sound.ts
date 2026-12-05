@@ -1,7 +1,9 @@
 /**
  * Web Audio API 합성 효과음 — 외부 mp3 없이 오실레이터 + 노이즈 버퍼로 즉석 합성한다.
  *
- * - AudioContext 는 첫 사용자 입력(pointerdown/keydown) 때 생성·resume (모바일 자동재생 정책)
+ * - AudioContext 는 사용자 입력 때 생성·resume (모바일 자동재생 정책). 한 번만이 아니라 입력마다 상태를 확인해
+ *   iOS 의 "interrupted"(잠금 · 앱 전환 · 알림 · 통화 후) / "suspended" 상태에서 깨운다.
+ *   깨워도 살아나지 않으면 컨텍스트를 새로 만든다 (BGM 은 onAudioReset 으로 따라온다).
  * - 설정 모달의 음소거(settings.muted) / 효과음 볼륨(settings.sfxVolume) 과 연동: `syncSoundSettings`
  * - 전투 중 대량 호출 대비: 효과음별 최소 간격(throttle) + 동시 발음 수 상한
  */
@@ -59,6 +61,23 @@ let volume = 0.8;
 let voices = 0;
 const lastPlayed = new Map<SfxName, number>();
 let unlockBound = false;
+/** resume 을 시도했는데 살아나지 않은 횟수 — 2번 넘으면 컨텍스트를 새로 만든다 */
+let failedWakes = 0;
+let wakeCheck: ReturnType<typeof setTimeout> | null = null;
+const readyListeners = new Set<() => void>();
+const resetListeners = new Set<() => void>();
+
+/** 오디오가 "running" 이 될 때마다 (BGM 재생 재개용) */
+export function onAudioReady(cb: () => void): () => void {
+  readyListeners.add(cb);
+  return () => readyListeners.delete(cb);
+}
+
+/** 컨텍스트를 새로 만들었을 때 (BGM 은 이전 컨텍스트의 노드를 버려야 한다) */
+export function onAudioReset(cb: () => void): () => void {
+  resetListeners.add(cb);
+  return () => resetListeners.delete(cb);
+}
 
 function ensureContext(): AudioContext | null {
   if (typeof window === "undefined") return null;
@@ -70,6 +89,14 @@ function ensureContext(): AudioContext | null {
   } catch {
     return null;
   }
+  const created = ctx;
+  created.addEventListener("statechange", () => {
+    if (created !== ctx) return;
+    if (created.state === "running") {
+      failedWakes = 0;
+      readyListeners.forEach((cb) => cb());
+    }
+  });
   master = ctx.createGain();
   master.gain.value = muted ? 0 : volume;
   // 가벼운 컴프레서로 다중 발음 시 클리핑 방지
@@ -93,16 +120,62 @@ export function getAudioContext(): AudioContext | null {
   return ensureContext();
 }
 
-/** 첫 사용자 입력 시 AudioContext 를 깨운다 (앱 시작 시 1회 호출) */
+/** 지금 컨텍스트를 버리고 새로 만든다 — 사용자 입력 처리 중에만 부른다 */
+function recreateContext() {
+  const old = ctx;
+  ctx = null;
+  master = null;
+  noiseBuf = null;
+  voices = 0;
+  lastPlayed.clear();
+  failedWakes = 0;
+  if (old) void old.close().catch(() => {});
+  resetListeners.forEach((cb) => cb());
+  ensureContext();
+}
+
+/**
+ * 오디오 깨우기 — "running" 이 아니면 resume.
+ * 사용자 입력(gesture=true) 중에 여러 번 깨워도 안 살아나면 새 컨텍스트를 만든다 (iOS 가 가끔 영영 멈춘 컨텍스트를 남긴다).
+ */
+function wake(gesture: boolean) {
+  if (typeof document !== "undefined" && document.hidden) return;
+  let c = ensureContext();
+  if (!c || c.state === "running") return;
+  if (gesture && (c.state === "closed" || failedWakes >= 2)) {
+    recreateContext();
+    c = ctx;
+    if (!c || c.state === "running") return;
+  }
+  void c.resume().catch(() => {});
+  // iOS 는 interrupted 상태에서 resume 약속이 끝나지 않기도 한다 — 0.5초 뒤에도 안 살아났으면 실패로 센다 (탭 한 번에 1회)
+  if (gesture && !wakeCheck) {
+    const target = c;
+    wakeCheck = setTimeout(() => {
+      wakeCheck = null;
+      if (target === ctx && target.state !== "running") failedWakes++;
+    }, 500);
+  }
+}
+
+/** 사용자 입력마다 AudioContext 를 깨운다 (앱 시작 시 1회 호출) */
 export function initSound() {
   if (unlockBound || typeof window === "undefined") return;
   unlockBound = true;
-  const unlock = () => {
-    const c = ensureContext();
-    if (c && c.state === "suspended") void c.resume();
-  };
-  window.addEventListener("pointerdown", unlock, { passive: true });
-  window.addEventListener("keydown", unlock);
+  const unlock = () => wake(true);
+  // 터치에서는 pointerdown 이 "사용자 활성화"로 인정되지 않는 브라우저가 있어 pointerup · touchend · click 도 듣는다
+  const opts = { capture: true, passive: true } as const;
+  for (const ev of ["pointerdown", "pointerup", "touchend", "click", "keydown"] as const) window.addEventListener(ev, unlock, opts);
+  // 탭 숨김 → 일시정지, 돌아오면 재개 (입력 없이 재개가 막히면 다음 터치 때 unlock 이 깨운다)
+  document.addEventListener("visibilitychange", () => {
+    const c = ctx;
+    if (!c) return;
+    if (document.hidden) {
+      if (c.state === "running") void c.suspend().catch(() => {});
+    } else wake(false);
+  });
+  window.addEventListener("pageshow", () => wake(false));
+  window.addEventListener("focus", () => wake(false));
 }
 
 /** 설정 모달 음소거 / 효과음 볼륨 연동 */
@@ -326,6 +399,9 @@ const RECIPES: Record<SfxName, Recipe> = {
 /** 전투 외 UI 효과음은 동시 발음 제한을 받지 않는다 */
 const UI_SFX = new Set<SfxName>(["LEVEL_UP", "UNLOCK", "VICTORY", "DEFEAT", "BATTLE_START", "CLICK", "PLACE", "RECALL"]);
 
+/** 상황을 알려 주는 중요한 소리 — 타격음이 많아도 빠지지 않는다 */
+const PRIORITY_SFX = new Set<SfxName>(["CORE", "ROAR", "EXPLOSION", "LIGHTNING", "MAGIC"]);
+
 export function playSfx(name: SfxName) {
   if (muted || volume <= 0) return;
   const c = ensureContext();
@@ -334,7 +410,7 @@ export function playSfx(name: SfxName) {
   const gap = MIN_GAP[name] ?? 0;
   const last = lastPlayed.get(name) ?? -1;
   if (now - last < gap) return;
-  if (!UI_SFX.has(name) && voices >= MAX_VOICES) return;
+  if (!UI_SFX.has(name) && !PRIORITY_SFX.has(name) && voices >= MAX_VOICES) return;
   lastPlayed.set(name, now);
   try {
     const len = RECIPES[name](c, master);
