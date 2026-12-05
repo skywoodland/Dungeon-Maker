@@ -177,7 +177,7 @@ export function SettingsModal() {
             ))}
           </ul>
         </div>
-        <p className="pt-1 text-center font-mono text-[10px] text-ash/60">Dungeon Maker v4 · 자동 저장</p>
+        <p className="pt-1 text-center font-mono text-[10px] text-ash/60">모험가 출입금지 · 자동 저장</p>
       </div>
     </ModalFrame>
   );

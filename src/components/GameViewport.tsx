@@ -236,7 +236,7 @@ export function GameViewport({ children }: { children: ReactNode }) {
           <path d="M30 40a16 16 0 0 0 12-10M18 8A16 16 0 0 0 6 18" strokeLinecap="round" />
         </svg>
         <p className="text-[18px] font-black text-bone">가로로 돌려 주세요</p>
-        <p className="text-[12px] text-ash">던전 메이커는 가로 화면 전용입니다</p>
+        <p className="text-[12px] text-ash">모험가 출입금지는 가로 화면 전용입니다</p>
       </div>
     </div>
   );

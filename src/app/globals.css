@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-/* Dungeon Maker v2 — 다크 판타지 모바일 게임 테마 (웹앱 라이트 테마 없음) */
+/* 모험가 출입금지 — 다크 판타지 모바일 게임 테마 (웹앱 라이트 테마 없음) */
 
 @theme inline {
   --font-sans: var(--font-geist-sans), "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;

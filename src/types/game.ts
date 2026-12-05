@@ -1,5 +1,5 @@
 /**
- * Dungeon Maker v4 — 핵심 타입 정의
+ * 모험가 출입금지 (구 Dungeon Maker v4) — 핵심 타입 정의
  * 기준 문서: docs/SPEC_V4.md
  *
  * 단위 규칙
