@@ -263,7 +263,7 @@ export function LordPanel({
   const def = LORDS[lordId];
   const upPress = usePress(onUpgrade, () => onInfo(upgradeInfo));
   return (
-    <div className="absolute bottom-2 left-2 z-10 flex items-end gap-1.5" onPointerDown={(e) => e.stopPropagation()}>
+    <div className="pointer-events-none absolute bottom-2 left-2 z-10 flex items-end gap-1.5 *:pointer-events-auto" onPointerDown={(e) => e.stopPropagation()}>
       <button type="button" onClick={onLord} className="relative size-[60px] rounded-full" aria-label="군주 선택">
         <div className={cx("absolute inset-[4px] flex items-center justify-center overflow-hidden rounded-full border-2 bg-gradient-to-b from-stone-800 to-black", selected ? "border-yellow-300" : "border-amber-700")}>
           <div className={cx(deadFor !== null && "brightness-[0.3] grayscale")}>

@@ -125,6 +125,11 @@ function compass(s: BattleState, p: Vec2): string {
   return `${dy > 0 ? "남" : "북"}${dx > 0 ? "동" : "서"}쪽`;
 }
 
+/** 부드러운 카메라 이동 시간 (ms) */
+const CAM_PAN_MS = 420;
+/** 두 번 누르기 판정 간격 (ms) */
+const DOUBLE_TAP_MS = 350;
+
 function initialCamera(s: BattleState): Camera {
   const { width: w, height: h } = s.map.def;
   const fit = fitZoom(w, h);
@@ -171,6 +176,9 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
   });
   const sRef = useRef(battle);
   const camRef = useRef<Camera>(initialCamera(battle));
+  const camAnim = useRef<{ from: Camera; to: Camera; t0: number; dur: number } | null>(null);
+  /** 군주(초상화 · 맵의 군주)를 마지막으로 누른 시각 — 두 번 누르기 판정 */
+  const lordTapAt = useRef(0);
   const uiRef = useRef<RenderUi>({
     selectedUid: null,
     ringPos: null,
@@ -467,6 +475,17 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
         if (ev.length) handleEventsRef.current(ev);
         bossCheckRef.current();
       } else acc = 0;
+      const an = camAnim.current;
+      if (an) {
+        const k = Math.min(1, (now - an.t0) / an.dur);
+        const e = 1 - (1 - k) ** 3; // ease-out
+        camRef.current = clampCamera(
+          { x: an.from.x + (an.to.x - an.from.x) * e, y: an.from.y + (an.to.y - an.from.y) * e, zoom: an.from.zoom + (an.to.zoom - an.from.zoom) * e },
+          s.map.def.width,
+          s.map.def.height,
+        );
+        if (k >= 1) camAnim.current = null;
+      }
       drawBattle(ctx, s, camRef.current, uiRef.current, pixelK.current);
       mm += dt;
       if (mm > 0.1) {
@@ -498,9 +517,16 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
 
   /* ---------------- 카메라 ---------------- */
 
+  /** 즉시 이동 (손가락 · 휠 조작) — 진행 중인 부드러운 이동은 취소 */
   const setCam = useCallback((c: Camera) => {
     const s = sRef.current;
+    camAnim.current = null;
     camRef.current = clampCamera(c, s.map.def.width, s.map.def.height);
+  }, []);
+  /** 부드러운 이동 (버튼 · 군주 찾기) — 렌더 루프에서 ease-out 으로 보간 */
+  const panTo = useCallback((c: Camera, dur = CAM_PAN_MS) => {
+    const s = sRef.current;
+    camAnim.current = { from: { ...camRef.current }, to: clampCamera(c, s.map.def.width, s.map.def.height), t0: performance.now(), dur };
   }, []);
   /** 배율 한계 안으로 자른 값 — 한계에서 더 당겨도 화면이 미끄러지지 않게 zoomAt 전에 적용 */
   const limitZoom = (z: number) => clampZoom(z, sRef.current.map.def.width, sRef.current.map.def.height);
@@ -678,11 +704,17 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
       closeRing();
       return;
     }
-    // 4) 군주 이동
+    // 4) 군주 이동 — 선택된 상태에서 맵을 누르면 그곳으로 걸어간다
     const lord = lordUnit(s);
+    const onLordBody = !!lord && !lord.dead && Math.hypot(lord.pos.x - w.x, lord.pos.y - w.y) < lord.size + tol;
     if (lordSelected) {
+      if (onLordBody) {
+        // 군주를 두 번 누르면 군주 중심으로 이동 (선택 유지), 천천히 다시 누르면 선택 해제
+        if (lordTapTwice()) focusLord();
+        else setLordSelected(false);
+        return;
+      }
       setLordSelected(false);
-      if (lord && !lord.dead && Math.hypot(lord.pos.x - w.x, lord.pos.y - w.y) < lord.size + tol) return;
       commandLord(s, w);
       return;
     }
@@ -691,10 +723,13 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
       closeRing();
       return;
     }
-    // 6) 군주 선택
-    if (lord && !lord.dead && Math.hypot(lord.pos.x - w.x, lord.pos.y - w.y) < lord.size + tol) {
-      if (!s.cfg.features.lordMove) lockToast("군주 이동", FEATURE_TEXT.LORD_MOVE);
-      else setLordSelected(true);
+    // 6) 군주 선택 (두 번 누르면 군주 중심으로 이동)
+    if (onLordBody) {
+      const twice = lordTapTwice();
+      if (twice) focusLord();
+      if (!s.cfg.features.lordMove) {
+        if (!twice) lockToast("군주 이동", FEATURE_TEXT.LORD_MOVE);
+      } else setLordSelected(true);
       return;
     }
     // 7) 아군 개체
@@ -871,10 +906,26 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
 
   /* ---------------- 군주 ---------------- */
 
+  /** 이번 군주 탭이 두 번째 탭인가 (DOUBLE_TAP_MS 안) — 호출할 때마다 시각을 기록 */
+  const lordTapTwice = () => {
+    const now = performance.now();
+    const twice = now - lordTapAt.current < DOUBLE_TAP_MS;
+    lordTapAt.current = twice ? 0 : now;
+    return twice;
+  };
+  /** 군주를 화면 가운데로 부드럽게 */
+  const focusLord = () => {
+    const lord = lordUnit(sRef.current);
+    if (lord && !lord.dead) panTo({ ...camRef.current, x: lord.pos.x, y: lord.pos.y });
+  };
+
+  // 초상화: 한 번 = 선택/해제 (화면 밖이면 부드럽게 찾아감) · 두 번 = 군주 중심으로 이동 + 선택
   const onLord = () => {
     const s = sRef.current;
     const lord = lordUnit(s);
+    const twice = lordTapTwice();
     if (!s.cfg.features.lordMove) {
+      if (twice) return focusLord();
       lockToast("군주 이동", FEATURE_TEXT.LORD_MOVE);
       return;
     }
@@ -885,14 +936,19 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
     closeRing();
     setAimSlot(null);
     uiRef.current.aim = null;
+    if (twice) {
+      setLordSelected(true);
+      focusLord();
+      return;
+    }
     if (lordSelected) {
       setLordSelected(false);
       return;
     }
     setLordSelected(true);
-    // 군주가 화면 밖이면 카메라를 옮긴다
+    // 군주가 화면 밖이면 부드럽게 찾아간다
     const sp = worldToScreen(camRef.current, lord.pos);
-    if (sp.x < 0 || sp.x > VIEW_W || sp.y < 0 || sp.y > VIEW_H) setCam({ ...camRef.current, x: lord.pos.x, y: lord.pos.y });
+    if (sp.x < 0 || sp.x > VIEW_W || sp.y < 0 || sp.y > VIEW_H) focusLord();
   };
 
   const onSkill = (slot: 0 | 1) => {
@@ -923,11 +979,11 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
   const zoomBy = (k: number) => setCam(zoomAt(camRef.current, { x: VIEW_W / 2, y: VIEW_H / 2 }, limitZoom(camRef.current.zoom * k)));
   const fitAll = () => {
     const s = sRef.current;
-    setCam({ x: s.map.def.width / 2, y: s.map.def.height / 2, zoom: 0 });
+    panTo({ x: s.map.def.width / 2, y: s.map.def.height / 2, zoom: 0 });
   };
   const toCore = () => {
     const s = sRef.current;
-    setCam({ x: s.map.core.x, y: s.map.core.y, zoom: Math.max(camRef.current.zoom, 0.6) });
+    panTo({ x: s.map.core.x, y: s.map.core.y, zoom: Math.max(camRef.current.zoom, 0.6) });
   };
   // 미니맵: 누른 곳으로 이동하고, 누른 채 끌면 계속 따라간다
   const miniDrag = useRef<number | null>(null);
@@ -1280,7 +1336,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
       {aimSlot !== null || rallyUid !== null || lordSelected ? (
         <div className="absolute top-[42px] left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-sky-400/70 bg-black/85 px-3 py-1" onPointerDown={(e) => e.stopPropagation()}>
           <span className="text-[12px] font-extrabold text-sky-100">
-            {aimSlot !== null ? `${SKILLS[LORDS[s.lordId].skills[aimSlot].id].name} — 맵을 눌러 시전 (시간 느리게)` : rallyUid !== null ? "깃발을 꽂을 곳을 누르세요" : "군주가 갈 곳을 누르세요"}
+            {aimSlot !== null ? `${SKILLS[LORDS[s.lordId].skills[aimSlot].id].name} — 맵을 눌러 시전 (시간 느리게)` : rallyUid !== null ? "깃발을 꽂을 곳을 누르세요" : "군주가 갈 곳을 누르세요 · 두 번 누르면 군주 보기"}
           </span>
           <button type="button" onClick={closeAll} className="rounded border border-stone-500 bg-stone-800 px-2 py-0.5 text-[11px] font-bold text-bone">
             취소
@@ -1332,7 +1388,8 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
       {infoNode}
 
       {/* 미니맵 + 카메라 */}
-      <div className="absolute right-2 bottom-2 z-10 flex items-end gap-1" onPointerDown={(e) => e.stopPropagation()}>
+      {/* 상자 자체는 터치를 통과시킨다 — 미니맵 위 빈 공간이 맵 탭을 가로막지 않게 */}
+      <div className="pointer-events-none absolute right-2 bottom-2 z-10 flex items-end gap-1 *:pointer-events-auto" onPointerDown={(e) => e.stopPropagation()}>
         <div className="flex flex-col gap-1">
           <CamBtn label="확대" onClick={() => zoomBy(1.25)}>
             <Plus className="size-4" />
