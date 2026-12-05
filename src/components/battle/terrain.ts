@@ -28,13 +28,17 @@ export interface Palette {
   light: string;
 }
 
+// (v8) 채색 일러스트풍 — 밝고 채도 높은 바닥 · 따뜻한 길. 용암만 빛 대비를 위해 어둡게 둔다.
 export const THEMES: Record<MapTheme, Palette> = {
-  moss: { ground: "#1c2214", ground2: "#28301b", speck: "#3d4a26", edge: "#17130c", path: "#4f4432", path2: "#625540", accent: "#84cc16", stone: "#4a4a40", stoneHi: "#7d7a68", dark: "6,9,4", light: "255,190,110" },
-  canyon: { ground: "#28170f", ground2: "#382015", speck: "#53301d", edge: "#160b06", path: "#6e4d34", path2: "#83603f", accent: "#f97316", stone: "#5c3c2a", stoneHi: "#9a6a48", dark: "12,5,2", light: "255,170,90" },
-  crystal: { ground: "#111624", ground2: "#192032", speck: "#26334f", edge: "#080a12", path: "#3d455c", path2: "#4d5774", accent: "#60a5fa", stone: "#38405a", stoneHi: "#6f7ba0", dark: "3,5,12", light: "120,190,255" },
-  cathedral: { ground: "#1c181d", ground2: "#262027", speck: "#3a303c", edge: "#0d0a0e", path: "#4e454b", path2: "#61565c", accent: "#fde68a", stone: "#4a4249", stoneHi: "#8a7e86", dark: "6,4,7", light: "255,220,150" },
-  lava: { ground: "#1b0e0a", ground2: "#29140e", speck: "#421c11", edge: "#0a0403", path: "#4b2d22", path2: "#5e3729", accent: "#ef4444", stone: "#3a2620", stoneHi: "#6e4a3c", dark: "8,2,1", light: "255,120,40" },
+  moss: { ground: "#47692a", ground2: "#578034", speck: "#7aa040", edge: "#24351a", path: "#a58456", path2: "#c29d6c", accent: "#a3e635", stone: "#7d7d6c", stoneHi: "#bdb8a2", dark: "18,30,10", light: "255,214,140" },
+  canyon: { ground: "#9a5a30", ground2: "#b0693a", speck: "#c8844a", edge: "#4a2410", path: "#d2a26c", path2: "#e6ba86", accent: "#f97316", stone: "#8a5a3a", stoneHi: "#c8946a", dark: "44,18,6", light: "255,200,120" },
+  crystal: { ground: "#2c3d6e", ground2: "#36497e", speck: "#4c66a6", edge: "#141c38", path: "#6c7ca4", path2: "#8696bc", accent: "#7dd3fc", stone: "#5a6890", stoneHi: "#9aaad0", dark: "8,12,32", light: "140,210,255" },
+  cathedral: { ground: "#4c4652", ground2: "#5c5462", speck: "#706878", edge: "#24202a", path: "#8c828a", path2: "#a69ca4", accent: "#fde68a", stone: "#6e6670", stoneHi: "#aca2aa", dark: "16,12,20", light: "255,226,160" },
+  lava: { ground: "#3c1c10", ground2: "#502614", speck: "#6c3018", edge: "#1a0804", path: "#70462e", path2: "#88573c", accent: "#ef4444", stone: "#5a3a2a", stoneHi: "#8e6a54", dark: "20,6,2", light: "255,130,50" },
 };
+
+/** 길에서 먼 곳을 가리는 어둠의 진하기 (v8: 밝은 채색풍이라 옅게) */
+const CAVE_DARK: Record<MapTheme, number> = { moss: 0.38, canyon: 0.32, crystal: 0.5, cathedral: 0.45, lava: 0.62 };
 
 interface Baked {
   cv: HTMLCanvasElement;
@@ -73,6 +77,7 @@ export function paintTerrain(c: C, map: ResolvedMap, k: number, opts: { spawns?:
   drawGround(c, map, pal, rnd);
   drawThemeFloor(c, map, pal, theme, rnd);
   drawGrain(c, w, h, pal, rnd);
+  drawFlora(c, w, h, theme, rnd);
   drawCaveDarkness(c, map, pal, k);
   drawPath(c, map, pal, rnd, k);
   if (opts.spawns !== false) drawRunes(c, map, pal);
@@ -284,6 +289,53 @@ function drawGrain(c: C, w: number, h: number, pal: Palette, rnd: () => number) 
 /* 동굴 벽 어둠 — 통로 · 코어에서 멀수록 어둡다                              */
 /* ------------------------------------------------------------------ */
 
+/** (v8) 풀포기 · 작은 꽃 — 채색 일러스트 느낌. 길은 나중에 그려 덮는다. */
+function drawFlora(c: C, w: number, h: number, theme: MapTheme, rnd: () => number) {
+  if (theme !== "moss" && theme !== "canyon") return;
+  const n = Math.round((w * h) / (theme === "moss" ? 22000 : 50000));
+  const u = 3.6; // 월드 단위 배율 (길 폭 110 기준)
+  const blade = theme === "moss" ? ["#7fb83a", "#9ad04a", "#5e9a2a"] : ["#b8a04a", "#d0b860", "#8a7a3a"];
+  const flowers = theme === "moss" ? ["#fff6d0", "#ffd84a", "#ff9ab8", "#b8d8ff"] : ["#ffd84a", "#ff8a4a", "#fff6d0"];
+  c.save();
+  c.lineCap = "round";
+  for (let i = 0; i < n; i++) {
+    const x = rnd() * w;
+    const y = rnd() * h;
+    const s = (4 + rnd() * 5) * u;
+    if (rnd() < 0.78) {
+      // 풀포기 — 어두운 테두리 + 밝은 잎
+      const blades = 3 + Math.floor(rnd() * 3);
+      for (const [col, lw] of [["rgba(20,30,8,0.6)", 2.8 * u], [blade[i % blade.length], 1.5 * u]] as const) {
+        c.strokeStyle = col;
+        c.lineWidth = lw;
+        c.beginPath();
+        for (let b = 0; b < blades; b++) {
+          const a = -Math.PI / 2 + (b / (blades - 1) - 0.5) * 1.3;
+          c.moveTo(x + (b - blades / 2) * 1.2 * u, y);
+          c.quadraticCurveTo(x + Math.cos(a) * s * 0.5, y + Math.sin(a) * s * 0.6, x + Math.cos(a) * s, y + Math.sin(a) * s);
+        }
+        c.stroke();
+      }
+    } else {
+      // 작은 꽃 무리
+      const col = flowers[Math.floor(rnd() * flowers.length)];
+      for (let f = 0; f < 3; f++) {
+        const fx = x + (rnd() - 0.5) * 8 * u;
+        const fy = y + (rnd() - 0.5) * 6 * u;
+        c.fillStyle = "rgba(20,20,10,0.5)";
+        c.beginPath();
+        c.arc(fx, fy + 0.5 * u, 2.1 * u, 0, Math.PI * 2);
+        c.fill();
+        c.fillStyle = col;
+        c.beginPath();
+        c.arc(fx, fy, 1.5 * u, 0, Math.PI * 2);
+        c.fill();
+      }
+    }
+  }
+  c.restore();
+}
+
 function drawCaveDarkness(c: C, map: ResolvedMap, pal: Palette, k: number) {
   const { width: w, height: h } = map.def;
   const layer = document.createElement("canvas");
@@ -293,7 +345,7 @@ function drawCaveDarkness(c: C, map: ResolvedMap, pal: Palette, k: number) {
   layer.height = Math.round(h * lk);
   const l = layer.getContext("2d")!;
   l.scale(lk, lk);
-  l.fillStyle = `rgba(${pal.dark},0.78)`;
+  l.fillStyle = `rgba(${pal.dark},${CAVE_DARK[map.def.theme]})`;
   l.fillRect(0, 0, w, h);
   l.globalCompositeOperation = "destination-out";
   const pw = map.def.pathWidth;

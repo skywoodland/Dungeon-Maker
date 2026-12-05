@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 
-import { drawSprite, type SpriteId } from "../stage/sprites";
+import { drawSpriteLit, type SpriteId } from "../stage/sprites";
 import { cx } from "./GameUI";
 
 /** Canvas 벡터 스프라이트를 DOM 아이콘으로 쓰는 토큰 (RESULT MVP · 해금 배너) */
@@ -26,7 +26,7 @@ export function SpriteToken({ id, size = 40, className, animate = true }: { id: 
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.setTransform(k, 0, 0, k, (size * k) / 2, (size * k) / 2);
-      drawSprite(ctx, id, size * 0.36, { t });
+      drawSpriteLit(ctx, id, size * 0.36, { t });
       if (animate) raf = requestAnimationFrame(frame);
     };
     frame();
