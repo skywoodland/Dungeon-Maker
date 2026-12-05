@@ -1125,3 +1125,5 @@ export function drawV7(c: C, id: string, t: number): boolean {
 }
 
 
+
+export { INK, blob, cape, circ, crownHQ, ell, eyeHQ, fill, furBlob, glowEye, halo, jewel, limb, lin, metal, motes, poly, rad, spec, twinkle };
