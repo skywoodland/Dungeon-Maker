@@ -85,7 +85,7 @@ export function LegionScene() {
         />
 
         {/* 목록 */}
-        <div className="flex min-w-0 flex-1 flex-col rounded-xl border border-stone-800 bg-black/40 p-1.5">
+        <div className="panel-stone flex min-w-0 flex-1 flex-col rounded-xl p-1.5">
           <Segmented<Tab>
             value={tab}
             onChange={(t) => {
@@ -182,7 +182,7 @@ function DeckPanel({ onPick, onSlot }: { onPick: (s: Sel) => void; onSlot: (slot
   const dragCard = drag ? deck.cards[drag.from] : null;
 
   return (
-    <div ref={panelRef} data-raw-pointer className="relative flex w-[132px] shrink-0 flex-col gap-1.5 rounded-xl border border-amber-900/40 bg-black/50 p-1.5">
+    <div ref={panelRef} data-raw-pointer className="panel-stone relative flex w-[132px] shrink-0 flex-col gap-1.5 rounded-xl p-1.5">
       {/* 프리셋 */}
       <div className="grid grid-cols-3 gap-1">
         {Array.from({ length: DECK_SLOTS }, (_, i) => (
@@ -225,8 +225,8 @@ function DeckPanel({ onPick, onSlot }: { onPick: (s: Sel) => void; onSlot: (slot
               }}
               style={{ touchAction: "none" }}
               className={cx(
-                "relative flex flex-col items-center justify-center rounded-md border bg-stone-900/80 transition-[opacity,border-color]",
-                drag?.from === i ? "border-dashed border-amber-500/60 opacity-30" : drag?.over === i ? "border-amber-300 bg-amber-950/70" : "border-stone-600",
+                "relative flex flex-col items-center justify-center rounded-md border transition-[opacity,border-color]",
+                drag?.from === i ? "border-dashed border-amber-500/60 opacity-30" : drag?.over === i ? "card-frame card-on" : "card-frame",
               )}
             >
               <span className="absolute top-0.5 left-1 font-mono text-[8.5px] font-black text-ash">{i + 1}</span>
@@ -289,8 +289,8 @@ function ListTile({ sel, active, onClick }: { sel: Sel; active: boolean; onClick
       type="button"
       onClick={onClick}
       className={cx(
-        "relative flex h-[86px] flex-col items-center justify-center rounded-lg border p-1",
-        active ? "border-amber-300 bg-amber-950/60" : "border-stone-700 bg-stone-950/70",
+        "card-frame relative flex h-[86px] flex-col items-center justify-center rounded-lg p-1",
+        active && "card-on",
         !owned && "opacity-75",
       )}
     >

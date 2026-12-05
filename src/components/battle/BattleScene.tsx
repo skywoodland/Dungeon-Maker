@@ -159,6 +159,18 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
   const updateSettings = useGameStore((st) => st.updateSettings);
   const speed = useGameStore((st) => st.settings.battleSpeed);
   const screenFx = useGameStore((st) => st.settings.screenFx);
+  const vibration = useGameStore((st) => st.settings.vibration);
+  const vibRef = useRef(vibration);
+  useEffect(() => {
+    vibRef.current = vibration;
+  }, [vibration]);
+  /** 짧은 진동 (설정의 진동 끔 · 미지원 기기는 무시) */
+  const buzz = useCallback((pattern: number | number[]) => {
+    if (!vibRef.current || typeof navigator === "undefined" || !("vibrate" in navigator)) return;
+    try {
+      navigator.vibrate(pattern);
+    } catch {}
+  }, []);
   const markGuideSeen = useGameStore((st) => st.markGuideSeen);
   const markStoryCardSeen = useGameStore((st) => st.markStoryCardSeen);
 
@@ -350,6 +362,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
               break;
             }
             leakT.current = s.time;
+            buzz(e.boss ? [80, 40, 120] : 45);
             showToast(
               <span className="text-red-200">
                 {e.boss ? `${e.name} 통과 — 즉시 패배` : `${e.name} 통과 — 생명 -${e.lives}`}
@@ -377,7 +390,15 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
           case "SUBCORE_REBUILT":
             showToast("보조 코어 재건 완료!");
             break;
+          case "COMBO":
+            playSfx("COMBO", Math.min(12, (e.n - 3) * 2));
+            if (e.n >= 5) buzz(15);
+            break;
+          case "BOSS_DOWN":
+            buzz(e.boss ? [30, 40, 90, 40, 160] : [25, 30, 60]);
+            break;
           case "LORD_DOWN":
+            buzz([60, 50, 60]);
             pushBanner({ title: `${LORDS[s.lordId].name} 쓰러짐`, sub: `「${LORD_BARKS[s.lordId].down}」 ${Math.ceil(s.lordRespawnAt - s.time)}초 뒤 메인 코어에서 부활`, tone: "danger" });
             setLordSelected(false);
             setAimSlot(null);
@@ -408,7 +429,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
         }
       }
     },
-    [finish, pushBanner, queueGuide, showToast],
+    [buzz, finish, pushBanner, queueGuide, showToast],
   );
 
   const handleEventsRef = useRef(handleEvents);
@@ -1286,7 +1307,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
         <button
           type="button"
           onClick={() => toast.show(`생명: 적이 코어에 닿으면 줄어요. ${starRule} · 보스가 닿으면 즉시 패배`)}
-          className={cx("pointer-events-auto flex items-center gap-1 rounded-full border bg-black/70 py-0.5 pr-1.5 pl-1", s.time - leakT.current < 1.2 ? "animate-pulse border-red-400 bg-red-950/80" : "border-red-500/40")}
+          className={cx("pointer-events-auto flex items-center gap-1 rounded-full border py-0.5 pr-1.5 pl-1", s.time - leakT.current < 1.2 ? "animate-pulse border-red-400 bg-red-950/80" : "hud-chip")}
         >
           <Heart className="size-4 fill-red-500 text-red-500" />
           <span className="font-mono text-[13px] font-black text-red-100 tabular-nums">{s.lives}</span>
@@ -1296,7 +1317,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
             ))}
           </span>
         </button>
-        <button type="button" onClick={() => toast.show("마력: 소환 · 강화 · 군주 강화 · 재건에 써요. 초당 자동으로 차고, 적을 처치하면 더 얻어요")} className="pointer-events-auto flex items-center gap-1 rounded-full border border-violet-400/50 bg-black/70 py-0.5 pr-2 pl-1">
+        <button type="button" onClick={() => toast.show("마력: 소환 · 강화 · 군주 강화 · 재건에 써요. 초당 자동으로 차고, 적을 처치하면 더 얻어요")} className="pointer-events-auto flex items-center gap-1 rounded-full border border-violet-400/50 hud-chip py-0.5 pr-2 pl-1">
           <span className="flex size-4 items-center justify-center rounded-full bg-gradient-to-b from-violet-300 to-indigo-700 text-[9px] font-black text-indigo-950">◆</span>
           <span className="font-mono text-[13px] font-black text-violet-100 tabular-nums">{Math.floor(s.mana)}</span>
           <span className="font-mono text-[9px] text-violet-300/70">+{manaRegen(s).toFixed(1)}/s</span>
@@ -1304,7 +1325,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
         <button
           type="button"
           onClick={() => toast.show("지휘: 동시에 둘 수 있는 개체 한도. 카드마다 칸을 차지하고, 보조 코어가 살아 있으면 늘어나요")}
-          className={cx("pointer-events-auto flex items-center gap-1 rounded-full border bg-black/70 py-0.5 pr-2 pl-1.5", cmdUsed >= cmdCap ? "border-amber-400/80" : "border-stone-600/60")}
+          className={cx("pointer-events-auto flex items-center gap-1 rounded-full border py-0.5 pr-2 pl-1.5", cmdUsed >= cmdCap ? "border-amber-400/80 bg-amber-950/80" : "hud-chip")}
         >
           <Swords className="size-3.5 text-amber-200" />
           <span className="text-[9px] font-bold text-amber-200/80">지휘</span>
@@ -1327,24 +1348,24 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
             type="button"
             aria-label="딜 미터"
             onClick={() => toggleMeter(!meter)}
-            className={cx("flex size-7 items-center justify-center rounded-md border bg-black/70", meter ? "border-amber-400/80 text-amber-200" : "border-stone-500/60 text-bone")}
+            className={cx("flex size-7 items-center justify-center rounded-md border hud-chip", meter ? "border-amber-400/80 text-amber-200" : "border-stone-500/60 text-bone")}
           >
             <ChartNoAxesColumn className="size-4" />
           </button>
           <button
             type="button"
             onClick={() => updateSettings({ battleSpeed: BATTLE_SPEEDS[(BATTLE_SPEEDS.indexOf(speed) + 1) % BATTLE_SPEEDS.length] })}
-            className="h-7 min-w-[40px] rounded-md border border-stone-500/60 bg-black/70 px-1.5 font-mono text-[12px] font-black text-amber-100"
+            className="h-7 min-w-[40px] rounded-md border border-stone-500/60 hud-chip px-1.5 font-mono text-[12px] font-black text-amber-100"
           >
             {speed}x
           </button>
-          <button type="button" aria-label="일시정지" onClick={() => setPaused(true)} className="flex size-7 items-center justify-center rounded-md border border-stone-500/60 bg-black/70 text-bone">
+          <button type="button" aria-label="일시정지" onClick={() => setPaused(true)} className="flex size-7 items-center justify-center rounded-md border border-stone-500/60 hud-chip text-bone">
             <Pause className="size-4" />
           </button>
         </div>
       </div>
 
-      {meter && !result ? <DamageMeter rows={topDamage(s.stats.damageBy, LORDS[s.lordId]?.name ?? "", 5)} total={Object.values(s.stats.damageBy).reduce((x, y) => x + y, 0)} onClose={() => toggleMeter(false)} /> : null}
+      {meter && !result ? <DamageMeter damageBy={s.stats.damageBy} killsBy={s.stats.killsBy} takenBy={s.stats.takenBy} lordName={LORDS[s.lordId]?.name ?? ""} onClose={() => toggleMeter(false)} /> : null}
 
       {tutorialStep && !guide && !story ? (
         <div className="pointer-events-none absolute top-[42px] left-1/2 z-10 -translate-x-1/2 animate-pulse rounded-lg border border-amber-400/70 bg-black/85 px-3 py-1 text-[12px] font-extrabold whitespace-nowrap text-amber-100">{tutorialStep}</div>
@@ -1494,7 +1515,8 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
             earlyCalls: result.outcome.earlyCalls,
             S: stage.index,
           })}
-          damage={topDamage(s.stats.damageBy, LORDS[s.lordId]?.name ?? "")}
+          damage={topDamage(s.stats.damageBy, LORDS[s.lordId]?.name ?? "", 5)}
+          bestCombo={s.stats.bestCombo}
           tip={leakTip(s.stats.leaksBy)}
           starRule={story0 ? STAR_LIVES[stage.difficulty] : undefined}
           hasNext={hasNext}
@@ -1515,7 +1537,7 @@ function CamBtn({ label, onClick, children }: { label: string; onClick: () => vo
       type="button"
       aria-label={label}
       onClick={onClick}
-      className="flex size-[30px] items-center justify-center rounded-md border border-stone-500/60 bg-black/75 text-bone shadow-[0_2px_6px_rgb(0_0_0/0.7)] active:scale-95"
+      className="hud-chip btn-gloss flex size-[30px] items-center justify-center rounded-md text-bone active:scale-95"
     >
       {children}
     </button>

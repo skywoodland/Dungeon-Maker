@@ -30,7 +30,8 @@ export type SfxName =
   | "UNLOCK"
   | "VICTORY"
   | "DEFEAT"
-  | "BATTLE_START";
+  | "BATTLE_START"
+  | "COMBO";
 
 /** 같은 효과음 재발음 최소 간격 (초) */
 const MIN_GAP: Partial<Record<SfxName, number>> = {
@@ -201,13 +202,16 @@ interface ToneOpts {
   detune?: number;
 }
 
+/** 현재 재생 중인 효과음의 높낮이 배율 (같은 소리가 반복돼도 덜 기계적으로) */
+let pitch = 1;
+
 function tone(c: AudioContext, out: AudioNode, o: ToneOpts) {
   const t0 = c.currentTime + (o.delay ?? 0);
   const osc = c.createOscillator();
   const g = c.createGain();
   osc.type = o.type ?? "sine";
-  osc.frequency.setValueAtTime(o.freq, t0);
-  if (o.to) osc.frequency.exponentialRampToValueAtTime(Math.max(20, o.to), t0 + o.dur);
+  osc.frequency.setValueAtTime(o.freq * pitch, t0);
+  if (o.to) osc.frequency.exponentialRampToValueAtTime(Math.max(20, o.to * pitch), t0 + o.dur);
   if (o.detune) osc.detune.value = o.detune;
   const peak = o.gain ?? 0.3;
   const atk = o.attack ?? 0.005;
@@ -240,8 +244,8 @@ function noise(c: AudioContext, out: AudioNode, o: NoiseOpts) {
   src.loop = true;
   const f = c.createBiquadFilter();
   f.type = o.filter ?? "lowpass";
-  f.frequency.setValueAtTime(o.freq ?? 1200, t0);
-  if (o.to) f.frequency.exponentialRampToValueAtTime(Math.max(30, o.to), t0 + o.dur);
+  f.frequency.setValueAtTime((o.freq ?? 1200) * pitch, t0);
+  if (o.to) f.frequency.exponentialRampToValueAtTime(Math.max(30, o.to * pitch), t0 + o.dur);
   f.Q.value = o.q ?? 0.8;
   const g = c.createGain();
   const peak = o.gain ?? 0.3;
@@ -266,6 +270,14 @@ type Recipe = (c: AudioContext, out: AudioNode) => number;
 
 /** 반환값 = 대략적인 길이(초) — 동시 발음 수 관리용 */
 const RECIPES: Record<SfxName, Recipe> = {
+  COMBO: (c, o) => {
+    // 짧게 올라가는 반짝 화음 (높이는 playSfx semis 로 콤보 수만큼 올라감)
+    tone(c, o, { type: "triangle", freq: note(660, 0), dur: 0.09, gain: 0.12 });
+    tone(c, o, { type: "triangle", freq: note(660, 4), dur: 0.09, gain: 0.12, delay: 0.05 });
+    tone(c, o, { type: "sine", freq: note(660, 7), dur: 0.22, gain: 0.14, delay: 0.1 });
+    tone(c, o, { type: "sine", freq: note(1320, 7), dur: 0.18, gain: 0.04, delay: 0.1 });
+    return 0.32;
+  },
   HIT: (c, o) => {
     noise(c, o, { dur: 0.07, gain: 0.32, filter: "bandpass", freq: 1800, q: 1.2 });
     tone(c, o, { type: "triangle", freq: 220, to: 90, dur: 0.08, gain: 0.25 });
@@ -400,9 +412,13 @@ const RECIPES: Record<SfxName, Recipe> = {
 const UI_SFX = new Set<SfxName>(["LEVEL_UP", "UNLOCK", "VICTORY", "DEFEAT", "BATTLE_START", "CLICK", "PLACE", "RECALL"]);
 
 /** 상황을 알려 주는 중요한 소리 — 타격음이 많아도 빠지지 않는다 */
-const PRIORITY_SFX = new Set<SfxName>(["CORE", "ROAR", "EXPLOSION", "LIGHTNING", "MAGIC"]);
+const PRIORITY_SFX = new Set<SfxName>(["CORE", "ROAR", "EXPLOSION", "LIGHTNING", "MAGIC", "COMBO"]);
 
-export function playSfx(name: SfxName) {
+/** 높낮이 흔들림 폭 (반음 단위) — 타격 · 처치음만 */
+const PITCH_JITTER: Partial<Record<SfxName, number>> = { HIT: 2, SLASH: 2, ARROW: 1.5, KILL: 2.5, CRUSH: 1.5, MAGIC: 1 };
+
+/** semis: 반음 단위 높이 (연속 처치 콤보 등) */
+export function playSfx(name: SfxName, semis = 0) {
   if (muted || volume <= 0) return;
   const c = ensureContext();
   if (!c || !master || c.state !== "running") return;
@@ -413,7 +429,10 @@ export function playSfx(name: SfxName) {
   if (!UI_SFX.has(name) && !PRIORITY_SFX.has(name) && voices >= MAX_VOICES) return;
   lastPlayed.set(name, now);
   try {
+    const j = PITCH_JITTER[name] ?? 0;
+    pitch = Math.pow(2, (semis + (j ? (Math.random() * 2 - 1) * j : 0)) / 12);
     const len = RECIPES[name](c, master);
+    pitch = 1;
     voices++;
     setTimeout(() => {
       voices = Math.max(0, voices - 1);
