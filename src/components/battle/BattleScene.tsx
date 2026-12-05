@@ -5,14 +5,14 @@
 /**
  * BATTLE — 킹덤 러쉬식 전투 화면 (SPEC_V4 §4)
  *
- * - 캔버스: 거대 던전 맵 + 카메라 (드래그 이동 · 핀치/휠 확대 · 미니맵 · [+][−][전체][코어])
+ * - 캔버스: 거대 던전 맵 + 카메라 (드래그 이동 · 핀치/휠 확대). 미니맵 · 카메라 버튼 없음 — 화면 밖 위협은 가장자리 표시
  * - 빈 바닥 탭 → 소환 원형 메뉴 (한 번 선택, 다시 눌러 소환). 개체 탭 → 강화 · Ⅳ 갈래 · 회수 · 집결 · 발동 시점
  * - 군주: 초상화(HP 고리 · 60초 부활) + 스킬 2개 (조준 중 시간 0.3배)
  * - 입구 해골: 다음 웨이브 미리보기 → 다시 누르면 조기 호출 (욕심의 대가)
  * - 준비 시간 40초로 시작 (DEPLOY 화면 없음). 결과는 전투 화면 위 오버레이.
  */
 
-import { ChartNoAxesColumn, CircleHelp, Gauge, Heart, Lock, Maximize2, Minus, Pause, Plus, Shield, Skull, Star, Swords, Target } from "lucide-react";
+import { ChartNoAxesColumn, Gauge, Heart, Lock, Pause, Shield, Skull, Star, Swords, Target } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type WheelEvent as ReactWheelEvent } from "react";
 
 import { ENEMIES, FEATURE_TEXT, LORDS, SKILLS, SKILL_AIM_SLOWMO, LORD_TIER_STAT, STAGE_COUNT, STAR_LIVES, TRAPS } from "@/data/balance";
@@ -77,14 +77,12 @@ import { cx, useToast } from "../ui/GameUI";
 import { SpriteToken } from "../ui/SpriteToken";
 import { VIEW_H, VIEW_W, clampCamera, clampZoom, fitZoom, screenToWorld, worldToScreen, zoomAt, type Camera } from "./camera";
 import { DamageMeter, InfoBar, LordPanel, PauseMenu, ResultPanel, RingButton, TIER_NAME, WavePreview, branchLabel, cardSprite, ringSlot } from "./parts";
-import { drawBattle, drawMinimap, minimapToWorld, skullMarkers, type RenderUi } from "./render";
+import { drawBattle, skullMarkers, type RenderUi } from "./render";
 
 /* ------------------------------------------------------------------ */
 /* 상수                                                                 */
 /* ------------------------------------------------------------------ */
 
-const MINIMAP_W = 150;
-const MINIMAP_H = 84;
 const DRAG_SLOP = 9;
 
 const SFX: Record<SoundCue, SfxName | null> = {
@@ -206,7 +204,6 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
   });
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const miniRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const pixelK = useRef(2);
 
@@ -219,7 +216,6 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
   const [skullSel, setSkullSel] = useState<string | null>(null);
   /** 눌러 본 적 (정보 바) */
   const [enemyUid, setEnemyUid] = useState<number | null>(null);
-  const [legend, setLegend] = useState(false);
   const meter = useGameStore((st) => st.settings.damageMeter);
   const toggleMeter = (v: boolean) => updateSettings({ damageMeter: v });
   /** 마지막 누수 시각 (전투 시간) — 생명 배지 깜빡임 */
@@ -457,11 +453,9 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
 
   useEffect(() => {
     const cv = canvasRef.current;
-    const mini = miniRef.current;
-    if (!cv || !mini) return;
+    if (!cv) return;
     const ctx = cv.getContext("2d");
-    const mctx = mini.getContext("2d");
-    if (!ctx || !mctx) return;
+    if (!ctx) return;
 
     const fit = () => {
       const rect = cv.getBoundingClientRect();
@@ -469,8 +463,6 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
       pixelK.current = k;
       cv.width = Math.round(VIEW_W * k);
       cv.height = Math.round(VIEW_H * k);
-      mini.width = Math.round(MINIMAP_W * k);
-      mini.height = Math.round(MINIMAP_H * k);
     };
     fit();
     const ro = new ResizeObserver(fit);
@@ -480,7 +472,6 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
     let last = performance.now();
     let acc = 0;
     let hud = 0;
-    let mm = 0;
     const frame = (now: number) => {
       const dt = Math.min(0.1, (now - last) / 1000);
       last = now;
@@ -516,11 +507,6 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
         if (k >= 1) camAnim.current = null;
       }
       drawBattle(ctx, s, camRef.current, uiRef.current, pixelK.current);
-      mm += dt;
-      if (mm > 0.1) {
-        mm = 0;
-        drawMinimap(mctx, s, camRef.current, MINIMAP_W, MINIMAP_H, pixelK.current, uiRef.current.flashSubCore);
-      }
       hud += dt;
       if (hud > 0.12) {
         hud = 0;
@@ -1005,30 +991,6 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
 
   /* ---------------- 카메라 버튼 ---------------- */
 
-  const zoomBy = (k: number) => setCam(zoomAt(camRef.current, { x: VIEW_W / 2, y: VIEW_H / 2 }, limitZoom(camRef.current.zoom * k)));
-  const fitAll = () => {
-    const s = sRef.current;
-    panTo({ x: s.map.def.width / 2, y: s.map.def.height / 2, zoom: 0 });
-  };
-  const toCore = () => {
-    const s = sRef.current;
-    panTo({ x: s.map.core.x, y: s.map.core.y, zoom: Math.max(camRef.current.zoom, 0.6) });
-  };
-  // 미니맵: 누른 곳으로 이동하고, 누른 채 끌면 계속 따라간다
-  const miniDrag = useRef<number | null>(null);
-  const onMinimap = (e: ReactPointerEvent<HTMLCanvasElement>) => {
-    e.stopPropagation();
-    if (e.type === "pointerdown") {
-      miniDrag.current = e.pointerId;
-      e.currentTarget.setPointerCapture?.(e.pointerId);
-    } else if (miniDrag.current !== e.pointerId) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const p = { x: ((e.clientX - rect.left) * MINIMAP_W) / rect.width, y: ((e.clientY - rect.top) * MINIMAP_H) / rect.height };
-    const w = minimapToWorld(sRef.current, MINIMAP_W, MINIMAP_H, p);
-    setCam({ ...camRef.current, x: w.x, y: w.y });
-    closeRing();
-  };
-
   /* ---------------- 렌더 ---------------- */
 
   const s = sRef.current;
@@ -1426,45 +1388,6 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
 
       {infoNode}
 
-      {/* 미니맵 + 카메라 */}
-      {/* 상자 자체는 터치를 통과시킨다 — 미니맵 위 빈 공간이 맵 탭을 가로막지 않게 */}
-      <div className="pointer-events-none absolute right-2 bottom-2 z-10 flex items-end gap-1 *:pointer-events-auto" onPointerDown={(e) => e.stopPropagation()}>
-        <div className="flex flex-col gap-1">
-          <CamBtn label="확대" onClick={() => zoomBy(1.25)}>
-            <Plus className="size-4" />
-          </CamBtn>
-          <CamBtn label="축소" onClick={() => zoomBy(0.8)}>
-            <Minus className="size-4" />
-          </CamBtn>
-          <CamBtn label="전체 보기" onClick={fitAll}>
-            <Maximize2 className="size-3.5" />
-          </CamBtn>
-          <CamBtn label="메인 코어" onClick={toCore}>
-            <span className="text-[10px] font-black text-violet-200">코어</span>
-          </CamBtn>
-          <CamBtn label="미니맵 범례" onClick={() => setLegend((v) => !v)}>
-            <CircleHelp className="size-3.5" />
-          </CamBtn>
-        </div>
-        {legend ? (
-          <div className="absolute right-0 bottom-[calc(100%+4px)] w-[150px] rounded-md border border-amber-800/70 bg-black/90 p-1.5 text-[9.5px] leading-snug text-bone">
-            <p><span className="text-violet-300">●</span> 메인 코어 · <span className="text-sky-300">●</span> 보조 코어</p>
-            <p><span className="text-red-400">●</span> 적 · <span className="text-emerald-300">●</span> 아군 · <span className="text-amber-300">●</span> 군주</p>
-            <p>노란 테두리 = 지금 화면 · 보조 코어 깜빡임 = 공격받는 중</p>
-          </div>
-        ) : null}
-        <canvas
-          ref={miniRef}
-          onPointerDown={onMinimap}
-          onPointerMove={onMinimap}
-          onPointerUp={() => (miniDrag.current = null)}
-          onPointerCancel={() => (miniDrag.current = null)}
-          data-raw-pointer
-          className="rounded-md border border-amber-800/70 shadow-[0_0_10px_rgb(0_0_0/0.9)]"
-          style={{ width: MINIMAP_W, height: MINIMAP_H }}
-        />
-      </div>
-
       {result ? null : toast.node}
 
       {/* 연출 · 가이드 · 일시정지 · 결과 */}
@@ -1531,16 +1454,4 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
   );
 }
 
-function CamBtn({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
-  return (
-    <button
-      type="button"
-      aria-label={label}
-      onClick={onClick}
-      className="hud-chip btn-gloss flex size-[30px] items-center justify-center rounded-md text-bone active:scale-95"
-    >
-      {children}
-    </button>
-  );
-}
 
