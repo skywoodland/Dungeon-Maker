@@ -21,6 +21,8 @@ export interface SpriteOpts {
   hidden?: boolean;
 }
 
+import { drawHQ } from "./spritesHQ";
+
 type C = CanvasRenderingContext2D;
 
 const INK = "#0d0a0c";
@@ -1171,6 +1173,14 @@ export function drawSprite(ctx: C, id: SpriteId, r: number, o: SpriteOpts) {
   if (o.flip) ctx.scale(-1, 1);
   ctx.lineWidth = Math.max(0.06, 1.15 / r);
   ctx.lineJoin = "round";
+  // 고퀄 그림: 크게 그릴 때 외곽선이 너무 두꺼워지지 않게 (≈1~2.2px)
+  const hqLw = ctx.lineWidth;
+  ctx.lineWidth = Math.max(Math.min(0.06, 2.2 / r), 1.0 / r);
+  if (drawHQ(ctx, id, t)) {
+    ctx.restore();
+    return;
+  }
+  ctx.lineWidth = hqLw;
   switch (id) {
     case "mud-golem":
       golem(ctx, "#a16207", "#422006", "#fde047", "mud");
@@ -1354,9 +1364,14 @@ export function drawSprite(ctx: C, id: SpriteId, r: number, o: SpriteOpts) {
 /* ------------------------------------------------------------------ */
 
 let scratch: HTMLCanvasElement | null = null;
+let scratchMask: HTMLCanvasElement | null = null;
 const EXT = 1.9;
 
-export function drawSpriteLit(ctx: C, id: SpriteId, r: number, o: SpriteOpts, flash = 0, tint?: string) {
+/**
+ * @param tint 실루엣 덧칠 (반투명 색을 모양 위에 깐다)
+ * @param recolor 외형 색조 — 명암은 두고 색상 · 채도만 바꾼다 (ctx.filter 없이, Safari 호환)
+ */
+export function drawSpriteLit(ctx: C, id: SpriteId, r: number, o: SpriteOpts, flash = 0, tint?: string, recolor?: string) {
   const m = ctx.getTransform();
   const px = Math.hypot(m.a, m.b);
   const side = Math.min(tint !== undefined || r > 40 ? 640 : 384, Math.ceil(r * EXT * 2 * px));
@@ -1377,6 +1392,24 @@ export function drawSpriteLit(ctx: C, id: SpriteId, r: number, o: SpriteOpts, fl
   s.setTransform(sc, 0, 0, sc, side / 2, side / 2);
   drawSprite(s, id, r, o);
   s.setTransform(1, 0, 0, 1, 0, 0);
+  if (recolor) {
+    if (!scratchMask) scratchMask = document.createElement("canvas");
+    if (scratchMask.width < scratch.width) {
+      scratchMask.width = scratch.width;
+      scratchMask.height = scratch.height;
+    }
+    const mk = scratchMask.getContext("2d")!;
+    mk.setTransform(1, 0, 0, 1, 0, 0);
+    mk.globalCompositeOperation = "copy";
+    mk.drawImage(scratch, 0, 0, side, side, 0, 0, side, side);
+    s.globalCompositeOperation = "color";
+    s.globalAlpha = 0.9;
+    s.fillStyle = recolor;
+    s.fillRect(0, 0, side, side);
+    s.globalAlpha = 1;
+    s.globalCompositeOperation = "destination-in";
+    s.drawImage(scratchMask, 0, 0, side, side, 0, 0, side, side);
+  }
   s.globalCompositeOperation = "source-atop";
   const g = s.createLinearGradient(side * 0.18, side * 0.12, side * 0.78, side * 0.92);
   g.addColorStop(0, "rgba(255,246,225,0.26)");

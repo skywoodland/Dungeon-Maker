@@ -11,7 +11,7 @@ import { LORDS, MONSTERS, MONSTER_IDS, TRAPS, TRAP_IDS, waveCountFor } from "../
 import { nearestPathPoint } from "../src/data/maps";
 import { computeReward } from "../src/data/rewards";
 import { getStage } from "../src/data/stages";
-import { TALENTS } from "../src/data/talents";
+import { TALENTS, talentCost } from "../src/data/talents";
 import {
   callNextWave,
   canCallWave,
@@ -42,15 +42,29 @@ type Policy = "CALM" | "GREEDY";
 
 /* ---------------------------- 진행도 가정 ---------------------------- */
 
-/** S 스테이지에 도착한 보통 플레이어의 특성 랭크 (골드 누적의 절반을 특성에) */
-function typicalTalents(S: number): TalentRanks {
+/**
+ * S 스테이지에 도착한 보통 플레이어의 특성 랭크 (v6: 별로 찍는다).
+ * 앞 스테이지를 평균 별 2.6개로 깼다고 보고, 4갈래를 돌아가며 위 노드부터 한 랭크씩 산다.
+ */
+export const STARS_PER_STAGE = 2.6;
+function typicalTalents(S: number, difficulty: Difficulty = "NORMAL"): TalentRanks {
   const ranks: TalentRanks = {};
-  const tier = Math.floor((S - 1) / 3); // 3스테이지마다 한 칸씩
-  for (const t of TALENTS) {
-    const list = TALENTS.filter((x) => x.branch === t.branch);
-    const i = list.indexOf(t);
-    const r = Math.max(0, Math.min(t.maxRank, tier - i));
-    if (r > 0) ranks[t.id] = r;
+  // 영웅은 일반 20판을 다 깬 뒤 + 앞 영웅 스테이지 별
+  let budget = Math.floor(STARS_PER_STAGE * (S - 1) + (difficulty === "HEROIC" ? STARS_PER_STAGE * 20 : 0));
+  const branches = ["LEGION", "TRAP", "LORD", "DUNGEON"] as const;
+  let bought = true;
+  while (bought) {
+    bought = false;
+    for (const b of branches) {
+      const list = TALENTS.filter((x) => x.branch === b);
+      const next = list.find((t, i) => (ranks[t.id] ?? 0) < t.maxRank && (i === 0 || (ranks[list[i - 1].id] ?? 0) >= list[i - 1].maxRank));
+      if (!next) continue;
+      const c = talentCost(next);
+      if (c > budget) continue;
+      budget -= c;
+      ranks[next.id] = (ranks[next.id] ?? 0) + 1;
+      bought = true;
+    }
   }
   return ranks;
 }
@@ -213,7 +227,7 @@ export function simulate(S: number, policy: Policy, difficulty: Difficulty = "NO
   const s = createBattle({
     stage,
     deck: typicalDeck(S),
-    talents: typicalTalents(S),
+    talents: typicalTalents(S, difficulty),
     branches: typicalBranches(S),
     features: { lordMove: true, lordSkill: true, earlyCall: true, rally: true, trapDelay: true, rebuild: true },
     seed,

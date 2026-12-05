@@ -356,17 +356,24 @@ export const LORD_BARKS: Record<LordId, { pick: string; skill: string[]; down: s
 export interface LordSkin {
   id: string;
   name: string;
-  /** CSS · Canvas filter */
+  /** CSS filter (UI 미리보기) */
   filter: string;
+  /** 전투 캔버스 색조 */
+  recolor: string;
   price: number;
 }
 
 export const LORD_SKINS: LordSkin[] = [
-  { id: "frost", name: "서리", filter: "hue-rotate(180deg) saturate(1.1)", price: 1200 },
-  { id: "abyss", name: "심연", filter: "hue-rotate(250deg) saturate(1.3) brightness(0.85)", price: 1800 },
-  { id: "gold", name: "황금", filter: "sepia(0.8) saturate(2.2) brightness(1.1)", price: 2500 },
+  { id: "frost", name: "서리", filter: "hue-rotate(180deg) saturate(1.1)", recolor: "#7dd3fc", price: 1200 },
+  { id: "abyss", name: "심연", filter: "hue-rotate(250deg) saturate(1.3) brightness(0.85)", recolor: "#8b5cf6", price: 1800 },
+  { id: "gold", name: "황금", filter: "sepia(0.8) saturate(2.2) brightness(1.1)", recolor: "#fbbf24", price: 2500 },
 ];
 
 export function skinFilter(skinId: string | undefined): string | undefined {
   return LORD_SKINS.find((k) => k.id === skinId)?.filter;
+}
+
+/** 전투 캔버스용 군주 외형 색조 (ctx.filter 대신 — Safari 호환) */
+export function skinRecolor(skinId: string | undefined): string | undefined {
+  return LORD_SKINS.find((k) => k.id === skinId)?.recolor;
 }

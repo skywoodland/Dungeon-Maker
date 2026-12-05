@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUp, Download, Play, RotateCcw, Share, SquarePlus, Swords } from "lucide-react";
+import { ArrowUp, Download, Play, RotateCcw, Share, SquarePlus, Swords, Trophy } from "lucide-react";
 import { useState, useSyncExternalStore } from "react";
 
 import {
@@ -14,6 +14,7 @@ import {
   subscribeInstall,
 } from "@/engine/pwa";
 
+import { fameOf, fameTitle } from "@/data/trophies";
 import { useGameStore } from "@/store/useGameStore";
 
 import { Dialog, GameButton, OverlayButtons } from "../ui/GameUI";
@@ -105,6 +106,8 @@ export function TitleScene() {
   const hasSave = useGameStore((s) => s.hasProgress());
   const changeScene = useGameStore((s) => s.changeScene);
   const resetSave = useGameStore((s) => s.resetSave);
+  const trophies = useGameStore((s) => s.trophies);
+  const fame = fameOf(trophies);
   const [confirming, setConfirming] = useState(false);
   const cancelNewGame = () => setConfirming(false);
   const confirmNewGame = () => {
@@ -119,7 +122,7 @@ export function TitleScene() {
 
   return (
     <div className="absolute inset-0 flex flex-col items-center">
-      <TitleArt />
+      <TitleArt trophies={trophies} />
       <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[46%] bg-gradient-to-t from-black/70 via-black/30 to-transparent" />
 
       <div className="relative flex w-full items-center justify-between p-3">
@@ -132,6 +135,11 @@ export function TitleScene() {
       <div className="relative -mt-4">
         <GameLogo />
       </div>
+      {fame > 0 ? (
+        <p className="absolute bottom-2 left-3 flex items-center gap-1 rounded-full border border-amber-600/50 bg-black/55 px-2.5 py-0.5 text-[10.5px] font-bold text-amber-200">
+          <Trophy className="size-3" /> {fameTitle(fame).title} · 명성 {fame}
+        </p>
+      ) : null}
 
       <div className="relative mt-auto mb-[34px] flex w-[248px] flex-col gap-2.5">
         {hasSave ? (

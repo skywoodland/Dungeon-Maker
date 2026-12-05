@@ -27,7 +27,7 @@ export type Polygon = Vec2[];
 export type Scene = "LOADING" | "TITLE" | "WORLD" | "LEGION" | "TALENT" | "BATTLE";
 
 /** 씬을 이탈하지 않는 오버레이 모달 */
-export type OverlayModal = "CODEX" | "SETTINGS" | "MISSIONS";
+export type OverlayModal = "CODEX" | "SETTINGS" | "MISSIONS" | "TREASURY";
 
 export type BattleSpeed = 1 | 1.5 | 2 | 3 | 4;
 export const BATTLE_SPEEDS: readonly BattleSpeed[] = [1, 1.5, 2, 3, 4];
@@ -551,6 +551,7 @@ export interface TalentDef {
   /** 랭크당 효과 문구 */
   desc: string;
   maxRank: number;
+  /** (예전) 골드 비용 — 저장 v2 이전 특성 환불 계산에만 쓴다 */
   cost: number;
   /** 랭크당 수치 */
   value: number;
@@ -619,4 +620,10 @@ export interface SaveData {
   ownedSkins: string[];
   /** 고른 외형 */
   lordSkin: Partial<Record<LordId, string>>;
+  /** 산 외형 (cosmetics.ts id) */
+  cosmetics: string[];
+  /** 장착 외형 — 칸("core" · "death" · "m:<id>" · "t:<id>") → 외형 id */
+  equipped: Partial<Record<string, string>>;
+  /** 진열한 전리품 (적 id) */
+  trophies: string[];
 }

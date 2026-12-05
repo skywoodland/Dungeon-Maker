@@ -23,6 +23,7 @@ import {
 import type { CardRef, Vec2 } from "@/types/game";
 
 import { drawSprite, drawSpriteLit } from "../stage/sprites";
+import { DEFAULT_CORE, type CosmeticLoadout, type DeathStyle } from "@/data/cosmetics";
 import { VIEW_H, VIEW_W, worldToScreen, type Camera } from "./camera";
 import { THEMES, getTerrain } from "./terrain";
 
@@ -140,8 +141,10 @@ export interface RenderUi {
   selectedSkull: string | null;
   flashSubCore: string | null;
   screenFx: boolean;
-  /** 군주 외형 필터 (v5, 색만) */
-  lordFilter?: string;
+  /** 군주 외형 색조 (색만) */
+  lordRecolor?: string;
+  /** 장착한 외형 (코어 · 처치 연출 · 몬스터/함정 색조) */
+  loadout?: CosmeticLoadout;
 }
 
 function onScreen(cam: Camera, p: Vec2, r: number): boolean {
@@ -264,12 +267,13 @@ export function dais(c: C, x: number, y: number, rx: number, ry: number, glow: s
   c.restore();
 }
 
-function drawCore(c: C, s: BattleState, t: number) {
+function drawCore(c: C, s: BattleState, t: number, ui: RenderUi) {
   const p = s.map.core;
   const k = s.lives / s.maxLives;
   const pulse = 0.5 + Math.sin(t * 2.4) * 0.5;
   const danger = k <= 0.35;
-  const col = danger ? "248,113,113" : "167,139,250";
+  const skin = ui.loadout?.core ?? DEFAULT_CORE;
+  const col = danger ? "248,113,113" : skin.glow;
   // 바닥 빛
   c.save();
   c.globalCompositeOperation = "lighter";
@@ -305,12 +309,12 @@ function drawCore(c: C, s: BattleState, t: number) {
       if (isFront !== front) continue;
       const ox = p.x + Math.cos(a) * 44;
       const oy = p.y - 18 + Math.sin(a) * 12;
-      gem(c, ox, oy, 14, 4.5, danger ? "#fecaca" : "#ede9fe", danger ? "#f87171" : "#a78bfa", danger ? "#7f1d1d" : "#4c1d95", pulse);
+      gem(c, ox, oy, 14, 4.5, danger ? "#fecaca" : skin.hi, danger ? "#f87171" : skin.mid, danger ? "#7f1d1d" : skin.lo, pulse);
     }
   };
   orbit(false);
   const bob = Math.sin(t * 2) * 3;
-  gem(c, p.x, p.y - 26 + bob, 74, 26, danger ? "#fee2e2" : "#f3e8ff", danger ? "#ef4444" : "#a78bfa", danger ? "#7f1d1d" : "#5b21b6", pulse);
+  gem(c, p.x, p.y - 26 + bob, 74, 26, danger ? "#fee2e2" : skin.hi, danger ? "#ef4444" : skin.mid, danger ? "#7f1d1d" : skin.lo, pulse);
   orbit(true);
   // 반짝임
   c.save();
@@ -380,7 +384,7 @@ function drawSubCores(c: C, s: BattleState, t: number, ui: RenderUi) {
   }
 }
 
-function drawTrap(c: C, s: BattleState, tr: Trap, t: number, zoom: number, selected: boolean) {
+function drawTrap(c: C, s: BattleState, tr: Trap, t: number, zoom: number, selected: boolean, ui: RenderUi) {
   if (tr.bodyUid !== undefined) {
     // 압착 벽: 길 위 타격 지점 표시
     if (tr.strike) {
@@ -410,7 +414,7 @@ function drawTrap(c: C, s: BattleState, tr: Trap, t: number, zoom: number, selec
   c.save();
   c.translate(tr.pos.x, tr.pos.y);
   c.globalAlpha = armed ? 1 : 0.45;
-  drawSpriteLit(c, tr.defId, tr.size * (1 + (tr.tier - 1) * 0.12), { t, hidden: !armed });
+  drawSpriteLit(c, tr.defId, tr.size * (1 + (tr.tier - 1) * 0.12), { t, hidden: !armed }, 0, undefined, ui.loadout?.recolor[tr.defId]);
   c.restore();
   if (tr.state === "FUSE") ring(c, tr.pos, pw.aoe, "#fbbf24", "rgba(251,191,36,0.15)", 2, [5, 5]);
   if (tr.state === "REARM" && pw.period > 0) {
@@ -507,11 +511,9 @@ function drawUnit(c: C, s: BattleState, u: Unit, t: number, zoom: number, ui: Re
       const tg = u.target >= 0 ? unitById(s, u.target) : undefined;
       aim = tg ? Math.atan2(tg.pos.y - u.pos.y, tg.pos.x - u.pos.x) : -Math.PI / 2;
     }
-    const skin = u.kind === "LORD" ? ui.lordFilter : undefined;
-    if (skin) c.filter = skin;
+    const recolor = u.side !== "ALLY" ? undefined : u.kind === "LORD" ? ui.lordRecolor : ui.loadout?.recolor[u.defId];
     const flash = s.time - u.hurtT < 0.12 ? 0.55 * (1 - (s.time - u.hurtT) / 0.12) : 0;
-    drawSpriteLit(c, u.sprite, r, { t: t + u.uid * 0.37, flip: u.kind !== "TURRET" && u.facing < 0, aim, baseRotation: 0 }, flash);
-    if (skin) c.filter = "none";
+    drawSpriteLit(c, u.sprite, r, { t: t + u.uid * 0.37, flip: u.kind !== "TURRET" && u.facing < 0, aim, baseRotation: 0 }, flash, undefined, recolor);
   }
   c.restore();
 
@@ -599,7 +601,97 @@ function drawZones(c: C, s: BattleState, t: number) {
   }
 }
 
-function drawFx(c: C, s: BattleState, f: Fx) {
+/** 처치 연출 외형 (외형 상점) — 능력치 없음, 그림만 */
+export function deathStyle(c: C, core: Vec2, f: Pick<Fx, "pos" | "r">, k: number, style: DeathStyle) {
+  const { x, y } = f.pos;
+  const fade = 1 - k;
+  const seed = (f.pos.x * 13.1 + f.pos.y * 7.7) % 6.28;
+  if (style === "SOULS") {
+    c.save();
+    c.globalCompositeOperation = "lighter";
+    for (let i = 0; i < 3; i++) {
+      const kk = Math.min(1, k * 1.1 + i * 0.05);
+      const sx = x + (core.x - x) * kk * kk * 0.35 + Math.sin(seed + i * 2 + k * 8) * 8;
+      const sy = y - kk * 46 - i * 6 + (core.y - y) * kk * kk * 0.2;
+      for (let j = 0; j < 4; j++) {
+        const a = fade * (0.55 - j * 0.12);
+        c.fillStyle = `rgba(196,181,253,${a})`;
+        c.beginPath();
+        c.arc(sx - j * 2, sy + j * 5, 5 - j, 0, Math.PI * 2);
+        c.fill();
+      }
+      c.fillStyle = `rgba(255,255,255,${fade * 0.9})`;
+      c.beginPath();
+      c.arc(sx, sy, 1.8, 0, Math.PI * 2);
+      c.fill();
+    }
+    c.restore();
+  } else if (style === "COINS") {
+    for (let i = 0; i < 7; i++) {
+      const a = seed + (i / 7) * Math.PI * 2;
+      const vx = Math.cos(a) * 34;
+      const vy = -46 - (i % 3) * 10;
+      const tt = k * 0.9;
+      const cx = x + vx * tt;
+      const cy = y + vy * tt + 120 * tt * tt;
+      const spin = Math.abs(Math.cos(k * 14 + i));
+      c.fillStyle = `rgba(180,83,9,${fade})`;
+      c.beginPath();
+      c.ellipse(cx, cy + 0.6, 3.6 * spin + 0.6, 3.6, 0, 0, Math.PI * 2);
+      c.fill();
+      c.fillStyle = `rgba(252,211,77,${fade})`;
+      c.beginPath();
+      c.ellipse(cx, cy, 3.2 * spin + 0.5, 3.2, 0, 0, Math.PI * 2);
+      c.fill();
+      c.fillStyle = `rgba(255,251,235,${fade})`;
+      c.fillRect(cx - 0.6 * spin, cy - 2, 1.2 * spin + 0.3, 1.4);
+    }
+  } else if (style === "FLAMES") {
+    for (let i = 0; i < 5; i++) {
+      const ox = x + (i - 2) * 6 + Math.sin(seed + i) * 2;
+      const h = (16 + (i % 2) * 8) * (0.4 + k) * fade + 2;
+      const g = c.createLinearGradient(ox, y - h, ox, y + 4);
+      g.addColorStop(0, "rgba(76,29,149,0)");
+      g.addColorStop(0.4, `rgba(124,58,237,${fade * 0.9})`);
+      g.addColorStop(1, `rgba(251,146,60,${fade})`);
+      c.fillStyle = g;
+      c.beginPath();
+      c.moveTo(ox - 4, y + 4);
+      c.quadraticCurveTo(ox - 5, y - h * 0.5, ox + Math.sin(k * 20 + i) * 2, y - h);
+      c.quadraticCurveTo(ox + 5, y - h * 0.5, ox + 4, y + 4);
+      c.closePath();
+      c.fill();
+    }
+    c.fillStyle = `rgba(20,10,30,${fade * 0.5})`;
+    c.beginPath();
+    c.ellipse(x, y + 4, 14, 4, 0, 0, Math.PI * 2);
+    c.fill();
+  } else {
+    ring(c, f.pos, f.r * (0.4 + k), `rgba(224,242,254,${fade})`, `rgba(186,230,253,${fade * 0.15})`, 2);
+    for (let i = 0; i < 7; i++) {
+      const a = seed + (i / 7) * Math.PI * 2;
+      const d = 6 + k * 30;
+      const px = x + Math.cos(a) * d;
+      const py = y + Math.sin(a) * d * 0.7 - k * 6;
+      c.save();
+      c.translate(px, py);
+      c.rotate(a + k * 4);
+      c.fillStyle = `rgba(186,230,253,${fade})`;
+      c.strokeStyle = `rgba(255,255,255,${fade})`;
+      c.lineWidth = 0.8;
+      c.beginPath();
+      c.moveTo(5, 0);
+      c.lineTo(-3, 2.5);
+      c.lineTo(-3, -2.5);
+      c.closePath();
+      c.fill();
+      c.stroke();
+      c.restore();
+    }
+  }
+}
+
+function drawFx(c: C, s: BattleState, f: Fx, ui: RenderUi) {
   const k = Math.max(0, Math.min(1, (s.time - f.t0) / f.dur));
   c.save();
   c.globalAlpha = 1 - k;
@@ -631,6 +723,11 @@ function drawFx(c: C, s: BattleState, f: Fx) {
       ring(c, f.pos, f.r * k, f.color, undefined, 4);
       break;
     case "DEATH":
+      // 적 처치 + 처치 연출 외형 장착
+      if (f.color === "#fef3c7" && ui.loadout?.death) {
+        deathStyle(c, s.map.core, f, k, ui.loadout.death);
+        break;
+      }
       c.fillStyle = f.color;
       for (let i = 0; i < 5; i++) {
         const a = (i / 5) * Math.PI * 2;
@@ -900,9 +997,9 @@ export function drawBattle(c: C, s: BattleState, cam: Camera, ui: RenderUi, pixe
   drawAmbient(c, s, cam, t);
 
   drawZones(c, s, t);
-  drawCore(c, s, t);
+  drawCore(c, s, t, ui);
   drawSubCores(c, s, t, ui);
-  for (const tr of s.traps) if (onScreen(cam, tr.pos, 120)) drawTrap(c, s, tr, t, cam.zoom, ui.selectedUid === tr.uid);
+  for (const tr of s.traps) if (onScreen(cam, tr.pos, 120)) drawTrap(c, s, tr, t, cam.zoom, ui.selectedUid === tr.uid, ui);
 
   drawParties(c, s, cam);
   const list = s.units.filter((u) => onScreen(cam, u.dead ? u.home : u.pos, 60));
@@ -910,7 +1007,7 @@ export function drawBattle(c: C, s: BattleState, cam: Camera, ui: RenderUi, pixe
   for (const u of list) drawUnit(c, s, u, t, cam.zoom, ui);
 
   drawProjectiles(c, s);
-  for (const f of s.effects) if (onScreen(cam, f.pos, f.r + 200)) drawFx(c, s, f);
+  for (const f of s.effects) if (onScreen(cam, f.pos, f.r + 200)) drawFx(c, s, f, ui);
   drawFloats(c, s, cam.zoom);
   drawOverlays(c, s, ui, t);
 

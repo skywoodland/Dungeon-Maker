@@ -504,6 +504,11 @@ export function ResultPanel({
               <Coins className="size-4" /> +{fmt(reward.total + (result.challenge?.met && !result.challenge.already ? result.challenge.gold : 0))}
             </span>
           </div>
+          {reward.newStars > 0 ? (
+            <p className="mt-1 flex items-center justify-center gap-1 rounded bg-amber-950/60 py-0.5 text-[11px] font-bold text-amber-200">
+              <Star className="size-3 fill-amber-300 text-amber-300" /> 새 별 {reward.newStars}개 — 특성 트리에 쓸 수 있어요
+            </p>
+          ) : null}
         </div>
 
         {result.unlocks.length ? (

@@ -94,10 +94,10 @@ export const STAGE_TUNE: Record<number, number> = {
   14: 0.4,
   15: 0.43,
   16: 0.6,
-  17: 1.2,
-  18: 0.6,
-  19: 0.3,
-  20: 0.6,
+  17: 1.0,
+  18: 0.52,
+  19: 0.25,
+  20: 0.5,
 };
 
 function budgetBase(S: number): number {

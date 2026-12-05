@@ -6,7 +6,7 @@
  * 군단 · 특성 트리로 가는 큰 버튼은 하단에 둔다 (상단 웹앱 탭 금지).
  */
 
-import { CalendarCheck, ChevronLeft, Crown, Flame, Heart, Infinity as InfinityIcon, Lock, Shuffle, Skull, Sparkles, Swords, Users } from "lucide-react";
+import { CalendarCheck, ChevronLeft, Crown, Flame, Gem, Heart, Infinity as InfinityIcon, Lock, Shuffle, Skull, Sparkles, Swords, Users } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 
 import { CHAPTER_NAMES, ENEMIES, FIRST_CLEAR_MUL, HEROIC_MUL, REPLAY_MUL, STAR_LIVES, baseGold } from "@/data/balance";
@@ -264,7 +264,7 @@ export function WorldScene() {
       {/* 하단: 군단 · 특성 */}
       <div className="relative flex h-[52px] shrink-0 items-center gap-2 border-t border-amber-900/30 bg-black/60 px-2">
         <GameButton className="h-10 flex-1 text-[13px]" onClick={() => changeScene("LEGION")}>
-          <Users className="size-4" /> 군단 · 해금 · 군주
+          <Users className="size-4" /> 군단 · 해금
         </GameButton>
         <GameButton className="h-10 flex-1 text-[13px]" onClick={() => changeScene("TALENT")}>
           <Crown className="size-4" /> 특성 트리
@@ -275,6 +275,9 @@ export function WorldScene() {
         </GameButton>
         <GameButton className="h-10 flex-1 text-[12.5px]" disabled={!endlessOpen} onClick={() => setModeDlg("ENDLESS")}>
           {endlessOpen ? <InfinityIcon className="size-4" /> : <Lock className="size-3.5" />} 끝없는 심연
+        </GameButton>
+        <GameButton className="h-10 flex-1 text-[12.5px]" onClick={() => openOverlay("TREASURY")}>
+          <Gem className="size-4" /> 보물고
         </GameButton>
       </div>
 

@@ -2,27 +2,27 @@
 
 /**
  * TALENT — 특성 트리 4갈래 (SPEC_V4 §8.3)
- * 군단 · 함정 · 군주(스킬 트리) · 던전. 위에서부터 차례로 연다. 초기화는 무료 · 전액 반환.
+ * 군단 · 함정 · 군주(스킬 트리) · 던전. 위에서부터 차례로 연다. 클리어로 얻은 별로 찍는다. 초기화는 무료 · 별 전부 반환.
  * 노드를 한 번 누르면 설명, 다시 누르면 랭크 업.
  */
 
-import { ChevronLeft, Coins, Lock, RotateCcw, Users } from "lucide-react";
+import { ChevronLeft, Lock, RotateCcw, Star, Users } from "lucide-react";
 import { useState } from "react";
 
 import { LORDS, SKILLS } from "@/data/balance";
-import { TALENTS, TALENT_BRANCHES, TALENT_MAP, talentAvailable, talentCost, talentLockReason, talentSpent, talentTotalText, talentsOf } from "@/data/talents";
+import { TALENTS, TALENT_BRANCHES, TALENT_MAP, starsEarned, talentAvailable, talentCost, talentLockReason, talentSpent, talentTotalText, talentsOf } from "@/data/talents";
 import { playSfx } from "@/engine/sound";
-import { useGameStore } from "@/store/useGameStore";
+import { starsAvailable, useGameStore } from "@/store/useGameStore";
 import type { TalentId } from "@/types/game";
 
-import { CurrencyHud, Dialog, GameButton, IconButton, OverlayButtons, cx, fmt, useToast } from "../ui/GameUI";
+import { CurrencyHud, Dialog, GameButton, IconButton, OverlayButtons, cx, useToast } from "../ui/GameUI";
 import { SceneGuide } from "../ui/GuideCard";
 import { DungeonBackdrop } from "./DungeonBackdrop";
 
 export function TalentScene() {
   const changeScene = useGameStore((s) => s.changeScene);
   const talents = useGameStore((s) => s.talents);
-  const gold = useGameStore((s) => s.gold);
+  const records = useGameStore((s) => s.stageRecords);
   const lord = useGameStore((s) => s.deck.lord);
   const upgradeTalent = useGameStore((s) => s.upgradeTalent);
   const resetTalents = useGameStore((s) => s.resetTalents);
@@ -30,6 +30,8 @@ export function TalentScene() {
   const [confirmReset, setConfirmReset] = useState(false);
   const toast = useToast();
   const spent = talentSpent(talents);
+  const earned = starsEarned(records);
+  const avail = starsAvailable({ stageRecords: records, talents });
 
   const tap = (id: TalentId) => {
     if (focus !== id) {
@@ -40,7 +42,7 @@ export function TalentScene() {
     if (r.ok) {
       playSfx("LEVEL_UP");
       toast.show(`${TALENT_MAP[id].name} 랭크 ${(talents[id] ?? 0) + 1}`);
-    } else if (r.reason === "GOLD") toast.show("골드가 부족해요");
+    } else if (r.reason === "STARS") toast.show("별이 부족해요 — 스테이지를 별 3개로 깨거나 영웅 난이도로 더 모아요");
     else if (r.reason === "LOCKED") toast.show("윗 노드에 1점 이상 찍어야 열려요");
     else if (r.reason === "MAX") toast.show("최대 랭크예요");
   };
@@ -57,7 +59,12 @@ export function TalentScene() {
           <ChevronLeft className="size-5" />
         </IconButton>
         <p className="text-[15px] font-extrabold text-bone">특성 트리</p>
-        <span className="text-[11px] text-ash">사용 {fmt(spent)} G</span>
+        <span className="flex items-center gap-1 rounded-full border border-amber-500/50 bg-black/50 px-2 py-0.5 text-[12px] font-extrabold text-amber-200">
+          <Star className="size-3.5 fill-amber-300 text-amber-300" /> {avail}
+          <span className="text-[10px] font-bold text-ash">
+            / 얻은 별 {earned} · 사용 {spent}
+          </span>
+        </span>
         <div className="ml-auto flex items-center gap-1.5">
           <GameButton className="h-8 px-2.5 text-[11.5px]" onClick={() => changeScene("LEGION")}>
             <Users className="size-3.5" /> 군단
@@ -103,7 +110,8 @@ export function TalentScene() {
                           <span className="font-mono text-[9px] leading-none text-amber-100/80">
                             {r}/{t.maxRank}
                           </span>
-                          <span className="flex gap-px">
+                          {max ? null : <span className="font-mono text-[8.5px] leading-none font-bold text-amber-300">★{talentCost(t)}</span>}
+                          <span className={cx("flex gap-px", max ? "" : "hidden")}>
                             {Array.from({ length: t.maxRank }, (_, k) => (
                               <span key={k} className="size-1.5 rounded-full" style={{ background: k < r ? b.color : "#3f3f46" }} />
                             ))}
@@ -149,7 +157,7 @@ export function TalentScene() {
           <GameButton
             variant="primary"
             className="mt-auto h-10 w-full text-[13px]"
-            disabled={fr >= f.maxRank || !talentAvailable(talents, focus) || gold < talentCost(f, fr)}
+            disabled={fr >= f.maxRank || !talentAvailable(talents, focus) || avail < talentCost(f, fr)}
             onClick={() => {
               setFocus(focus);
               const r = upgradeTalent(focus);
@@ -160,7 +168,7 @@ export function TalentScene() {
               "최대 랭크"
             ) : (
               <>
-                <Coins className="size-4" /> {fmt(talentCost(f, fr))} 랭크 업
+                <Star className="size-4 fill-current" /> 별 {talentCost(f, fr)}개로 랭크 업
               </>
             )}
           </GameButton>
@@ -170,7 +178,7 @@ export function TalentScene() {
       {confirmReset ? (
         <Dialog onClose={() => setConfirmReset(false)}>
           <p className="text-center text-[15px] font-extrabold text-bone">특성을 초기화할까요?</p>
-          <p className="mt-1 text-center text-[12px] text-ash">쓴 골드 {fmt(spent)}을 모두 돌려받아요 (무료).</p>
+          <p className="mt-1 text-center text-[12px] text-ash">쓴 별 {spent}개를 모두 돌려받아요 (무료).</p>
           <div className="mt-4 flex gap-2">
             <GameButton className="h-10 flex-1 text-sm" onClick={() => setConfirmReset(false)}>
               취소
@@ -181,7 +189,7 @@ export function TalentScene() {
               onClick={() => {
                 const g = resetTalents();
                 setConfirmReset(false);
-                toast.show(`${fmt(g)} 골드 반환`);
+                toast.show(`별 ${g}개 반환`);
               }}
             >
               초기화
