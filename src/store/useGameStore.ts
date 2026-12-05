@@ -1,5 +1,5 @@
 /**
- * Dungeon Maker v4 — 전역 게임 스토어 (Zustand)
+ * 모험가 출입금지 (구 Dungeon Maker v4) — 전역 게임 스토어 (Zustand)
  * 기준 문서: docs/SPEC_V4.md §1.2(씬 머신), §2.2(개방), §7(군주), §8(메타 — 골드 하나), §13(저장)
  *
  * - 씬 머신: currentScene + 0.2초 페이드. 상단 탭 / URL 라우팅 없음.

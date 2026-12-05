@@ -148,7 +148,7 @@ export function autoFullscreenOnFirstTouch(): () => void {
 /** 공유: Web Share API → 실패 시 링크 복사. 결과 문구를 돌려준다. */
 export async function shareGame(): Promise<string | null> {
   const url = typeof location !== "undefined" ? location.origin : "https://dungeon-maker-mu.vercel.app";
-  const data = { title: "던전 메이커", text: "모험가를 심층으로 유인해 코어를 지켜라! 던전 메이커", url };
+  const data = { title: "모험가 출입금지", text: "팻말을 무시한 모험가들, 던전 맛 좀 봐라! — 모험가 출입금지", url };
   if (typeof navigator !== "undefined" && navigator.share) {
     try {
       await navigator.share(data);

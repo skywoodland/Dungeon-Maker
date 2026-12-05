@@ -1,5 +1,5 @@
 /**
- * Dungeon Maker v4 — 밸런스 데이터
+ * 모험가 출입금지 (구 Dungeon Maker v4) — 밸런스 데이터
  * 기준 문서: docs/SPEC_V4.md (§5 경제 · §6 몬스터 · §7 군주 · §9 함정 · §10 적)
  */
 
