@@ -8,7 +8,7 @@
  * - 음원: OpenGameArt.org CC0 (출처는 설정 모달 하단 BGM_CREDITS)
  */
 
-import { getAudioContext } from "./sound";
+import { getAudioContext, onAudioReady, onAudioReset } from "./sound";
 
 export type BgmTrack = "LOBBY" | "BATTLE" | "RESULT" | "BARRACKS";
 
@@ -96,24 +96,28 @@ async function apply() {
   playing = { track: want, src, gain };
 }
 
-/** 앱 시작 시 1회 — 첫 입력에서 재생 시작, 탭 숨김 시 일시정지 */
+/**
+ * 앱 시작 시 1회 — 오디오 컨텍스트가 살아날 때마다 원하는 곡을 재생한다.
+ * 깨우기 · 탭 숨김 일시정지는 sound.ts 가 맡는다 (같은 컨텍스트 공유).
+ */
 export function initBgm() {
   if (bound || typeof window === "undefined") return;
   bound = true;
-  const kick = () => {
-    const c = getAudioContext();
-    if (!c) return;
-    if (c.state === "suspended" && !document.hidden) void c.resume().then(apply);
-    else void apply();
-  };
-  window.addEventListener("pointerdown", kick, { passive: true });
-  window.addEventListener("keydown", kick);
-  document.addEventListener("visibilitychange", () => {
-    const c = getAudioContext();
-    if (!c) return;
-    if (document.hidden) void c.suspend();
-    else void c.resume().then(apply);
+  onAudioReady(() => void apply());
+  // 컨텍스트를 새로 만들면 이전 노드 · 디코딩한 버퍼는 못 쓴다
+  onAudioReset(() => {
+    try {
+      playing?.src.stop();
+    } catch {
+      /* 이미 멈춤 */
+    }
+    playing = null;
+    bus = null;
+    buffers.clear();
   });
+  const kick = () => void apply();
+  window.addEventListener("pointerup", kick, { passive: true });
+  window.addEventListener("keydown", kick);
 }
 
 /** 현재 씬에 맞는 곡 요청 (null = 정지) */
