@@ -604,7 +604,12 @@ export interface SaveData {
   /** cardKey → 해금한 Ⅳ 갈래 */
   branches: Record<string, Branch[]>;
   talents: TalentRanks;
+  /** 지금 쓰는 덱 (= decks[deckSlot] 의 사본 — 전투 · 특성 화면은 이것만 읽는다) */
   deck: Deck;
+  /** 덱 프리셋 1 · 2 · 3 */
+  decks: Deck[];
+  /** 고른 프리셋 (0 · 1 · 2) */
+  deckSlot: number;
   stageRecords: Partial<Record<StageKey, StageRecord>>;
   seenStoryCards: StageKey[];
   seenGuides: string[];

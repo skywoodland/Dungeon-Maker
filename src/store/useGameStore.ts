@@ -186,6 +186,10 @@ interface GameState extends SaveFields {
   /** 전리품 전당 진열 */
   buyTrophy: (id: string) => BuyResult;
   toggleDeckCard: (card: CardRef) => "ADDED" | "REMOVED" | "FULL" | "LAST";
+  /** 덱 카드 순서 바꾸기 — from 자리의 카드를 to 자리로 옮긴다 (사이 카드는 한 칸씩 밀림) */
+  moveDeckCard: (from: number, to: number) => void;
+  /** 덱 프리셋 고르기 (0 · 1 · 2) */
+  selectDeckSlot: (slot: number) => void;
   setLord: (id: LordId) => boolean;
 
   /* 특성 */
@@ -200,6 +204,17 @@ interface GameState extends SaveFields {
 /* 헬퍼                                                                 */
 /* ------------------------------------------------------------------ */
 
+/** 덱 프리셋 개수 */
+export const DECK_SLOTS = 3;
+
+function freshDeck(): Deck {
+  return { cards: INITIAL_DECK.cards.map((c) => ({ ...c })), lord: INITIAL_DECK.lord };
+}
+
+function copyDeck(d: Deck): Deck {
+  return { cards: d.cards.map((c) => ({ ...c })), lord: d.lord };
+}
+
 export function createInitialSave(): SaveFields {
   const now = new Date().toISOString();
   return {
@@ -212,7 +227,9 @@ export function createInitialSave(): SaveFields {
     ownedLords: [...START_LORDS],
     branches: {},
     talents: {},
-    deck: { cards: INITIAL_DECK.cards.map((c) => ({ ...c })), lord: INITIAL_DECK.lord },
+    deck: freshDeck(),
+    decks: Array.from({ length: DECK_SLOTS }, freshDeck),
+    deckSlot: 0,
     stageRecords: {},
     seenStoryCards: [],
     seenGuides: [],
@@ -293,6 +310,12 @@ export function isCardUnlocked(save: Pick<SaveData, "unlockedMonsters" | "unlock
   return c.kind === "MONSTER" ? save.unlockedMonsters.includes(c.id) : save.unlockedTraps.includes(c.id);
 }
 
+/** 지금 덱을 바꾸면서 고른 프리셋에도 같이 저장 */
+function withDeck(s: Pick<SaveData, "decks" | "deckSlot">, deck: Deck): Pick<SaveData, "deck" | "decks"> {
+  const decks = s.decks.map((d, i) => (i === s.deckSlot ? copyDeck(deck) : d));
+  return { deck, decks };
+}
+
 function sanitizeDeck(deck: Partial<Deck> | undefined, save: Pick<SaveData, "unlockedMonsters" | "unlockedTraps" | "ownedLords">): Deck {
   const seen = new Set<string>();
   const cards: CardRef[] = [];
@@ -305,6 +328,18 @@ function sanitizeDeck(deck: Partial<Deck> | undefined, save: Pick<SaveData, "unl
   }
   const lord = deck?.lord && deck.lord in LORDS && save.ownedLords.includes(deck.lord) ? deck.lord : "fenrir";
   return { cards: cards.length ? cards.slice(0, DECK_MAX) : INITIAL_DECK.cards.map((c) => ({ ...c })), lord };
+}
+
+/** 프리셋 3개 정리 — 옛 세이브(프리셋 없음)는 지금 덱을 세 칸에 복사해 시작 */
+function sanitizeDecks(
+  p: { deck?: Partial<Deck>; decks?: unknown; deckSlot?: unknown },
+  save: Pick<SaveData, "unlockedMonsters" | "unlockedTraps" | "ownedLords">,
+): Pick<SaveData, "deck" | "decks" | "deckSlot"> {
+  const legacy = sanitizeDeck(p.deck, save);
+  const raw = Array.isArray(p.decks) ? (p.decks as Partial<Deck>[]) : [];
+  const decks = Array.from({ length: DECK_SLOTS }, (_, i) => (raw[i] && typeof raw[i] === "object" ? sanitizeDeck(raw[i], save) : copyDeck(legacy)));
+  const slot = typeof p.deckSlot === "number" && Number.isInteger(p.deckSlot) && p.deckSlot >= 0 && p.deckSlot < DECK_SLOTS ? p.deckSlot : 0;
+  return { decks, deckSlot: slot, deck: copyDeck(decks[slot]) };
 }
 
 function sanitizeSettings(s: GameSettings): GameSettings {
@@ -407,7 +442,7 @@ export const useGameStore = create<GameState>()(
           if (get().hydrated) return;
           await useGameStore.persist.rehydrate();
           const st = get();
-          set({ deck: sanitizeDeck(st.deck, st), daily: currentDaily(st.daily), hydrated: true });
+          set({ ...sanitizeDecks(st, st), daily: currentDaily(st.daily), hydrated: true });
         },
 
         hasProgress: () => {
@@ -638,24 +673,41 @@ export const useGameStore = create<GameState>()(
 
         toggleDeckCard: (card) => {
           const s = get();
+          const setDeck = (deck: Deck) => set({ ...withDeck(s, deck), ...touch() });
           if (!isCardUnlocked(s, card)) return "FULL";
           const k = cardKey(card);
           const inDeck = s.deck.cards.some((c) => cardKey(c) === k);
           if (inDeck) {
             if (s.deck.cards.length <= 1) return "LAST";
-            set({ deck: { ...s.deck, cards: s.deck.cards.filter((c) => cardKey(c) !== k) }, ...touch() });
+            setDeck({ ...s.deck, cards: s.deck.cards.filter((c) => cardKey(c) !== k) });
             return "REMOVED";
           }
           if (s.deck.cards.length >= DECK_MAX) return "FULL";
-          set({ deck: { ...s.deck, cards: [...s.deck.cards, { ...card }] }, ...touch() });
+          setDeck({ ...s.deck, cards: [...s.deck.cards, { ...card }] });
           return "ADDED";
         },
 
         setLord: (id) => {
           const s = get();
           if (!s.ownedLords.includes(id)) return false;
-          set({ deck: { ...s.deck, lord: id }, ...touch() });
+          set({ ...withDeck(s, { ...s.deck, lord: id }), ...touch() });
           return true;
+        },
+
+        moveDeckCard: (from, to) => {
+          const s = get();
+          const n = s.deck.cards.length;
+          if (from === to || from < 0 || from >= n || to < 0) return;
+          const cards = [...s.deck.cards];
+          const [c] = cards.splice(from, 1);
+          cards.splice(Math.min(to, cards.length), 0, c);
+          set({ ...withDeck(s, { ...s.deck, cards }), ...touch() });
+        },
+
+        selectDeckSlot: (slot) => {
+          const s = get();
+          if (slot === s.deckSlot || slot < 0 || slot >= DECK_SLOTS) return;
+          set({ deckSlot: slot, deck: copyDeck(s.decks[slot]), ...touch() });
         },
 
         /* ---------------- 특성 ---------------- */
@@ -726,7 +778,7 @@ export const useGameStore = create<GameState>()(
           ...save,
           branches: obj(p.branches, {}),
           talents: sanitizeTalents(obj(p.talents, {}), obj(p.stageRecords, {})),
-          deck: sanitizeDeck(p.deck, save),
+          ...sanitizeDecks(p, save),
           stageRecords: obj(p.stageRecords, {}),
           settings: sanitizeSettings({ ...base.settings, ...obj(p.settings, {}) }),
           seenStoryCards: arr<StageKey>(p.seenStoryCards, (x) => typeof x === "string"),
