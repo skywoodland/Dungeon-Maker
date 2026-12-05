@@ -38,7 +38,7 @@ import {
 } from "../src/engine/battle";
 import type { Branch, CardRef, Deck, Difficulty, LordId, MonsterId, TalentRanks, TrapId, Vec2 } from "../src/types/game";
 
-type Policy = "CALM" | "GREEDY";
+export type Policy = "CALM" | "GREEDY";
 
 /* ---------------------------- 진행도 가정 ---------------------------- */
 
@@ -222,7 +222,15 @@ function tierOf(s: BattleState, uid: number): number {
   return t ? t.tier : 9;
 }
 
-export function simulate(S: number, policy: Policy, difficulty: Difficulty = "NORMAL", dt = 1 / 20, onEvents?: (s: BattleState, ev: ReturnType<typeof drainEvents>) => void, seed = 777 + S) {
+export function simulate(
+  S: number,
+  policy: Policy,
+  difficulty: Difficulty = "NORMAL",
+  dt = 1 / 20,
+  onEvents?: (s: BattleState, ev: ReturnType<typeof drainEvents>) => void,
+  seed = 777 + S,
+  onStep?: (s: BattleState) => void,
+) {
   const stage = getStage(difficulty, S);
   const s = createBattle({
     stage,
@@ -237,6 +245,7 @@ export function simulate(S: number, policy: Policy, difficulty: Difficulty = "NO
   let acc = 0;
   while (!s.outcome && s.time < 60 * 40) {
     stepBattle(s, dt);
+    onStep?.(s);
     const ev = drainEvents(s);
     if (onEvents && ev.length) onEvents(s, ev);
     acc += dt;

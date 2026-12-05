@@ -167,6 +167,8 @@ export interface Unit {
   evasion: number;
   /** 밀쳐진 시각 — 가시 바닥 연계 (v5) */
   knockedAt: number;
+  /** 아직 밀려날 남은 경로 거리 — 넉백을 한 프레임 순간이동 대신 짧게 미끄러뜨린다 */
+  knockLeft: number;
   /** 맵 기믹 공속 배율 (광산 마력 수정) */
   gimmickAspd: number;
   bossCds: number[];
@@ -420,10 +422,28 @@ export function routePoint(r: ResolvedRoute, dist: number): { pos: Vec2; dir: Ve
   return { pos: { x: a.x + dx * t, y: a.y + dy * t }, dir: { x: dx / l, y: dy / l } };
 }
 
+/**
+ * 경로 중심선에서 옆으로 lane 만큼 떨어진 위치.
+ * 옆 방향은 지금 선분이 아니라 앞뒤 구간(±창)의 평균 방향으로 잡는다 — 꺾이는 꼭짓점에서
+ * 선분 방향이 갑자기 바뀌어 옆줄의 적이 길 바깥쪽으로 순간이동하던 문제를 없앤다.
+ * 창 크기는 옆으로 벌어진 거리보다 커야 안쪽 코너에서 뒤로 밀리지 않는다.
+ */
 function lanePos(r: ResolvedRoute, dist: number, lane: number): Vec2 {
   const { pos, dir } = routePoint(r, dist);
-  return { x: pos.x - dir.y * lane, y: pos.y + dir.x * lane };
+  if (lane === 0) return pos;
+  const w = LANE_TURN_WINDOW + Math.abs(lane);
+  const a = routePoint(r, dist - w).pos;
+  const b = routePoint(r, dist + w).pos;
+  const l = Math.hypot(b.x - a.x, b.y - a.y);
+  const n = l > 1e-6 ? { x: (b.x - a.x) / l, y: (b.y - a.y) / l } : dir;
+  return { x: pos.x - n.y * lane, y: pos.y + n.x * lane };
 }
+
+/** 넉백으로 밀려나는 속도 (경로 거리/초) — 70은 0.1초, 140은 0.2초에 밀린다 */
+const KNOCK_SPEED = 700;
+
+/** lanePos 의 방향 평균 창 (경로 거리) */
+const LANE_TURN_WINDOW = 40;
 
 /** 점에서 가장 가까운 경로 거리 */
 function nearestDistOnRoute(r: ResolvedRoute, p: Vec2): number {
@@ -513,6 +533,7 @@ function blankUnit(s: BattleState, side: Side, kind: UnitKind, defId: string, na
     lives: 1,
     evasion: 0,
     knockedAt: -99,
+    knockLeft: 0,
     gimmickAspd: 1,
     bossCds: [],
     bossFlags: {},
@@ -1220,7 +1241,8 @@ export function nextWaveIn(s: BattleState): number | null {
 function spawnEnemy(s: BattleState, id: EnemyId, routeIdx: number, dist = 0, hpRatio = 1): Unit {
   const def = ENEMIES[id];
   const r = s.map.routes[routeIdx];
-  const lane = def.cls === "BOSS" ? 0 : (s.rnd() - 0.5) * 2 * 30;
+  // 옆줄 — 비행 적은 1.6배 넓게 퍼진다 (모든 위치 계산이 같은 값을 쓰도록 여기서 한 번만 정한다)
+  const lane = def.cls === "BOSS" ? 0 : (s.rnd() - 0.5) * 2 * 30 * (def.flying ? 1.6 : 1);
   const u = blankUnit(s, "ENEMY", "ENEMY", id, def.name, lanePos(r, dist, lane));
   const isBoss = def.cls === "BOSS";
   const hpMul = isBoss ? s.stage.factor * (STAGE_HP_TUNE[s.stage.index] ?? 1) * (s.stage.difficulty === "HEROIC" ? 1.5 : 1) : s.stage.enemyHpMul;
@@ -2167,6 +2189,19 @@ function updateEnemy(s: BattleState, u: Unit, dt: number) {
   const def = ENEMIES[u.defId as EnemyId];
   const r = s.map.routes[u.route];
 
+  // 넉백 미끄러짐 — 기절 중에도 밀려난다
+  if (u.knockLeft > 0) {
+    const step = Math.min(u.knockLeft, KNOCK_SPEED * dt);
+    u.knockLeft -= step;
+    u.dist = Math.max(0, u.dist - step);
+    if (u.dist <= 0) u.knockLeft = 0;
+    const target = lanePos(r, u.dist, u.lane);
+    // 길 밖(우회 중)에서 맞았으면 길 쪽으로 끌려가고, 길 위면 길을 따라 밀린다
+    if (distance(u.pos, target) > step + 8) moveToward(u, target, KNOCK_SPEED, dt);
+    else u.pos = target;
+    return;
+  }
+
   // 지원 능력 (기절 중에도 쿨은 흐르지 않음)
   if (!isDisabled(u)) {
     if (def.heal) {
@@ -2226,8 +2261,13 @@ function updateEnemy(s: BattleState, u: Unit, dt: number) {
 
   const speed = u.move * slowFactor(u) * (s.stage.rules?.enemyMoveMul ?? 1);
 
-  // 공포: 경로 뒤로
+  // 공포: 경로 뒤로 — 우회 중(길 밖)이면 먼저 길로 걸어 돌아온다 (예전: 길로 순간이동)
   if (hasStatus(u, "FEAR")) {
+    const onPath = lanePos(r, u.dist, u.lane);
+    if (!u.flying && distance(u.pos, onPath) > 4) {
+      moveToward(u, onPath, speed * 0.7, dt);
+      return;
+    }
     u.dist = Math.max(0, u.dist - speed * 0.7 * dt);
     u.pos = lanePos(r, u.dist, u.lane);
     return;
@@ -2377,12 +2417,8 @@ function updateEnemy(s: BattleState, u: Unit, dt: number) {
   // 행군 — 아군 저지형과 닿으면 막힌다
   u.state = "MARCH";
   u.dist += speed * dt;
-  if (u.flying) {
-    u.pos = lanePos(r, u.dist, u.lane * 1.6);
-  } else {
-    u.pos = lanePos(r, u.dist, u.lane);
-    catchByBlocker(s, u);
-  }
+  u.pos = lanePos(r, u.dist, u.lane);
+  if (!u.flying) catchByBlocker(s, u);
   const { dir } = routePoint(r, u.dist);
   if (Math.abs(dir.x) > 0.2) u.facing = dir.x < 0 ? -1 : 1;
 
@@ -2610,9 +2646,9 @@ function updateTraps(s: BattleState, dt: number) {
         if (!e.isBoss && t.mods.knockback) {
           e.knockedAt = s.time;
           releaseBlock(s, e);
-          e.dist = Math.max(0, e.dist - t.mods.knockback);
+          // 위치는 updateEnemy 가 KNOCK_SPEED 로 미끄러뜨린다 (예전: 한 프레임에 70~140 순간이동)
+          e.knockLeft = Math.max(e.knockLeft, t.mods.knockback);
           if (e.state === "SIEGE") e.state = "MARCH";
-          e.pos = lanePos(s.map.routes[e.route], e.dist, e.lane);
         }
         if (t.mods.stun) applyStatus(s, e, "STUN", 0, t.mods.stun);
       }
