@@ -12,7 +12,7 @@
  * - 준비 시간 40초로 시작 (DEPLOY 화면 없음). 결과는 전투 화면 위 오버레이.
  */
 
-import { CircleHelp, Gauge, Heart, Lock, Maximize2, Minus, Pause, Plus, Shield, Skull, Star, Swords, Target } from "lucide-react";
+import { ChartNoAxesColumn, CircleHelp, Gauge, Heart, Lock, Maximize2, Minus, Pause, Plus, Shield, Skull, Star, Swords, Target } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type WheelEvent as ReactWheelEvent } from "react";
 
 import { ENEMIES, FEATURE_TEXT, LORDS, SKILLS, SKILL_AIM_SLOWMO, LORD_TIER_STAT, STAGE_COUNT, STAR_LIVES, TRAPS } from "@/data/balance";
@@ -76,7 +76,7 @@ import { GuideCard, skipAllGuides } from "../ui/GuideCard";
 import { cx, useToast } from "../ui/GameUI";
 import { SpriteToken } from "../ui/SpriteToken";
 import { VIEW_H, VIEW_W, clampCamera, clampZoom, fitZoom, screenToWorld, worldToScreen, zoomAt, type Camera } from "./camera";
-import { InfoBar, LordPanel, PauseMenu, ResultPanel, RingButton, TIER_NAME, WavePreview, branchLabel, cardSprite, ringSlot } from "./parts";
+import { DamageMeter, InfoBar, LordPanel, PauseMenu, ResultPanel, RingButton, TIER_NAME, WavePreview, branchLabel, cardSprite, ringSlot } from "./parts";
 import { drawBattle, drawMinimap, minimapToWorld, skullMarkers, type RenderUi } from "./render";
 
 /* ------------------------------------------------------------------ */
@@ -208,6 +208,8 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
   /** 눌러 본 적 (정보 바) */
   const [enemyUid, setEnemyUid] = useState<number | null>(null);
   const [legend, setLegend] = useState(false);
+  const meter = useGameStore((st) => st.settings.damageMeter);
+  const toggleMeter = (v: boolean) => updateSettings({ damageMeter: v });
   /** 마지막 누수 시각 (전투 시간) — 생명 배지 깜빡임 */
   const leakT = useRef(-99);
   const [banner, setBanner] = useState<Banner | null>(null);
@@ -463,7 +465,13 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
       last = now;
       const s = sRef.current;
       if (!haltedRef.current) {
-        acc += dt * speedRef.current * (aimRef.current !== null ? SKILL_AIM_SLOWMO : 1);
+        // 히트스톱: 보스 · 영웅 처치 순간 잠깐 거의 멈춤 (화면 효과 끄면 생략)
+        let stop = 1;
+        if (s.hitStop > 0) {
+          s.hitStop = Math.max(0, s.hitStop - dt);
+          if (uiRef.current.screenFx) stop = 0.08;
+        }
+        acc += dt * speedRef.current * stop * (aimRef.current !== null ? SKILL_AIM_SLOWMO : 1);
         let n = 0;
         while (acc >= FIXED_DT && n < 40) {
           stepBattle(s, FIXED_DT);
@@ -1062,7 +1070,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
   if (ring && !s.outcome) {
     if (ring.kind === "BUILD") {
       const sp = worldToScreen(cam, ring.world);
-      const c = { x: Math.max(70, Math.min(VIEW_W - 70, sp.x)), y: Math.max(96, Math.min(VIEW_H - 92, sp.y)) };
+      const c = { x: Math.max(70, Math.min(VIEW_W - 70, sp.x)), y: Math.max(110, Math.min(VIEW_H - 92, sp.y)) };
       ringNode = (
         <div className="pointer-events-none absolute inset-0 z-20">
           <div className="pointer-events-auto absolute" style={{ left: c.x, top: c.y }}>
@@ -1105,7 +1113,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
       if (!sel) ringNode = null;
       else {
         const sp = worldToScreen(cam, sel.pos);
-        const c = { x: Math.max(70, Math.min(VIEW_W - 70, sp.x)), y: Math.max(96, Math.min(VIEW_H - 92, sp.y)) };
+        const c = { x: Math.max(70, Math.min(VIEW_W - 70, sp.x)), y: Math.max(110, Math.min(VIEW_H - 92, sp.y)) };
         const def = cardDef(sel.card);
         const buttons: ReactNode[] = [];
         if (sel.tier < 3) {
@@ -1317,6 +1325,14 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
         <div className="pointer-events-auto flex items-center gap-1">
           <button
             type="button"
+            aria-label="딜 미터"
+            onClick={() => toggleMeter(!meter)}
+            className={cx("flex size-7 items-center justify-center rounded-md border bg-black/70", meter ? "border-amber-400/80 text-amber-200" : "border-stone-500/60 text-bone")}
+          >
+            <ChartNoAxesColumn className="size-4" />
+          </button>
+          <button
+            type="button"
             onClick={() => updateSettings({ battleSpeed: BATTLE_SPEEDS[(BATTLE_SPEEDS.indexOf(speed) + 1) % BATTLE_SPEEDS.length] })}
             className="h-7 min-w-[40px] rounded-md border border-stone-500/60 bg-black/70 px-1.5 font-mono text-[12px] font-black text-amber-100"
           >
@@ -1327,6 +1343,8 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
           </button>
         </div>
       </div>
+
+      {meter && !result ? <DamageMeter rows={topDamage(s.stats.damageBy, LORDS[s.lordId]?.name ?? "", 5)} total={Object.values(s.stats.damageBy).reduce((x, y) => x + y, 0)} onClose={() => toggleMeter(false)} /> : null}
 
       {tutorialStep && !guide && !story ? (
         <div className="pointer-events-none absolute top-[42px] left-1/2 z-10 -translate-x-1/2 animate-pulse rounded-lg border border-amber-400/70 bg-black/85 px-3 py-1 text-[12px] font-extrabold whitespace-nowrap text-amber-100">{tutorialStep}</div>

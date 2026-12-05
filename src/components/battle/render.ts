@@ -499,6 +499,15 @@ function drawUnit(c: C, s: BattleState, u: Unit, t: number, zoom: number, ui: Re
   // 공격 · 피격 반동
   const atkK = s.time - u.attackT < 0.15 ? 1 - (s.time - u.attackT) / 0.15 : 0;
   if (atkK) c.translate(u.facing * atkK * 3, 0);
+  const hurtAge = s.time - u.hurtT;
+  if (hurtAge < 0.14 && hurtAge >= 0 && sx >= 2.2) {
+    const hk = 1 - hurtAge / 0.14;
+    // 맞은 쪽 반대로 살짝 밀리고 납작해졌다 복원 (발 기준)
+    c.translate(u.hurtDir * hk * (u.isBoss ? 1.5 : 3), 0);
+    c.translate(0, u.size * 0.5);
+    c.scale(1 + 0.14 * hk, 1 - 0.12 * hk);
+    c.translate(0, -u.size * 0.5);
+  }
   if (u.kind === "SUMMON" && u.side === "ALLY") c.globalAlpha = 0.85;
   if (sx < 2.2) {
     c.fillStyle = u.side === "ALLY" ? "#a78bfa" : u.isBoss ? "#ef4444" : "#fbbf24";
@@ -512,7 +521,7 @@ function drawUnit(c: C, s: BattleState, u: Unit, t: number, zoom: number, ui: Re
       aim = tg ? Math.atan2(tg.pos.y - u.pos.y, tg.pos.x - u.pos.x) : -Math.PI / 2;
     }
     const recolor = u.side !== "ALLY" ? undefined : u.kind === "LORD" ? ui.lordRecolor : ui.loadout?.recolor[u.defId];
-    const flash = s.time - u.hurtT < 0.12 ? 0.55 * (1 - (s.time - u.hurtT) / 0.12) : 0;
+    const flash = hurtAge >= 0 && hurtAge < 0.12 ? (u.side === "ENEMY" ? 0.8 : 0.55) * (1 - hurtAge / 0.12) : 0;
     drawSpriteLit(c, u.sprite, r, { t: t + u.uid * 0.37, flip: u.kind !== "TURRET" && u.facing < 0, aim, baseRotation: 0 }, flash, undefined, recolor);
   }
   c.restore();
@@ -691,14 +700,53 @@ export function deathStyle(c: C, core: Vec2, f: Pick<Fx, "pos" | "r">, k: number
   }
 }
 
+/** 처치된 적: 하얗게 번쩍 → 넘어지며 가라앉고 사라짐 */
+function drawCorpse(c: C, f: Fx, k: number) {
+  if (!f.sprite || !f.spriteR) return;
+  const side = f.flip ? -1 : 1;
+  c.save();
+  c.globalAlpha = k < 0.55 ? 1 : Math.max(0, 1 - (k - 0.55) / 0.45);
+  const fall = Math.min(1, k / 0.45);
+  const fe = 1 - (1 - fall) ** 3;
+  const lift = (f.lift ?? 0) * (1 - fe);
+  c.translate(f.pos.x - side * fe * 4, f.pos.y - lift + f.spriteR * 0.35 + k * 4);
+  c.rotate(-side * fe * 1.35);
+  c.translate(0, -f.spriteR * 0.35);
+  c.scale(1, 1 - 0.15 * k);
+  drawSpriteLit(c, f.sprite as Parameters<typeof drawSpriteLit>[1], f.spriteR, { t: 0, flip: f.flip, baseRotation: 0 }, Math.max(0, 0.9 - k * 2.2));
+  c.restore();
+}
+
 function drawFx(c: C, s: BattleState, f: Fx, ui: RenderUi) {
   const k = Math.max(0, Math.min(1, (s.time - f.t0) / f.dur));
   c.save();
   c.globalAlpha = 1 - k;
   switch (f.kind) {
-    case "HIT":
-      ring(c, f.pos, 4 + f.r * k, f.color, undefined, 2);
+    case "HIT": {
+      // 타격 스파크: 중심 섬광 + 사방으로 튀는 선
+      const y = f.pos.y - 6 - (f.lift ?? 0);
+      const e = 1 - (1 - k) ** 2;
+      c.globalAlpha = 1 - k * k;
+      c.fillStyle = "#ffffff";
+      c.beginPath();
+      c.arc(f.pos.x, y, (f.r * 0.55) * (1 - k), 0, Math.PI * 2);
+      c.fill();
+      c.strokeStyle = f.color;
+      c.lineCap = "round";
+      c.lineWidth = f.r > 12 ? 2.6 : 1.8;
+      const n = f.r > 12 ? 7 : 5;
+      const a0 = f.angle ?? 0;
+      c.beginPath();
+      for (let i = 0; i < n; i++) {
+        const a = a0 + (i / n) * Math.PI * 2;
+        const r0 = f.r * (0.3 + 0.7 * e);
+        const r1 = r0 + f.r * 0.7 * (1 - k);
+        c.moveTo(f.pos.x + Math.cos(a) * r0, y + Math.sin(a) * r0);
+        c.lineTo(f.pos.x + Math.cos(a) * r1, y + Math.sin(a) * r1);
+      }
+      c.stroke();
       break;
+    }
     case "BOOM":
     case "SLAM":
       ring(c, f.pos, f.r * (0.3 + 0.7 * k), f.color, `${f.color}55`, 3);
@@ -723,17 +771,39 @@ function drawFx(c: C, s: BattleState, f: Fx, ui: RenderUi) {
       ring(c, f.pos, f.r * k, f.color, undefined, 4);
       break;
     case "DEATH":
+      if (f.sprite) drawCorpse(c, f, k);
       // 적 처치 + 처치 연출 외형 장착
       if (f.color === "#fef3c7" && ui.loadout?.death) {
         deathStyle(c, s.map.core, f, k, ui.loadout.death);
         break;
       }
-      c.fillStyle = f.color;
-      for (let i = 0; i < 5; i++) {
-        const a = (i / 5) * Math.PI * 2;
-        c.beginPath();
-        c.arc(f.pos.x + Math.cos(a) * f.r * k, f.pos.y + Math.sin(a) * f.r * k - k * 10, 2.5, 0, Math.PI * 2);
-        c.fill();
+      {
+        // 파편 튐 (포물선) + 영혼 한 줄기
+        const e = 1 - (1 - k) ** 2;
+        const n = f.sprite ? 8 : 5;
+        c.fillStyle = f.color;
+        for (let i = 0; i < n; i++) {
+          const a = (i / n) * Math.PI * 2 + i * 0.7;
+          const d = f.r * (0.6 + (i % 3) * 0.25) * e;
+          const px = f.pos.x + Math.cos(a) * d;
+          const py = f.pos.y - (f.lift ?? 0) - 6 + Math.sin(a) * d * 0.6 - Math.sin(k * Math.PI) * 10 + k * k * 8;
+          const sz = (i % 2 ? 2 : 2.8) * (1 - k * 0.6);
+          c.fillRect(px - sz / 2, py - sz / 2, sz, sz);
+        }
+        if (f.sprite) {
+          c.globalAlpha = Math.max(0, 0.7 * (1 - k)) * Math.min(1, k * 4);
+          c.fillStyle = "#e9d5ff";
+          const gy = f.pos.y - (f.lift ?? 0) - 14 - e * 26;
+          const gx = f.pos.x + Math.sin(k * 9) * 3;
+          c.beginPath();
+          c.ellipse(gx, gy, 3.2, 4.5, 0, 0, Math.PI * 2);
+          c.fill();
+          c.beginPath();
+          c.moveTo(gx - 3, gy + 2);
+          c.quadraticCurveTo(gx, gy + 12, gx + Math.sin(k * 12) * 3, gy + 13);
+          c.quadraticCurveTo(gx + 1, gy + 8, gx + 3, gy + 2);
+          c.fill();
+        }
       }
       break;
     case "ZAP":
@@ -786,6 +856,30 @@ function drawFloats(c: C, s: BattleState, zoom: number) {
   c.textAlign = "center";
   for (const f of s.floats) {
     const age = s.time - f.t0;
+    if (age < 0) continue;
+    if (f.kind) {
+      // 피해 숫자: 크게 튀어나왔다 줄어들며 위로 → 끝에서 흐려짐
+      const life = f.kind === "crit" ? 0.95 : 0.75;
+      if (age > life) continue;
+      const a = age / life;
+      const pop = age < 0.09 ? 1.75 - 0.75 * (age / 0.09) : 1;
+      const rise = (1 - (1 - a) ** 2) * (f.kind === "crit" ? 30 : 22);
+      c.globalAlpha = a < 0.6 ? 1 : Math.max(0, 1 - (a - 0.6) / 0.4);
+      const x = f.pos.x + (f.kind === "crit" && age < 0.2 ? Math.sin(age * 90) * 1.5 * k : 0);
+      const y = f.pos.y - rise;
+      c.save();
+      c.translate(x, y);
+      c.scale(pop, pop);
+      c.font = `900 ${Math.round(11 * f.size * k)}px system-ui`;
+      c.lineWidth = (f.kind === "crit" ? 4 : 3) * k;
+      c.lineJoin = "round";
+      c.strokeStyle = f.kind === "crit" ? "rgba(69,10,10,0.95)" : "rgba(0,0,0,0.85)";
+      c.strokeText(f.text, 0, 0);
+      c.fillStyle = f.kind === "crit" ? "#fde047" : f.color;
+      c.fillText(f.text, 0, 0);
+      c.restore();
+      continue;
+    }
     c.globalAlpha = Math.max(0, 1 - age / 1.1);
     c.font = `900 ${Math.round(11 * f.size * k)}px system-ui`;
     c.lineWidth = 3 * k;

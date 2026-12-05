@@ -615,3 +615,39 @@ function Row({ label, value, icon }: { label: string; value: number; icon?: Reac
 }
 
 
+
+/** 실시간 딜 미터 — 이번 전투에서 적에게 준 피해 상위 */
+export function DamageMeter({ rows, total, onClose }: { rows: DamageRow[]; total: number; onClose: () => void }) {
+  const top = rows[0]?.value || 1;
+  return (
+    <div className="absolute top-[40px] right-2 z-10 w-[168px] rounded-md border border-amber-800/60 bg-black/75 p-1.5 shadow-[0_0_10px_rgb(0_0_0/0.8)]" onPointerDown={(e) => e.stopPropagation()}>
+      <div className="mb-1 flex items-center justify-between">
+        <span className="text-[10px] font-black text-amber-200">딜 미터</span>
+        <span className="font-mono text-[9.5px] text-ash">합계 {fmt(Math.round(total))}</span>
+        <button type="button" aria-label="딜 미터 닫기" onClick={onClose} className="rounded p-0.5 text-stone-400">
+          <X className="size-3" />
+        </button>
+      </div>
+      {rows.length ? (
+        <div className="flex flex-col gap-[3px]">
+          {rows.map((r, i) => (
+            <div key={r.name} className="relative h-[15px] overflow-hidden rounded-sm bg-stone-900/80">
+              <div
+                className={cx("absolute inset-y-0 left-0 transition-[width] duration-300", i === 0 ? "bg-amber-600/70" : r.name.startsWith("군주") ? "bg-yellow-700/60" : "bg-violet-700/60")}
+                style={{ width: `${Math.max(4, (r.value / top) * 100)}%` }}
+              />
+              <span className="absolute inset-0 flex items-center justify-between px-1 text-[9.5px] leading-none font-bold text-bone [text-shadow:0_1px_2px_black]">
+                <span className="truncate">{r.name}</span>
+                <span className="ml-1 shrink-0 font-mono tabular-nums">
+                  {fmt(r.value)} <span className="text-ash">{r.pct}%</span>
+                </span>
+              </span>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="text-[9.5px] text-ash">아직 피해 기록이 없어요</p>
+      )}
+    </div>
+  );
+}

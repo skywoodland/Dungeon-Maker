@@ -141,6 +141,7 @@ export function SettingsModal() {
         </Row>
         <Row icon={<Zap className="size-4" />} label="화면 흔들림 · 번쩍임">
           <Toggle label="화면 흔들림 · 번쩍임" on={settings.screenFx} onChange={(screenFx) => updateSettings({ screenFx })} />
+          <Toggle label="전투 딜 미터" on={settings.damageMeter} onChange={(damageMeter) => updateSettings({ damageMeter })} />
         </Row>
 
         <GuidesRow />

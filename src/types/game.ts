@@ -583,6 +583,8 @@ export interface GameSettings {
   sfxVolume: number;
   vibration: boolean;
   screenFx: boolean;
+  /** 전투 중 실시간 딜 미터 표시 */
+  damageMeter: boolean;
 }
 
 export type DailyMissionId = "CLEAR" | "KILLS" | "SKILLS" | "EARLY_CALLS" | "UPGRADES" | "THREE_STAR";

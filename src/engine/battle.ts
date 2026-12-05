@@ -135,6 +135,8 @@ export interface Unit {
   facing: 1 | -1;
   attackT: number;
   hurtT: number;
+  /** 마지막 피격 방향(-1 왼쪽에서 맞음 → 오른쪽으로 밀림 반대) — 렌더 반동용 */
+  hurtDir: number;
   lastHurt: number;
   hits: number;
   mods: Mods;
@@ -267,6 +269,8 @@ export interface FloatText {
   color: string;
   t0: number;
   size: number;
+  /** 피해 숫자 연출 (팝 · 치명) */
+  kind?: "dmg" | "crit";
 }
 
 export type FxKind = "HIT" | "BOOM" | "ZAP" | "HEAL" | "SUMMON" | "UPGRADE" | "DEATH" | "SLAM" | "LEAP" | "BLINK" | "SHIELD" | "ROAR" | "WAVE" | "CONE" | "LINE";
@@ -281,6 +285,11 @@ export interface Fx {
   color: string;
   points?: Vec2[];
   angle?: number;
+  /** DEATH: 쓰러지는 적 스프라이트 */
+  sprite?: string;
+  spriteR?: number;
+  flip?: boolean;
+  lift?: number;
 }
 
 export type BattleEvent =
@@ -392,6 +401,8 @@ export interface BattleState {
   /** 출처 없는 피해(함정 · 장판 · 상태이상)의 기여 키 */
   dmgTag: string | null;
   shake: number;
+  /** 히트스톱 남은 실제 시간(초) — 렌더 루프 전용, 시뮬레이션 결과에는 영향 없음 */
+  hitStop: number;
   recentDead: { enemy: EnemyId; route: number; dist: number }[];
   heroSeen: Set<string>;
   pendingSkills: { at: number; skill: SkillId; pos: Vec2; slot: number }[];
@@ -506,6 +517,7 @@ function blankUnit(s: BattleState, side: Side, kind: UnitKind, defId: string, na
     facing: 1,
     attackT: -9,
     hurtT: -9,
+    hurtDir: 0,
     lastHurt: -99,
     hits: 0,
     mods: {},
@@ -595,6 +607,7 @@ export function createBattle(cfg: BattleConfig): BattleState {
     stats: { kills: 0, leaks: 0, earlyCalls: 0, skills: 0, upgrades: 0, summons: 0, subcoresLost: 0, manaEarned: 0, lordDeaths: 0, lordKills: 0, damageBy: {}, leaksBy: {}, carts: 0, trapsPlaced: 0, monstersPlaced: 0 },
     dmgTag: null,
     shake: 0,
+    hitStop: 0,
     recentDead: [],
     heroSeen: new Set(),
     pendingSkills: [],
@@ -1308,9 +1321,9 @@ function addFx(s: BattleState, kind: FxKind, pos: Vec2, dur: number, r: number, 
   s.effects.push({ kind, pos: { ...pos }, t0: s.time, dur, r, color, ...extra });
 }
 
-function floatText(s: BattleState, pos: Vec2, text: string, color: string, size = 1) {
+function floatText(s: BattleState, pos: Vec2, text: string, color: string, size = 1, kind?: FloatText["kind"]) {
   if (s.floats.length > 120) s.floats.shift();
-  s.floats.push({ pos: { x: pos.x + (s.rnd() - 0.5) * 10, y: pos.y - 12 }, text, color, t0: s.time, size });
+  s.floats.push({ pos: { x: pos.x + (s.rnd() - 0.5) * 10, y: pos.y - 12 }, text, color, t0: s.time, size, kind });
 }
 
 let lastSound: Partial<Record<SoundCue, number>> = {};
@@ -1457,12 +1470,16 @@ export function dealDamage(s: BattleState, target: Unit, raw: number, nature: Da
     return dmg;
   }
   target.hp -= dmg;
-  target.hurtT = s.time;
+  if (!opts.dot) {
+    target.hurtT = s.time;
+    target.hurtDir = source ? (source.pos.x <= target.pos.x ? 1 : -1) : 0;
+    if (!opts.silent) addFx(s, "HIT", target.pos, opts.crit ? 0.24 : 0.16, opts.crit ? 16 : 10, opts.crit ? "#fde047" : nature === "MAGIC" ? "#c4b5fd" : "#fff7ed", { lift: target.flying ? 14 : 0, angle: (target.uid * 1.7 + s.time * 11) % Math.PI });
+  }
   target.lastHurt = s.time;
   if (source && source.mods.lifesteal && !opts.dot) heal(s, source, dmg * source.mods.lifesteal, false);
   if (!opts.silent && (!opts.dot || dmg >= 4)) {
     const color = opts.dot ? "#fca5a5" : target.side === "ALLY" ? "#f87171" : opts.crit ? "#fb7185" : "#fef3c7";
-    floatText(s, target.pos, opts.crit ? `${Math.round(dmg)}!` : `${Math.round(dmg)}`, color, opts.crit ? 1.35 : opts.dot ? 0.75 : 0.9);
+    floatText(s, target.pos, opts.crit ? `${Math.round(dmg)}!` : `${Math.round(dmg)}`, color, opts.crit ? 1.35 : opts.dot ? 0.75 : 0.9, opts.dot ? undefined : opts.crit ? "crit" : "dmg");
   }
   if (target.hp <= 0) kill(s, target, source);
   return dmg;
@@ -1499,7 +1516,7 @@ function kill(s: BattleState, u: Unit, source: Unit | null) {
   if (u.dead) return;
   u.hp = 0;
   u.dead = true;
-  addFx(s, "DEATH", u.pos, 0.6, u.size * 1.6, u.side === "ENEMY" ? "#fef3c7" : "#a78bfa");
+  addFx(s, "DEATH", u.pos, u.side === "ENEMY" ? 0.7 : 0.6, u.size * 1.6, u.side === "ENEMY" ? "#fef3c7" : "#a78bfa", u.side === "ENEMY" ? { sprite: u.sprite, flip: u.facing < 0, lift: u.flying ? 14 : 0, spriteR: u.size * u.spriteScale * 1.25 } : undefined);
   if (u.side === "ENEMY") {
     releaseBlock(s, u);
     const gain = Math.round(u.bounty * s.stage.factor * s.fx.bounty * (s.stage.rules?.bountyMul ?? 1));
@@ -1519,6 +1536,7 @@ function kill(s: BattleState, u: Unit, source: Unit | null) {
     }
     if (u.isBoss || u.isHero) {
       s.shake = Math.max(s.shake, u.isBoss ? 0.8 : 0.3);
+      s.hitStop = Math.max(s.hitStop, u.isBoss ? 0.28 : 0.12);
       addFx(s, "BOOM", u.pos, 0.9, u.size * 3, "#fde68a");
     }
     if (!u.isBoss && !u.isHero) s.recentDead.push({ enemy: u.defId as EnemyId, route: u.route, dist: u.dist });
@@ -1688,7 +1706,6 @@ function hitTarget(s: BattleState, u: Unit, target: Unit, dmg: number, atk: numb
   } else {
     dealDamage(s, target, dmg, u.nature, u, { crit });
     onHitEffects(s, u, target, u.mods.onHit, atk);
-    addFx(s, "HIT", target.pos, 0.18, 10, "#fff7ed");
   }
   if (u.mods.nthStun && u.hits % u.mods.nthStun.every === 0) applyStatus(s, target, "STUN", atk, u.mods.nthStun.dur);
   if (u.mods.chain && u.range <= 40) chainLightning(s, u, target, dmg * 0.6, u.mods.chain, 90, u.nature, false);
