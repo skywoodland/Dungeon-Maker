@@ -877,7 +877,7 @@ const enemy = (d: Omit<EnemyDef, "flying" | "canHitAir" | "nature" | "aoe" | "sp
   canHitAir: false,
   nature: "PHYSICAL",
   aoe: 0,
-  spriteScale: 1,
+  spriteScale: 1.3, // 렌더 전용 — 모험가가 너무 작아 보여서 1.3배
   ...d,
 });
 
@@ -940,22 +940,22 @@ export const ENEMIES: Record<EnemyId, EnemyDef> = {
   paladin: enemy({
     lordDamageMul: 1.5, id: "paladin", name: "팔라딘", cls: "HERO", hp: 1400, atk: 30, aspd: 0.85, move: 34, range: 0, armor: 0.4, magicResist: 0.3,
     bounty: 40, lives: 3, size: 18, firstStage: 3, auraDR: { ratio: 0.2, radius: 90 }, shield: { every: 8, ratio: 0.2 }, sprite: "paladin",
-    spriteScale: 1.2, description: "영웅. 주변 아군이 받는 피해 -20%, 8초마다 보호막.",
+    spriteScale: 1.45, description: "영웅. 주변 아군이 받는 피해 -20%, 8초마다 보호막.",
   }),
   ranger: enemy({
     lordDamageMul: 1.5, id: "ranger", name: "레인저", cls: "HERO", hp: 900, atk: 30, aspd: 1.25, move: 46, range: 150, armor: 0.1, magicResist: 0.1,
     bounty: 40, lives: 3, size: 16, firstStage: 7, canHitAir: true, preferAir: true, backline: true, multiShot: 2,
-    crit: { chance: 0.25, mul: 1.6 }, sprite: "ranger", spriteScale: 1.2, description: "영웅. 두 명을 동시에 쏘고 치명타를 노린다.",
+    crit: { chance: 0.25, mul: 1.6 }, sprite: "ranger", spriteScale: 1.45, description: "영웅. 두 명을 동시에 쏘고 치명타를 노린다.",
   }),
   archmage: enemy({
     lordDamageMul: 1.5, id: "archmage", name: "대마법사", cls: "HERO", hp: 850, atk: 46, aspd: 0.7, move: 36, range: 130, aoe: 60, armor: 0, magicResist: 0.5,
     bounty: 40, lives: 3, size: 16, firstStage: 11, canHitAir: true, nature: "MAGIC", backline: true, blink: { every: 12, dist: 100 },
-    sprite: "archmage", spriteScale: 1.2, description: "영웅. 큰 광역 마법, 12초마다 저지를 끊고 순간이동.",
+    sprite: "archmage", spriteScale: 1.45, description: "영웅. 큰 광역 마법, 12초마다 저지를 끊고 순간이동.",
   }),
   saint: enemy({
     lordDamageMul: 1.5, id: "saint", name: "성녀", cls: "HERO", hp: 1000, atk: 0, aspd: 0, move: 36, range: 0, armor: 0.2, magicResist: 0.4,
     bounty: 40, lives: 3, size: 16, firstStage: 14, backline: true, heal: { amount: 90, every: 6, radius: 140, cleanse: true },
-    sprite: "saint", spriteScale: 1.2, description: "영웅. 6초마다 광역 회복과 상태이상 정화.",
+    sprite: "saint", spriteScale: 1.45, description: "영웅. 6초마다 광역 회복과 상태이상 정화.",
   }),
   "boss-grom": enemy({
     id: "boss-grom", name: "용병왕 그롬", cls: "BOSS", hp: 9000, atk: 60, aspd: 0.8, move: 30, range: 0, aoe: 50, armor: 0.3, magicResist: 0.1,

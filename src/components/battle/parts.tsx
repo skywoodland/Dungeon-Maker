@@ -8,7 +8,7 @@ import { ArrowDownToLine, ChevronsUp, Coins, Flag, Flame, Footprints, Heart, Hea
 import { useRef, useState, type ReactNode } from "react";
 
 import { ENEMIES, FEATURE_TEXT, LORDS, MONSTERS, SKILLS, TRAPS } from "@/data/balance";
-import { enemyTags, type DamageRow } from "@/data/describe";
+import { enemyTags, topDamage, type DamageRow } from "@/data/describe";
 import { waveSummary } from "@/data/stages";
 import type { StageResult } from "@/store/useGameStore";
 import type { Branch, CardRef, StageDef, Tier, WaveDef } from "@/types/game";
@@ -448,6 +448,7 @@ export function ResultPanel({
   stage,
   report,
   damage,
+  bestCombo,
   tip,
   starRule,
   hasNext,
@@ -460,6 +461,7 @@ export function ResultPanel({
   stage: StageDef;
   report?: string;
   damage?: DamageRow[];
+  bestCombo?: number;
   tip?: string | null;
   starRule?: [number, number];
   hasNext: boolean;
@@ -547,15 +549,26 @@ export function ResultPanel({
                   </p>
                 ) : null}
                 {damage && damage.length ? (
-                  <div className="rounded-lg bg-black/35 px-2 py-1 text-[10px]">
-                    <p className="mb-0.5 font-bold text-ash">피해 기여</p>
-                    {damage.map((d, i) => (
-                      <p key={d.name} className="flex items-center gap-1.5">
-                        <span className="w-2 font-black text-amber-300">{i + 1}</span>
-                        <span className="min-w-0 flex-1 truncate font-bold text-parchment">{d.name}</span>
-                        <span className="font-mono text-amber-200">{d.pct}%</span>
-                      </p>
-                    ))}
+                  <div className="rounded-lg bg-black/35 px-2 py-1.5 text-[10px]">
+                    <p className="mb-1 flex items-center justify-between font-bold text-ash">
+                      <span>피해 기여</span>
+                      {bestCombo && bestCombo >= 3 ? <span className="text-amber-200">최고 {bestCombo} 연속 처치</span> : null}
+                    </p>
+                    <div className="flex flex-col gap-[3px]">
+                      {damage.map((d, i) => (
+                        <div key={d.name} className="relative h-[16px] overflow-hidden rounded-[3px] bg-white/5">
+                          <div
+                            className={cx("absolute inset-y-0 left-0 origin-left animate-bar-grow bg-gradient-to-r", i === 0 ? "from-amber-300 to-orange-600" : "from-violet-400/80 to-indigo-700/70")}
+                            style={{ width: `${Math.max(4, (d.value / (damage[0].value || 1)) * 100)}%`, animationDelay: `${0.15 + i * 0.08}s` }}
+                          />
+                          <span className="absolute inset-0 flex items-center gap-1.5 px-1.5 leading-none [text-shadow:0_1px_2px_black]">
+                            <span className="w-2 font-black text-amber-100">{i + 1}</span>
+                            <span className="min-w-0 flex-1 truncate font-bold text-parchment">{d.name}</span>
+                            <span className="font-mono font-bold text-white">{d.pct}%</span>
+                          </span>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 ) : null}
                 {starRule ? (
@@ -615,3 +628,57 @@ function Row({ label, value, icon }: { label: string; value: number; icon?: Reac
 }
 
 
+
+/** 실시간 딜 미터 — 이번 전투 기록 (피해 · 처치 · 받은 피해) */
+const METER_TABS = [
+  { id: "dmg", label: "피해" },
+  { id: "kill", label: "처치" },
+  { id: "taken", label: "받은 피해" },
+] as const;
+type MeterTab = (typeof METER_TABS)[number]["id"];
+
+export function DamageMeter({ damageBy, killsBy, takenBy, lordName, onClose }: { damageBy: Record<string, number>; killsBy: Record<string, number>; takenBy: Record<string, number>; lordName: string; onClose: () => void }) {
+  const [tab, setTab] = useState<MeterTab>("dmg");
+  const src = tab === "dmg" ? damageBy : tab === "kill" ? killsBy : takenBy;
+  const rows = topDamage(src, lordName, 5);
+  const total = Object.values(src).reduce((x, y) => x + y, 0);
+  const top = rows[0]?.value || 1;
+  const bar = tab === "taken" ? "from-red-500/80 to-red-800/60" : tab === "kill" ? "from-emerald-400/80 to-emerald-800/60" : "from-amber-400/85 to-orange-700/60";
+  return (
+    <div className="glass-panel absolute top-[40px] right-2 z-10 w-[176px] p-1.5" onPointerDown={(e) => e.stopPropagation()}>
+      <div className="mb-1 flex items-center gap-0.5">
+        {METER_TABS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => setTab(t.id)}
+            className={cx("rounded px-1.5 py-[2px] text-[9.5px] font-black", tab === t.id ? "bg-amber-400/90 text-black" : "text-ash")}
+          >
+            {t.label}
+          </button>
+        ))}
+        <button type="button" aria-label="딜 미터 닫기" onClick={onClose} className="ml-auto rounded p-0.5 text-stone-400">
+          <X className="size-3" />
+        </button>
+      </div>
+      {rows.length ? (
+        <div className="flex flex-col gap-[3px]">
+          {rows.map((r, i) => (
+            <div key={r.name} className="relative h-[15px] overflow-hidden rounded-[3px] bg-white/5">
+              <div className={cx("absolute inset-y-0 left-0 bg-gradient-to-r transition-[width] duration-300", bar, i ? "opacity-75" : "")} style={{ width: `${Math.max(4, (r.value / top) * 100)}%` }} />
+              <span className="absolute inset-0 flex items-center justify-between px-1 text-[9.5px] leading-none font-bold text-bone [text-shadow:0_1px_2px_black]">
+                <span className="truncate">{r.name}</span>
+                <span className="ml-1 shrink-0 font-mono tabular-nums">
+                  {fmt(r.value)} <span className="text-white/55">{r.pct}%</span>
+                </span>
+              </span>
+            </div>
+          ))}
+          <p className="mt-0.5 text-right font-mono text-[9px] text-ash">합계 {fmt(Math.round(total))}</p>
+        </div>
+      ) : (
+        <p className="text-[9.5px] text-ash">아직 기록이 없어요</p>
+      )}
+    </div>
+  );
+}

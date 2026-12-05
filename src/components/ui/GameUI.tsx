@@ -74,14 +74,14 @@ type Variant = "primary" | "secondary" | "ghost" | "danger" | "mana";
 
 const VARIANT: Record<Variant, string> = {
   primary:
-    "border-amber-300/70 bg-gradient-to-b from-amber-500 via-amber-600 to-orange-800 text-amber-50 shadow-[inset_0_1px_0_rgb(255_235_190/0.6),0_3px_0_rgb(80_30_0),0_6px_14px_rgb(0_0_0/0.6)] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgb(255_235_190/0.6),0_1px_0_rgb(80_30_0)]",
+    "btn-gloss btn-shine border-amber-200/80 bg-gradient-to-b from-[#ffc24d] via-[#f08a1c] to-[#a33f06] text-white [text-shadow:0_1px_0_rgb(120_40_0),0_0_6px_rgb(120_40_0/0.6)] shadow-[inset_0_1px_0_rgb(255_240_200/0.8),inset_0_-2px_0_rgb(120_40_0/0.6),0_3px_0_rgb(90_32_0),0_7px_16px_rgb(0_0_0/0.6),0_0_18px_rgb(240_140_30/0.25)] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgb(255_240_200/0.8),0_1px_0_rgb(90_32_0)]",
   secondary:
-    "border-stone-500/50 bg-gradient-to-b from-stone-700 to-stone-900 text-bone shadow-[inset_0_1px_0_rgb(255_255_255/0.12),0_3px_0_rgb(10_10_12),0_6px_12px_rgb(0_0_0/0.5)] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgb(255_255_255/0.12),0_1px_0_rgb(10_10_12)]",
+    "btn-gloss border-[#8a7350]/70 bg-gradient-to-b from-[#3b3448] via-[#28222f] to-[#16121b] text-bone [text-shadow:0_1px_0_black] shadow-[inset_0_1px_0_rgb(255_255_255/0.16),inset_0_-2px_0_rgb(0_0_0/0.4),0_3px_0_rgb(8_6_10),0_6px_12px_rgb(0_0_0/0.55)] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgb(255_255_255/0.16),0_1px_0_rgb(8_6_10)]",
   ghost: "border-transparent bg-black/30 text-bone/90 active:bg-black/50",
   danger:
-    "border-red-400/60 bg-gradient-to-b from-red-700 to-red-950 text-red-50 shadow-[inset_0_1px_0_rgb(255_200_200/0.35),0_3px_0_rgb(40_0_0)] active:translate-y-[2px]",
+    "btn-gloss border-red-300/70 bg-gradient-to-b from-[#ef4444] via-[#b91c1c] to-[#5b0b0b] text-red-50 [text-shadow:0_1px_0_rgb(60_0_0)] shadow-[inset_0_1px_0_rgb(255_210_210/0.55),0_3px_0_rgb(50_0_0),0_6px_12px_rgb(0_0_0/0.5)] active:translate-y-[2px]",
   mana:
-    "border-violet-300/60 bg-gradient-to-b from-violet-600 to-indigo-900 text-violet-50 shadow-[inset_0_1px_0_rgb(220_210_255/0.5),0_3px_0_rgb(20_10_60)] active:translate-y-[2px]",
+    "btn-gloss border-violet-200/70 bg-gradient-to-b from-[#a78bfa] via-[#6d28d9] to-[#2e1065] text-violet-50 [text-shadow:0_1px_0_rgb(30_10_70)] shadow-[inset_0_1px_0_rgb(230_220_255/0.6),0_3px_0_rgb(25_10_60),0_6px_12px_rgb(0_0_0/0.5),0_0_14px_rgb(139_92_246/0.3)] active:translate-y-[2px]",
 };
 
 /** 누르는 순간 짧은 탭음 — 진동이 없는 iPhone 에서도 손끝 반응을 준다 */
@@ -136,7 +136,7 @@ export function IconButton({
         onPointerDown?.(e);
       }}
       className={cx(
-        "touch-hit flex size-9 items-center justify-center rounded-lg border border-stone-600/50 bg-gradient-to-b from-stone-800 to-stone-950 text-bone/90 shadow-[inset_0_1px_0_rgb(255_255_255/0.08),0_2px_6px_rgb(0_0_0/0.6)] active:scale-95",
+        "touch-hit btn-gloss flex size-9 items-center justify-center rounded-lg border border-[#8a7350]/60 bg-gradient-to-b from-[#342e40] to-[#120f17] text-bone/90 shadow-[inset_0_1px_0_rgb(255_255_255/0.12),0_2px_0_rgb(0_0_0/0.8),0_3px_8px_rgb(0_0_0/0.6)] active:scale-95",
         className,
       )}
     >
@@ -154,15 +154,15 @@ export function CurrencyPill({ kind, value, compact }: { kind: "gold" | "mana"; 
   return (
     <div
       className={cx(
-        "flex items-center gap-1 rounded-full border bg-black/55 py-0.5 pr-2.5 pl-1 font-mono font-bold tabular-nums shadow-[inset_0_1px_3px_rgb(0_0_0/0.8)]",
-        gold ? "border-amber-500/40 text-amber-200" : "border-violet-400/40 text-violet-200",
+        "hud-chip flex items-center gap-1 rounded-full py-0.5 pr-2.5 pl-1 font-mono font-bold tabular-nums",
+        gold ? "text-amber-100" : "text-violet-100",
         compact ? "pr-2 text-[10px]" : "text-xs",
       )}
     >
       <span
         className={cx(
-          "flex size-5 items-center justify-center rounded-full",
-          gold ? "bg-gradient-to-b from-amber-300 to-amber-700" : "bg-gradient-to-b from-violet-300 to-indigo-700",
+          "flex size-5 items-center justify-center rounded-full border shadow-[inset_0_1px_0_rgb(255_255_255/0.7),0_0_8px_var(--tw-shadow-color)]",
+          gold ? "border-amber-100/80 bg-gradient-to-b from-[#fff1b8] via-[#f5b733] to-[#a15c07] shadow-amber-400/50" : "border-violet-100/80 bg-gradient-to-b from-[#ede9fe] via-[#8b5cf6] to-[#3b0f8f] shadow-violet-400/50",
         )}
       >
         {gold ? <Coins className="size-3 text-amber-950" strokeWidth={2.6} /> : <Gem className="size-3 text-indigo-950" strokeWidth={2.6} />}
@@ -210,13 +210,13 @@ export function OverlayButtons() {
 /** 씬 상단 바 — 뒤로 + 제목 + 우측 슬롯 */
 export function SceneTopBar({ title, onBack, right }: { title: ReactNode; onBack?: () => void; right?: ReactNode }) {
   return (
-    <div className="relative z-10 flex h-12 shrink-0 items-center gap-2 border-b border-amber-900/30 bg-gradient-to-b from-black/80 to-black/30 px-2.5">
+    <div className="relative z-10 flex h-12 shrink-0 items-center gap-2 bg-gradient-to-b from-[#0b0910]/95 via-[#120e18]/80 to-transparent px-2.5 after:absolute after:inset-x-3 after:bottom-0 after:h-px after:bg-gradient-to-r after:from-transparent after:via-amber-300/50 after:to-transparent">
       {onBack ? (
         <IconButton label="뒤로" onClick={onBack} className="touch-hit-down">
           <ChevronLeft className="size-5" />
         </IconButton>
       ) : null}
-      <div className="min-w-0 flex-1 truncate text-[15px] font-extrabold tracking-tight whitespace-nowrap text-bone">{title}</div>
+      <div className="min-w-0 flex-1 truncate text-[16px] font-black tracking-tight whitespace-nowrap text-bone [text-shadow:0_2px_4px_black,0_0_10px_rgb(240_170_60/0.25)]">{title}</div>
       {right}
     </div>
   );
@@ -238,7 +238,7 @@ export function Segmented<T extends string>({
   className?: string;
 }) {
   return (
-    <div className={cx("flex rounded-lg border border-stone-700/70 bg-black/60 p-0.5 shadow-[inset_0_2px_4px_rgb(0_0_0/0.8)]", className)}>
+    <div className={cx("flex rounded-lg border border-[#6b5638]/70 bg-gradient-to-b from-black/80 to-[#1a1522]/80 p-0.5 shadow-[inset_0_2px_5px_rgb(0_0_0/0.9),0_1px_0_rgb(255_255_255/0.06)]", className)}>
       {options.map((o) => (
         <SegmentButton key={o.value} active={o.value === value} disabled={o.disabled} onSelect={() => onChange(o.value)}>
           {o.label}
@@ -260,7 +260,7 @@ function SegmentButton({ active, disabled, onSelect, children }: { active: boole
       className={cx(
         "touch-hit-y flex min-h-8 flex-1 items-center justify-center gap-1 rounded-md px-2 py-1.5 text-xs font-bold transition-colors",
         active
-          ? "bg-gradient-to-b from-amber-600 to-orange-900 text-amber-50 shadow-[inset_0_1px_0_rgb(255_220_160/0.5)]"
+          ? "btn-gloss bg-gradient-to-b from-[#ffbe45] via-[#e07a14] to-[#8a3404] text-white [text-shadow:0_1px_0_rgb(100_35_0)] shadow-[inset_0_1px_0_rgb(255_235_190/0.7),0_2px_6px_rgb(0_0_0/0.6)]"
           : "text-ash active:text-bone",
         disabled && "opacity-40",
       )}
@@ -394,7 +394,7 @@ export function useToast(position = "top-16") {
   const node = toast ? (
     <div
       key={toast.id}
-      className={cx("pointer-events-none absolute left-1/2 z-50 animate-toast", position, " rounded-lg border border-amber-400/50 bg-black/85 px-3 py-2 text-center text-xs font-bold whitespace-nowrap text-amber-100 shadow-[0_0_16px_rgb(240_162_58/0.35)]")}
+      className={cx("pointer-events-none absolute left-1/2 z-50 animate-toast", position, " glass-panel px-3 py-2 text-center text-xs font-bold whitespace-nowrap text-amber-50 [text-shadow:0_1px_2px_black]")}
     >
       {toast.text}
     </div>

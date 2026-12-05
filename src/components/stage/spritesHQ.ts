@@ -1222,116 +1222,226 @@ function worldtree(c: C, t: number) {
 }
 
 function dragon(c: C, t: number) {
-  const flap = Math.sin(t * 5) * 0.2;
-  // 꼬리 (가시 끝)
+  const flap = Math.sin(t * 4) * 0.16;
+  const breathe = Math.sin(t * 2) * 0.015;
+  const RED = ["#fca5a5", "#dc2626", "#450a0a"] as const;
+  // 꼬리 — 길게 휘어 감기는 S자 + 화살촉 끝
   c.beginPath();
-  c.moveTo(-0.15, 0.58);
-  c.quadraticCurveTo(0.1, 1.15, 0.62, 0.96);
-  c.lineTo(0.84, 1.06);
-  c.lineTo(0.74, 0.86);
-  c.quadraticCurveTo(0.25, 0.88, 0.18, 0.5);
+  c.moveTo(-0.16, 0.55);
+  c.bezierCurveTo(-0.2, 1.05, 0.55, 1.12, 0.78, 0.86);
+  c.lineTo(0.98, 0.9);
+  c.lineTo(0.88, 0.74);
+  c.lineTo(0.72, 0.78);
+  c.bezierCurveTo(0.5, 0.94, 0.12, 0.9, 0.16, 0.5);
   c.closePath();
-  fill(c, rad(c, 0.3, 0.85, 0.5, "#f87171", "#b91c1c", "#450a0a"));
-  // 날개
-  for (const s of [-1, 1]) batWing(c, s, 1.25, flap, "#dc2626", "#450a0a", "#7f1d1d");
-  // 날개 막 결 (밝은)
-  // 뒷다리
-  for (const s of [-1, 1]) {
-    ell(c, s * 0.3, 0.6, 0.18, 0.24, s * 0.3);
-    fill(c, rad(c, s * 0.3, 0.6, 0.25, "#f87171", "#b91c1c", "#450a0a"));
+  fill(c, lin(c, 0, 0.5, 0.9, 1, [[0, "#ef4444"], [0.6, "#991b1b"], [1, "#450a0a"]]));
+  // 날개 — 막은 빛이 비치는 반투명 그라디언트, 뼈는 굵은 곡선
+  for (const sd of [-1, 1]) {
+    const tipX = sd * 1.32;
+    const tipY = -0.72 - flap;
+    const elbowX = sd * 0.7;
+    const elbowY = -0.5 - flap * 0.6;
+    c.beginPath();
+    c.moveTo(sd * 0.2, -0.18);
+    c.quadraticCurveTo(elbowX, elbowY - 0.12, tipX, tipY);
+    c.quadraticCurveTo(sd * 1.22, -0.2, sd * 1.18, 0.18 - flap * 0.3);
+    c.quadraticCurveTo(sd * 1.0, 0.0, sd * 0.9, 0.3 - flap * 0.2);
+    c.quadraticCurveTo(sd * 0.74, 0.08, sd * 0.6, 0.32 - flap * 0.1);
+    c.quadraticCurveTo(sd * 0.46, 0.12, sd * 0.32, 0.3);
+    c.quadraticCurveTo(sd * 0.26, 0.08, sd * 0.18, 0.12);
+    c.closePath();
+    const mg = c.createRadialGradient(elbowX, elbowY, 0.05, sd * 0.7, -0.1, 0.8);
+    mg.addColorStop(0, "#fb7185");
+    mg.addColorStop(0.45, "#be123c");
+    mg.addColorStop(1, "#4c0519");
+    fill(c, mg);
+    // 막 결 (밝은 혈관)
+    c.save();
+    c.globalAlpha *= 0.45;
+    c.strokeStyle = "#fecdd3";
+    c.lineWidth *= 0.6;
+    for (const [ex, ey] of [
+      [1.18, 0.18 - flap * 0.3],
+      [0.9, 0.3 - flap * 0.2],
+      [0.6, 0.32 - flap * 0.1],
+    ]) {
+      c.beginPath();
+      c.moveTo(elbowX + sd * 0.04, elbowY + 0.06);
+      c.quadraticCurveTo(sd * (ex - 0.08), (elbowY + ey) / 2, sd * ex, ey);
+      c.stroke();
+    }
+    c.restore();
+    // 날개 뼈 (팔 + 손가락)
+    c.save();
+    c.lineCap = "round";
+    c.strokeStyle = "#3b0a0a";
+    c.lineWidth *= 2.4;
+    c.beginPath();
+    c.moveTo(sd * 0.2, -0.18);
+    c.quadraticCurveTo(elbowX, elbowY - 0.12, tipX, tipY);
+    c.stroke();
+    c.lineWidth *= 0.5;
+    for (const [ex, ey] of [
+      [1.18, 0.18 - flap * 0.3],
+      [0.9, 0.3 - flap * 0.2],
+      [0.6, 0.32 - flap * 0.1],
+    ]) {
+      c.beginPath();
+      c.moveTo(elbowX, elbowY);
+      c.lineTo(sd * ex, ey);
+      c.stroke();
+    }
+    c.restore();
+    // 엄지 발톱
+    poly(c, [elbowX, elbowY - 0.04, elbowX + sd * 0.05, elbowY - 0.2, elbowX + sd * 0.11, elbowY - 0.05]);
+    fill(c, "#fef3c7");
+  }
+  // 뒷다리 (굵은 허벅지 + 발톱)
+  for (const sd of [-1, 1]) {
+    ell(c, sd * 0.3, 0.58, 0.2, 0.26, sd * 0.35);
+    fill(c, rad(c, sd * 0.3, 0.55, 0.28, RED[0], RED[1], RED[2]));
+    ell(c, sd * 0.36, 0.84, 0.13, 0.06);
+    fill(c, "#7f1d1d");
     for (let i = -1; i <= 1; i++) {
-      poly(c, [s * 0.3 + i * 0.06, 0.8, s * 0.3 + i * 0.06 + 0.015, 0.92, s * 0.3 + i * 0.06 + 0.03, 0.8]);
-      fill(c, "#fef3c7");
+      c.beginPath();
+      c.moveTo(sd * 0.36 + i * 0.06 - 0.02, 0.86);
+      c.quadraticCurveTo(sd * 0.36 + i * 0.07, 0.98, sd * 0.36 + i * 0.07 + 0.03, 0.88);
+      c.closePath();
+      fill(c, "#fffbeb");
     }
   }
-  // 몸
-  ell(c, 0, 0.24, 0.4, 0.52);
-  fill(c, rad(c, 0, 0.2, 0.56, "#fca5a5", "#dc2626", "#450a0a"));
-  // 배 비늘 판
-  for (let i = 0; i < 5; i++) {
-    const y = 0.0 + i * 0.13;
-    const w = 0.2 - Math.abs(i - 2) * 0.025;
-    rrect(c, -w, y, w * 2, 0.11, 0.05);
-    fill(c, lin(c, 0, y, 0, y + 0.11, [[0, "#fef3c7"], [1, "#f59e0b"]]));
-  }
-  // 등 비늘 반점
+  // 몸통 (가슴이 부푼 배 모양)
+  c.beginPath();
+  c.moveTo(-0.22, -0.2);
+  c.bezierCurveTo(-0.5, -0.05, -0.5, 0.6, -0.12, 0.74);
+  c.quadraticCurveTo(0, 0.78, 0.12, 0.74);
+  c.bezierCurveTo(0.5, 0.6, 0.5, -0.05, 0.22, -0.2);
+  c.closePath();
+  fill(c, rad(c, 0, 0.22 + breathe, 0.6, RED[0], RED[1], RED[2]));
+  // 등 비늘 (반달 무늬)
   c.save();
-  c.fillStyle = "rgba(69,10,10,0.35)";
-  for (const [x, y] of [
-    [-0.3, 0.1],
-    [0.3, 0.12],
-    [-0.28, 0.4],
-    [0.3, 0.38],
-  ]) {
-    ell(c, x, y, 0.05, 0.035);
-    c.fill();
+  c.strokeStyle = "rgba(69,10,10,0.55)";
+  c.lineWidth *= 0.6;
+  for (let row = 0; row < 4; row++) {
+    for (const sd of [-1, 1]) {
+      const x = sd * (0.3 - row * 0.015);
+      const y = 0.02 + row * 0.15;
+      c.beginPath();
+      c.arc(x, y, 0.05, 0.2, Math.PI - 0.2);
+      c.stroke();
+    }
   }
   c.restore();
-  // 앞발
-  for (const s of [-1, 1]) {
-    limb(c, [s * 0.28, 0.1, s * 0.4, 0.34], 0.1, "#b91c1c");
+  // 배 비늘판 (금빛, 아래로 갈수록 좁아짐)
+  for (let i = 0; i < 6; i++) {
+    const y = -0.1 + i * 0.12 + breathe;
+    const w = 0.19 - Math.abs(i - 2) * 0.022;
+    c.beginPath();
+    c.moveTo(-w, y);
+    c.quadraticCurveTo(0, y - 0.03, w, y);
+    c.quadraticCurveTo(w * 0.95, y + 0.1, 0, y + 0.115);
+    c.quadraticCurveTo(-w * 0.95, y + 0.1, -w, y);
+    c.closePath();
+    fill(c, lin(c, 0, y, 0, y + 0.11, [[0, "#fff7d6"], [0.5, "#fbbf24"], [1, "#b45309"]]));
+  }
+  // 앞발 (가슴 앞에 모은 발톱)
+  for (const sd of [-1, 1]) {
+    limb(c, [sd * 0.3, 0.06, sd * 0.36, 0.28, sd * 0.24, 0.4], 0.11, "#b91c1c");
     for (let i = -1; i <= 1; i++) {
-      poly(c, [s * 0.4 + i * 0.04, 0.36, s * 0.4 + i * 0.04 + 0.012, 0.45, s * 0.4 + i * 0.04 + 0.025, 0.36]);
-      fill(c, "#fef3c7", null);
+      c.beginPath();
+      c.moveTo(sd * 0.24 + i * 0.035, 0.42);
+      c.quadraticCurveTo(sd * 0.2 + i * 0.04, 0.5, sd * 0.18 + i * 0.04, 0.46);
+      c.lineTo(sd * 0.21 + i * 0.035, 0.4);
+      c.closePath();
+      fill(c, "#fffbeb", null);
     }
   }
-  // 목
+  // 목 (비늘판 이어짐)
   c.beginPath();
-  c.moveTo(-0.17, -0.22);
-  c.quadraticCurveTo(-0.22, -0.5, -0.16, -0.64);
-  c.lineTo(0.16, -0.64);
-  c.quadraticCurveTo(0.22, -0.5, 0.17, -0.22);
+  c.moveTo(-0.17, -0.18);
+  c.quadraticCurveTo(-0.24, -0.46, -0.15, -0.62);
+  c.lineTo(0.15, -0.62);
+  c.quadraticCurveTo(0.24, -0.46, 0.17, -0.18);
   c.closePath();
-  fill(c, rad(c, 0, -0.42, 0.3, "#f87171", "#b91c1c", "#450a0a"));
+  fill(c, rad(c, 0, -0.4, 0.32, RED[0], RED[1], RED[2]));
   for (let i = 0; i < 3; i++) {
-    rrect(c, -0.08, -0.6 + i * 0.12, 0.16, 0.09, 0.04);
-    fill(c, "#fcd34d", null);
-  }
-  // 뿔 (뒤로 휜)
-  for (const s of [-1, 1]) {
+    const y = -0.58 + i * 0.13;
     c.beginPath();
-    c.moveTo(s * 0.1, -0.88);
-    c.quadraticCurveTo(s * 0.32, -1.02, s * 0.34, -1.16);
-    c.quadraticCurveTo(s * 0.24, -0.98, s * 0.18, -0.8);
+    c.moveTo(-0.08, y);
+    c.quadraticCurveTo(0, y - 0.02, 0.08, y);
+    c.quadraticCurveTo(0.07, y + 0.09, 0, y + 0.1);
+    c.quadraticCurveTo(-0.07, y + 0.09, -0.08, y);
     c.closePath();
-    fill(c, lin(c, 0, -1.16, 0, -0.8, [[0, "#fffbeb"], [1, "#a16207"]]));
+    fill(c, lin(c, 0, y, 0, y + 0.1, [[0, "#fde68a"], [1, "#d97706"]]), null);
   }
-  // 머리 (주둥이 + 턱)
+  // 뿔 — 뒤로 길게 휘고 마디가 있음
+  for (const sd of [-1, 1]) {
+    c.beginPath();
+    c.moveTo(sd * 0.1, -0.86);
+    c.bezierCurveTo(sd * 0.28, -0.98, sd * 0.42, -1.08, sd * 0.46, -1.24);
+    c.bezierCurveTo(sd * 0.34, -1.06, sd * 0.24, -0.96, sd * 0.2, -0.78);
+    c.closePath();
+    fill(c, lin(c, 0, -1.24, 0, -0.78, [[0, "#fffbeb"], [0.5, "#d6c08a"], [1, "#6b4a1c"]]));
+    // 볼 가시
+    poly(c, [sd * 0.2, -0.66, sd * 0.38, -0.7, sd * 0.22, -0.6]);
+    fill(c, "#fca5a5");
+  }
+  // 머리 — 넓은 이마 · 앞으로 좁아지는 주둥이 · 두꺼운 턱
   c.beginPath();
-  c.moveTo(-0.24, -0.88);
-  c.quadraticCurveTo(0, -0.98, 0.24, -0.88);
-  c.lineTo(0.2, -0.62);
-  c.quadraticCurveTo(0.1, -0.48, 0, -0.46);
-  c.quadraticCurveTo(-0.1, -0.48, -0.2, -0.62);
+  c.moveTo(-0.25, -0.86);
+  c.bezierCurveTo(-0.1, -0.98, 0.1, -0.98, 0.25, -0.86);
+  c.bezierCurveTo(0.3, -0.74, 0.24, -0.62, 0.15, -0.54);
+  c.quadraticCurveTo(0.08, -0.44, 0, -0.43);
+  c.quadraticCurveTo(-0.08, -0.44, -0.15, -0.54);
+  c.bezierCurveTo(-0.24, -0.62, -0.3, -0.74, -0.25, -0.86);
   c.closePath();
-  fill(c, rad(c, 0, -0.72, 0.3, "#fecaca", "#dc2626", "#450a0a"));
-  // 콧구멍 + 연기
-  for (const s of [-1, 1]) {
-    ell(c, s * 0.05, -0.52, 0.025, 0.015);
+  fill(c, rad(c, 0, -0.74, 0.32, "#fecaca", "#dc2626", "#450a0a"));
+  // 주둥이 윗면 밝은 판 + 이빨
+  c.beginPath();
+  c.moveTo(-0.09, -0.66);
+  c.quadraticCurveTo(0, -0.7, 0.09, -0.66);
+  c.lineTo(0.06, -0.5);
+  c.quadraticCurveTo(0, -0.47, -0.06, -0.5);
+  c.closePath();
+  fill(c, "rgba(254,202,202,0.55)", null);
+  for (const sd of [-1, 1]) {
+    poly(c, [sd * 0.1, -0.52, sd * 0.07, -0.44, sd * 0.05, -0.52]);
+    fill(c, "#fffbeb");
+  }
+  // 콧구멍 + 콧김 연기 (불씨 섞임)
+  for (const sd of [-1, 1]) {
+    ell(c, sd * 0.045, -0.53, 0.022, 0.014, sd * 0.4);
     fill(c, INK, null);
   }
   c.save();
-  c.globalAlpha *= 0.35 + Math.sin(t * 3) * 0.15;
-  for (let i = 0; i < 3; i++) {
-    const k = (t * 0.8 + i * 0.33) % 1;
-    circ(c, Math.sin(i * 3) * 0.05, -0.5 - k * 0.3, 0.03 + k * 0.05);
-    c.fillStyle = "#a8a29e";
+  for (let i = 0; i < 4; i++) {
+    const k = (t * 0.7 + i * 0.25) % 1;
+    c.globalAlpha = 0.45 * (1 - k);
+    circ(c, Math.sin(i * 3 + t) * 0.06, -0.5 - k * 0.36, 0.025 + k * 0.06);
+    c.fillStyle = i % 2 ? "#a8a29e" : "#fb923c";
     c.fill();
   }
   c.restore();
-  // 눈썹 능선 + 눈
-  for (const s of [-1, 1]) {
-    poly(c, [s * 0.04, -0.78, s * 0.22, -0.84, s * 0.2, -0.74]);
+  // 눈썹 능선 + 빛나는 눈
+  for (const sd of [-1, 1]) {
+    poly(c, [sd * 0.03, -0.8, sd * 0.24, -0.86, sd * 0.22, -0.76]);
     fill(c, "#7f1d1d", null);
   }
-  evilEye(c, -0.11, -0.74, 0.05, "#fde047", 0.35);
-  evilEye(c, 0.11, -0.74, 0.05, "#fde047", -0.35);
-  // 등 가시
-  for (let i = 0; i < 4; i++) {
-    poly(c, [-0.06, -0.15 + i * 0.22, 0, -0.29 + i * 0.22, 0.06, -0.15 + i * 0.22]);
-    fill(c, "#fef3c7");
+  c.save();
+  c.globalCompositeOperation = "lighter";
+  for (const sd of [-1, 1]) {
+    const g = c.createRadialGradient(sd * 0.12, -0.74, 0, sd * 0.12, -0.74, 0.12);
+    g.addColorStop(0, "rgba(253,224,71,0.7)");
+    g.addColorStop(1, "rgba(253,224,71,0)");
+    c.fillStyle = g;
+    circ(c, sd * 0.12, -0.74, 0.12);
+    c.fill();
   }
-  spec(c, -0.18, 0.0, 0.1, 0.05, 0.35);
+  c.restore();
+  evilEye(c, -0.12, -0.74, 0.05, "#fde047", 0.35);
+  evilEye(c, 0.12, -0.74, 0.05, "#fde047", -0.35);
+  spec(c, -0.16, -0.02, 0.1, 0.05, 0.35);
+  spec(c, -0.1, -0.86, 0.06, 0.025, 0.5);
 }
 
 /* ------------------------------------------------------------------ */

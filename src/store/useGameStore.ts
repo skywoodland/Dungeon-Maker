@@ -68,6 +68,7 @@ const DEFAULT_SETTINGS: GameSettings = {
   sfxVolume: 0.8,
   vibration: true,
   screenFx: true,
+  damageMeter: false,
 };
 
 export const INITIAL_DECK: Deck = {
@@ -351,6 +352,7 @@ function sanitizeSettings(s: GameSettings): GameSettings {
     sfxVolume: clamp(s.sfxVolume),
     vibration: s.vibration !== false,
     screenFx: s.screenFx !== false,
+    damageMeter: s.damageMeter === true,
   };
 }
 

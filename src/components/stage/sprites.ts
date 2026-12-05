@@ -1363,6 +1363,33 @@ export function drawSprite(ctx: C, id: SpriteId, r: number, o: SpriteOpts) {
 /* 덧칠해 평면 실루엣에 부피감을 준다. 피격 시 하얗게 번쩍인다.              */
 /* ------------------------------------------------------------------ */
 
+let rimCv: HTMLCanvasElement | null = null;
+
+/** 실루엣 가장자리만 뽑아 색을 입힌다 (모양을 비켜 겹친 뒤 빼기) */
+function rimLight(s: C, side: number) {
+  if (!scratch) return;
+  if (!rimCv) rimCv = document.createElement("canvas");
+  if (rimCv.width < side) {
+    rimCv.width = rimCv.height = Math.max(side, 160);
+  }
+  const m = rimCv.getContext("2d")!;
+  const o = Math.min(3.2, Math.max(1.2, side * 0.012));
+  const band = (dx: number, dy: number, color: string) => {
+    m.setTransform(1, 0, 0, 1, 0, 0);
+    m.globalCompositeOperation = "copy";
+    m.drawImage(scratch!, 0, 0, side, side, 0, 0, side, side);
+    m.globalCompositeOperation = "destination-out";
+    m.drawImage(scratch!, 0, 0, side, side, dx, dy, side, side);
+    m.globalCompositeOperation = "source-in";
+    m.fillStyle = color;
+    m.fillRect(0, 0, side, side);
+    s.globalCompositeOperation = "source-atop";
+    s.drawImage(rimCv!, 0, 0, side, side, 0, 0, side, side);
+  };
+  band(-o, -o, "rgba(167,139,250,0.5)");
+  band(o, o, "rgba(255,240,200,0.3)");
+}
+
 let scratch: HTMLCanvasElement | null = null;
 let scratchMask: HTMLCanvasElement | null = null;
 const EXT = 1.9;
@@ -1411,12 +1438,20 @@ export function drawSpriteLit(ctx: C, id: SpriteId, r: number, o: SpriteOpts, fl
     s.drawImage(scratchMask, 0, 0, side, side, 0, 0, side, side);
   }
   s.globalCompositeOperation = "source-atop";
-  const g = s.createLinearGradient(side * 0.18, side * 0.12, side * 0.78, side * 0.92);
-  g.addColorStop(0, "rgba(255,246,225,0.26)");
-  g.addColorStop(0.45, "rgba(255,255,255,0)");
-  g.addColorStop(1, "rgba(18,6,36,0.42)");
+  // (v7) 스튜디오 조명: 왼쪽 위 키 라이트 + 아래쪽 앰비언트 오클루전
+  const g = s.createRadialGradient(side * 0.34, side * 0.26, 0, side * 0.34, side * 0.26, side * 0.62);
+  g.addColorStop(0, "rgba(255,244,214,0.30)");
+  g.addColorStop(0.5, "rgba(255,240,210,0.06)");
+  g.addColorStop(1, "rgba(255,255,255,0)");
   s.fillStyle = g;
   s.fillRect(0, 0, side, side);
+  const ao = s.createLinearGradient(0, side * 0.45, 0, side * 0.82);
+  ao.addColorStop(0, "rgba(14,6,30,0)");
+  ao.addColorStop(1, "rgba(14,6,30,0.42)");
+  s.fillStyle = ao;
+  s.fillRect(0, 0, side, side);
+  // 림 라이트: 오른쪽 아래 가장자리에 차가운 마력빛, 왼쪽 위 가장자리에 따뜻한 빛
+  if (side >= 40) rimLight(s, side);
   if (flash > 0) {
     s.fillStyle = `rgba(255,236,230,${flash})`;
     s.fillRect(0, 0, side, side);
