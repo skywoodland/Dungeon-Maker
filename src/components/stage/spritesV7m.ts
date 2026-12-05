@@ -194,7 +194,10 @@ function troll(c: C, t: number) {
     limb(c, [s * 0.22, 0.5, s * 0.28, 0.82], 0.22, lin(c, 0, 0.5, 0, 0.84, [[0, skin[1]], [1, skin[2]]]));
     ell(c, s * 0.3, 0.88, 0.17, 0.08);
     fill(c, rad(c, s * 0.3, 0.86, 0.18, skin[0], skin[1], skin[2]));
-    for (let i = -1; i <= 1; i++) circ(c, s * 0.3 + i * 0.07, 0.93, 0.025), fill(c, "#fef3c7", null);
+    for (let i = -1; i <= 1; i++) {
+      circ(c, s * 0.3 + i * 0.07, 0.93, 0.025);
+      fill(c, "#fef3c7", null);
+    }
   }
   // 허리 천
   poly(c, [-0.44, 0.38, 0.44, 0.38, 0.4, 0.62, 0.2, 0.56, 0, 0.66, -0.2, 0.56, -0.4, 0.62]);
@@ -683,7 +686,10 @@ function bat(c: C, t: number, vamp: boolean) {
   // 코 (돼지코)
   ell(c, 0, -0.06, 0.06, 0.04);
   fill(c, vamp ? "#be6b80" : "#8a7670");
-  for (const s of [-1, 1]) circ(c, s * 0.02, -0.06, 0.012), fill(c, INK, null);
+  for (const s of [-1, 1]) {
+    circ(c, s * 0.02, -0.06, 0.012);
+    fill(c, INK, null);
+  }
   // 눈
   glowEye(c, -0.09, -0.15, 0.04, vamp ? "#f43f5e" : "#fbbf24", 0.3);
   glowEye(c, 0.09, -0.15, 0.04, vamp ? "#f43f5e" : "#fbbf24", -0.3);
@@ -768,7 +774,10 @@ function gargoyle(c: C, t: number) {
   c.quadraticCurveTo(0, 0.18, 0.12, 0.1);
   c.quadraticCurveTo(0, 0.14, -0.12, 0.1);
   fill(c, "#1c1917");
-  for (const s of [-1, 1]) poly(c, [s * 0.06, 0.11, s * 0.075, 0.18, s * 0.09, 0.11]), fill(c, "#fff", null);
+  for (const s of [-1, 1]) {
+    poly(c, [s * 0.06, 0.11, s * 0.075, 0.18, s * 0.09, 0.11]);
+    fill(c, "#fff", null);
+  }
   c.restore();
 }
 
@@ -1043,7 +1052,10 @@ function vampire(c: C, t: number) {
   // 조끼 (붉은 + 금단추)
   poly(c, [-0.1, -0.2, 0.1, -0.2, 0.08, 0.4, -0.08, 0.4]);
   fill(c, lin(c, 0, -0.2, 0, 0.4, [[0, "#b91c1c"], [1, "#450a0a"]]));
-  for (let i = 0; i < 3; i++) circ(c, 0, -0.06 + i * 0.13, 0.022), fill(c, metal(c, -0.08 + i * 0.13, -0.04 + i * 0.13, "#fff7d6", "#eab308", "#713f12"));
+  for (let i = 0; i < 3; i++) {
+    circ(c, 0, -0.06 + i * 0.13, 0.022);
+    fill(c, metal(c, -0.08 + i * 0.13, -0.04 + i * 0.13, "#fff7d6", "#eab308", "#713f12"));
+  }
   // 프릴 칼라 + 루비 브로치
   for (let i = 0; i < 3; i++) {
     ell(c, 0, -0.18 + i * 0.05, 0.08 - i * 0.015, 0.035);
@@ -1082,7 +1094,10 @@ function vampire(c: C, t: number) {
   fill(c, lin(c, 0, -0.34, 0, -0.06, [[0, "#4b5563"], [1, "#0b0f19"]]));
   spec(c, -0.08, -0.26, 0.08, 0.025, 0.5);
   // 뾰족 귀
-  for (const s of [-1, 1]) poly(c, [s * 0.18, -0.06, s * 0.3, -0.14, s * 0.2, 0.04]), fill(c, "#e5e7eb");
+  for (const s of [-1, 1]) {
+    poly(c, [s * 0.18, -0.06, s * 0.3, -0.14, s * 0.2, 0.04]);
+    fill(c, "#e5e7eb");
+  }
   // 눈 (붉은 · 오만한 반감은 눈)
   eyeHQ(c, -0.08, -0.04, 0.05, "#f43f5e", "#7f1d1d", { look: 0.2, lid: 0.45, brow: 0.6, glowEye: true });
   eyeHQ(c, 0.09, -0.04, 0.05, "#f43f5e", "#7f1d1d", { look: 0.2, lid: 0.45, brow: -0.6, glowEye: true });
@@ -1091,7 +1106,10 @@ function vampire(c: C, t: number) {
   c.moveTo(-0.07, 0.09);
   c.quadraticCurveTo(0.01, 0.13, 0.08, 0.08);
   c.stroke();
-  for (const s of [-1, 1]) poly(c, [s * 0.03, 0.1, s * 0.04, 0.16, s * 0.05, 0.1]), fill(c, "#fff", null);
+  for (const s of [-1, 1]) {
+    poly(c, [s * 0.03, 0.1, s * 0.04, 0.16, s * 0.05, 0.1]);
+    fill(c, "#fff", null);
+  }
   c.restore();
   motes(c, t, 5, "#fb7185", 0.6, 1.4, 0.018, 9);
 }

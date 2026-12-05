@@ -24,6 +24,7 @@ export interface SpriteOpts {
 import { drawHQ } from "./spritesHQ";
 import { drawV7 } from "./spritesV7";
 import { drawV7Monster } from "./spritesV7m";
+import { drawV7Hero } from "./spritesV7h";
 
 type C = CanvasRenderingContext2D;
 
@@ -1178,7 +1179,7 @@ export function drawSprite(ctx: C, id: SpriteId, r: number, o: SpriteOpts) {
   // 고퀄 그림: 크게 그릴 때 외곽선이 너무 두꺼워지지 않게 (≈1~2.2px)
   const hqLw = ctx.lineWidth;
   ctx.lineWidth = Math.max(Math.min(0.06, 2.2 / r), 1.0 / r);
-  if (drawV7(ctx, id, t) || drawV7Monster(ctx, id, t) || drawHQ(ctx, id, t)) {
+  if (drawV7(ctx, id, t) || drawV7Monster(ctx, id, t) || drawV7Hero(ctx, id, t) || drawHQ(ctx, id, t)) {
     ctx.restore();
     return;
   }
