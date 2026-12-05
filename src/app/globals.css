@@ -5,6 +5,7 @@
 @theme inline {
   --font-sans: var(--font-geist-sans), "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
   --font-mono: var(--font-geist-mono);
+  --font-display: var(--font-display), var(--font-geist-sans), "Apple SD Gothic Neo", sans-serif;
 
   --color-abyss: #0a0a0c;
   --color-crypt: #121117;
@@ -118,48 +119,37 @@ body {
   mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent);
 }
 
-/* 판타지 패널 (v7) — 금속 그라디언트 테두리 + 깊은 보랏빛 돌판 + 안쪽 광택 */
+/* 패널 (v8 · 횡스크롤 RPG 톤) — 두꺼운 어두운 금속 틀 + 안쪽 석판 + 은은한 룬 무늬 */
 @layer components {
 .panel-stone {
   position: relative;
-  border: 1.5px solid transparent;
+  border: 3px solid transparent;
+  border-radius: 10px;
   background:
-    radial-gradient(130% 70% at 50% -10%, rgb(255 210 140 / 0.10), transparent 55%) padding-box,
-    radial-gradient(120% 90% at 50% 120%, rgb(110 70 200 / 0.12), transparent 60%) padding-box,
-    repeating-linear-gradient(115deg, rgb(255 255 255 / 0.014) 0 2px, transparent 2px 7px) padding-box,
-    linear-gradient(180deg, #1f1b29 0%, #15121c 55%, #0f0d14 100%) padding-box,
-    linear-gradient(160deg, #f6dc9a 0%, #a8792e 22%, #5b3d16 45%, #c99a4a 70%, #6b4a1c 100%) border-box;
+    radial-gradient(120% 80% at 50% 0%, rgb(255 225 160 / 0.08), transparent 60%) padding-box,
+    repeating-linear-gradient(45deg, rgb(255 255 255 / 0.018) 0 2px, transparent 2px 9px) padding-box,
+    linear-gradient(180deg, #2b2620 0%, #1d1915 60%, #15120f 100%) padding-box,
+    linear-gradient(180deg, #8a7458 0%, #3d3328 30%, #1f1a15 70%, #6b5a44 100%) border-box;
   box-shadow:
-    inset 0 1px 0 rgb(255 236 200 / 0.14),
-    inset 0 0 0 1px rgb(0 0 0 / 0.6),
-    inset 0 0 18px rgb(0 0 0 / 0.45),
-    0 0 0 1px rgb(0 0 0 / 0.65),
-    0 10px 26px rgb(0 0 0 / 0.65);
+    inset 0 0 0 1px rgb(0 0 0 / 0.75),
+    inset 0 2px 0 rgb(255 230 180 / 0.12),
+    inset 0 0 22px rgb(0 0 0 / 0.55),
+    0 0 0 1.5px #0b0907,
+    0 8px 22px rgb(0 0 0 / 0.6);
 }
-/* 모서리 금장 — 네 귀퉁이 L자 + 보석 점 */
 .panel-stone::before {
   content: "";
   position: absolute;
-  inset: 3px;
+  inset: -3px;
   pointer-events: none;
   border-radius: inherit;
-  --c: rgb(240 200 110 / 0.75);
-  background:
-    radial-gradient(circle, rgb(255 230 160) 0 1.2px, transparent 1.8px) top left / 6px 6px,
-    radial-gradient(circle, rgb(255 230 160) 0 1.2px, transparent 1.8px) top right / 6px 6px,
-    radial-gradient(circle, rgb(255 230 160) 0 1.2px, transparent 1.8px) bottom left / 6px 6px,
-    radial-gradient(circle, rgb(255 230 160) 0 1.2px, transparent 1.8px) bottom right / 6px 6px,
-    linear-gradient(var(--c), var(--c)) top left / 12px 1.5px,
-    linear-gradient(var(--c), var(--c)) top left / 1.5px 12px,
-    linear-gradient(var(--c), var(--c)) top right / 12px 1.5px,
-    linear-gradient(var(--c), var(--c)) top right / 1.5px 12px,
-    linear-gradient(var(--c), var(--c)) bottom left / 12px 1.5px,
-    linear-gradient(var(--c), var(--c)) bottom left / 1.5px 12px,
-    linear-gradient(var(--c), var(--c)) bottom right / 12px 1.5px,
-    linear-gradient(var(--c), var(--c)) bottom right / 1.5px 12px;
+  --r: radial-gradient(circle at 50% 45%, #fff3c4 0 1.4px, #d9a441 2px, #6b4513 3.2px, transparent 3.8px);
+  background: var(--r) top 1px left 1px / 9px 9px, var(--r) top 1px right 1px / 9px 9px, var(--r) bottom 1px left 1px / 9px 9px, var(--r) bottom 1px right 1px / 9px 9px;
   background-repeat: no-repeat;
 }
+}
 
+@layer components {
 /* 반투명 유리 패널 (전투 HUD 위 정보창) */
 .glass-panel {
   border-radius: 8px;
@@ -293,4 +283,282 @@ body {
 .touch-hit-down::after {
   inset: -5px -3px -12px;
 }
+}
+
+/* ------------------------------------------------------------------ */
+/* v8 UI 키트 — 금테 원형 버튼 · 재화 칸 · 나무판 · 양피지 · 리본 · 테두리 글씨  */
+/* ------------------------------------------------------------------ */
+@layer components {
+/* 굵은 흰 글씨 + 진한 테두리 (게임 버튼 · 라벨) */
+.ec-text {
+  font-family: var(--font-display);
+  font-weight: 400;
+  letter-spacing: 0.01em;
+  color: #fff;
+  text-shadow:
+    -1.2px -1.2px 0 #1a0e05, 1.2px -1.2px 0 #1a0e05, -1.2px 1.2px 0 #1a0e05, 1.2px 1.2px 0 #1a0e05,
+    0 -1.4px 0 #1a0e05, 0 1.6px 0 #1a0e05, -1.4px 0 0 #1a0e05, 1.4px 0 0 #1a0e05,
+    0 2.6px 0 rgb(0 0 0 / 0.55);
+}
+/* 금빛 그라데이션 제목 + 테두리 */
+.ec-gold {
+  font-family: var(--font-display);
+  font-weight: 400;
+  background: linear-gradient(180deg, #fffbe6 0%, #ffe28a 30%, #f5b331 55%, #c9790f 80%, #ffd76a 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(1px 0 0 #2a1404) drop-shadow(-1px 0 0 #2a1404) drop-shadow(0 1px 0 #2a1404) drop-shadow(0 -1px 0 #2a1404) drop-shadow(0 2.5px 0 rgb(0 0 0 / 0.55));
+}
+.ec-num {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 금테 원 (아이콘 버튼 · 초상화) */
+.ec-ring {
+  position: relative;
+  border-radius: 9999px;
+  background:
+    radial-gradient(circle at 50% 35%, #4a3a2a 0%, #241a12 55%, #120c08 100%) padding-box,
+    conic-gradient(from 200deg, #fff0b3, #c98a1e, #6b3f0a, #f6c759, #fff3c9, #a3660f, #5a3407, #e7b042, #fff0b3) border-box;
+  border: 3px solid transparent;
+  box-shadow: 0 0 0 1.5px #1a0f06, inset 0 0 0 1.5px rgb(0 0 0 / 0.7), inset 0 3px 6px rgb(255 220 150 / 0.15), 0 4px 8px rgb(0 0 0 / 0.55);
+}
+.ec-ring-thin { border-width: 2px; }
+.ec-ring-red {
+  background:
+    radial-gradient(circle at 50% 35%, #a3221b 0%, #5c0e0a 60%, #2e0604 100%) padding-box,
+    conic-gradient(from 200deg, #fff0b3, #c98a1e, #6b3f0a, #f6c759, #fff3c9, #a3660f, #5a3407, #e7b042, #fff0b3) border-box;
+}
+
+/* 빨간 알림 숫자 */
+.ec-badge {
+  position: absolute;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 9999px;
+  background: radial-gradient(circle at 40% 30%, #ff8a7a, #e0241a 55%, #8a0b05);
+  border: 1.5px solid #fff3e6;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.7);
+  color: #fff;
+  font-family: var(--font-display);
+  font-size: 10.5px;
+  line-height: 14px;
+  text-align: center;
+  text-shadow: 0 1px 0 rgb(0 0 0 / 0.6);
+}
+
+/* 재화 칸 — 어두운 알약 + 왼쪽 아이콘 + 오른쪽 금색 [+] */
+.ec-pill {
+  display: flex;
+  align-items: center;
+  height: 24px;
+  border-radius: 9999px;
+  background: linear-gradient(180deg, rgb(20 14 10 / 0.88), rgb(40 30 22 / 0.88));
+  border: 1.5px solid #7a6141;
+  box-shadow: inset 0 2px 4px rgb(0 0 0 / 0.7), 0 1px 0 rgb(255 230 180 / 0.12);
+}
+.ec-plus {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 21px;
+  height: 21px;
+  border-radius: 5px;
+  background: linear-gradient(180deg, #fff1b0 0%, #f2b230 45%, #a65f08 100%);
+  border: 1.5px solid #4a2a05;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.8), 0 1px 2px rgb(0 0 0 / 0.6);
+  color: #4a2405;
+  font-family: var(--font-display);
+  font-size: 16px;
+  line-height: 1;
+}
+
+/* 금색 입체 버튼 (보상 받기 · 출격) */
+.ec-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 8px;
+  border: 2px solid #2a1606;
+  font-family: var(--font-display);
+  font-weight: 400;
+  color: #fff;
+  overflow: hidden;
+  isolation: isolate;
+  transition: transform 70ms, filter 70ms;
+}
+.ec-btn::before {
+  content: "";
+  position: absolute;
+  inset: 2px 3px 50% 3px;
+  border-radius: 5px 5px 40% 40% / 5px 5px 30% 30%;
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.45), rgb(255 255 255 / 0.05));
+  z-index: -1;
+  pointer-events: none;
+}
+.ec-btn:active { transform: translateY(2px); filter: brightness(1.1); }
+.ec-btn-gold {
+  background: linear-gradient(180deg, #fff3b8 0%, #ffd34d 25%, #eea21c 60%, #b8650a 100%);
+  box-shadow: inset 0 0 0 1.5px #ffe9a0, inset 0 -3px 0 rgb(120 55 0 / 0.55), 0 3px 0 #3a1d04, 0 6px 10px rgb(0 0 0 / 0.5);
+  color: #fff;
+  text-shadow: -1px -1px 0 #6b3304, 1px -1px 0 #6b3304, -1px 1px 0 #6b3304, 1px 1px 0 #6b3304, 0 2px 0 #4a2203;
+}
+.ec-btn-red {
+  background:
+    linear-gradient(180deg, #ff6b4f 0%, #d8261a 40%, #8e0f08 100%) padding-box,
+    linear-gradient(180deg, #ffe08a, #b06d10) border-box;
+  border: 3px solid transparent;
+  box-shadow: 0 0 0 1.5px #2a0a04, inset 0 -3px 0 rgb(60 0 0 / 0.5), 0 3px 0 #2a0703, 0 6px 12px rgb(0 0 0 / 0.55);
+  text-shadow: -1px -1px 0 #4a0603, 1px -1px 0 #4a0603, -1px 1px 0 #4a0603, 1px 1px 0 #4a0603, 0 2px 0 #300302;
+}
+.ec-btn-wood {
+  background:
+    repeating-linear-gradient(90deg, rgb(0 0 0 / 0.06) 0 3px, transparent 3px 11px),
+    linear-gradient(180deg, #a8754a 0%, #7a4d2a 45%, #4f2f17 100%);
+  box-shadow: inset 0 0 0 1.5px #c99a6a, inset 0 -3px 0 rgb(30 15 5 / 0.5), 0 3px 0 #1f1208, 0 6px 10px rgb(0 0 0 / 0.5);
+  color: #ffeccc;
+  text-shadow: -1px -1px 0 #2a1608, 1px -1px 0 #2a1608, -1px 1px 0 #2a1608, 1px 1px 0 #2a1608, 0 2px 0 #1a0d04;
+}
+.ec-btn-teal {
+  background: linear-gradient(180deg, #8ff0ff 0%, #28b4d8 40%, #0b5d86 100%);
+  box-shadow: inset 0 0 0 1.5px #c4f6ff, inset 0 -3px 0 rgb(0 40 70 / 0.5), 0 3px 0 #04263a, 0 6px 10px rgb(0 0 0 / 0.5);
+  text-shadow: -1px -1px 0 #053650, 1px -1px 0 #053650, -1px 1px 0 #053650, 1px 1px 0 #053650, 0 2px 0 #032234;
+}
+.ec-btn-dark {
+  background: linear-gradient(180deg, #5a4e42 0%, #352c24 50%, #1f1914 100%);
+  box-shadow: inset 0 0 0 1.5px #8a7458, inset 0 -3px 0 rgb(0 0 0 / 0.45), 0 3px 0 #0e0b08, 0 6px 10px rgb(0 0 0 / 0.5);
+  color: #f2e6cf;
+  text-shadow: -1px -1px 0 #120d09, 1px -1px 0 #120d09, -1px 1px 0 #120d09, 1px 1px 0 #120d09;
+}
+.ec-btn-violet {
+  background: linear-gradient(180deg, #e3c8ff 0%, #9b5cf6 40%, #4c1a9a 100%);
+  box-shadow: inset 0 0 0 1.5px #efe0ff, inset 0 -3px 0 rgb(30 0 70 / 0.5), 0 3px 0 #1d0742, 0 6px 10px rgb(0 0 0 / 0.5);
+  text-shadow: -1px -1px 0 #2b0a5c, 1px -1px 0 #2b0a5c, -1px 1px 0 #2b0a5c, 1px 1px 0 #2b0a5c, 0 2px 0 #1d0742;
+}
+
+/* 나무판 줄 (도전과제 · 목록) */
+.ec-plank {
+  position: relative;
+  border-radius: 6px;
+  background:
+    repeating-linear-gradient(0deg, rgb(0 0 0 / 0.07) 0 2px, transparent 2px 9px),
+    linear-gradient(180deg, #6e4a2e 0%, #57381f 50%, #432a16 100%);
+  border: 2px solid #26170b;
+  box-shadow: inset 0 1px 0 rgb(255 210 160 / 0.25), inset 0 -2px 0 rgb(0 0 0 / 0.35), 0 2px 4px rgb(0 0 0 / 0.5);
+}
+/* 양피지 (책 · 도감) */
+.ec-parch {
+  position: relative;
+  border-radius: 8px;
+  background:
+    radial-gradient(130% 100% at 50% 50%, transparent 55%, rgb(120 80 30 / 0.35) 100%),
+    linear-gradient(180deg, #f3e2bd 0%, #e8d2a4 50%, #dcc08a 100%);
+  border: 3px solid #5a3b1c;
+  box-shadow: inset 0 0 0 1.5px #c9a46a, inset 0 0 20px rgb(120 80 30 / 0.3), 0 0 0 1.5px #1f1208, 0 8px 18px rgb(0 0 0 / 0.55);
+  color: #3a2410;
+}
+/* 어두운 룬 바닥 (영웅 · 관리 화면 배경) */
+.ec-rune-bg {
+  background:
+    radial-gradient(60% 70% at 32% 55%, rgb(255 236 170 / 0.22), transparent 60%),
+    repeating-radial-gradient(circle at 32% 55%, transparent 0 38px, rgb(255 255 255 / 0.035) 38px 40px, transparent 40px 70px),
+    conic-gradient(from 0deg at 32% 55%, rgb(255 255 255 / 0.02) 0 10deg, transparent 10deg 30deg, rgb(255 255 255 / 0.02) 30deg 40deg, transparent 40deg 60deg),
+    linear-gradient(180deg, #2b3133 0%, #1b2022 60%, #121516 100%);
+}
+
+/* 프로그레스 바 (금색) */
+.ec-bar {
+  position: relative;
+  height: 11px;
+  border-radius: 9999px;
+  background: linear-gradient(180deg, #120b06, #2a1d12);
+  border: 1.5px solid #120a04;
+  box-shadow: inset 0 2px 3px rgb(0 0 0 / 0.8), 0 1px 0 rgb(255 220 160 / 0.15);
+  overflow: hidden;
+}
+.ec-bar > i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 9999px;
+  background: linear-gradient(180deg, #fff2a8 0%, #ffcc33 45%, #e08a0c 100%);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.7);
+}
+
+/* 탭 (가방 · 영웅) */
+.ec-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 16px;
+  border-radius: 8px 8px 4px 4px;
+  font-family: var(--font-display);
+  color: #c9b48f;
+  background: linear-gradient(180deg, #4a3a2a 0%, #2c2219 100%);
+  border: 2px solid #120b06;
+  box-shadow: inset 0 1px 0 rgb(255 220 170 / 0.2);
+  text-shadow: 0 1px 0 #000;
+}
+.ec-tab-on {
+  color: #fff;
+  background: linear-gradient(180deg, #fff1a8 0%, #f5bb2c 45%, #b8690a 100%);
+  border-color: #3a1d04;
+  box-shadow: inset 0 0 0 1.5px #ffe9a0, 0 0 10px rgb(255 190 60 / 0.35);
+  text-shadow: -1px -1px 0 #6b3304, 1px -1px 0 #6b3304, -1px 1px 0 #6b3304, 1px 1px 0 #6b3304, 0 2px 0 #4a2203;
+}
+
+/* 금색 원 닫기 버튼 */
+.ec-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9999px;
+  background: radial-gradient(circle at 50% 35%, #fff3b0, #f2b230 50%, #9a5806);
+  border: 2.5px solid #2a1604;
+  box-shadow: inset 0 0 0 1.5px #ffe9a0, 0 3px 6px rgb(0 0 0 / 0.6);
+  color: #2a1604;
+}
+
+/* 칸 (장비 · 카드 슬롯) */
+.ec-slot {
+  position: relative;
+  border-radius: 6px;
+  background: radial-gradient(90% 80% at 50% 30%, #2f5560 0%, #173038 60%, #0d1c21 100%);
+  border: 2px solid #0a0604;
+  box-shadow: inset 0 0 0 1.5px #8a6a36, inset 0 0 10px rgb(0 0 0 / 0.6), 0 2px 3px rgb(0 0 0 / 0.5);
+}
+.ec-slot-on {
+  box-shadow: inset 0 0 0 2px #ffd34d, 0 0 12px rgb(255 200 60 / 0.6), inset 0 0 10px rgb(0 0 0 / 0.5);
+}
+
+/* 밝은 빛줄기 배경 (획득 · 결과 연출) */
+.ec-rays {
+  background:
+    radial-gradient(circle at 50% 55%, rgb(255 250 210 / 0.95) 0%, rgb(255 220 110 / 0.6) 18%, transparent 45%),
+    repeating-conic-gradient(from 0deg at 50% 55%, rgb(255 230 140 / 0.35) 0 6deg, transparent 6deg 18deg),
+    radial-gradient(circle at 50% 55%, #7a5a14 0%, #3a2808 60%, #1a1204 100%);
+}
+}
+
+@keyframes ec-spin {
+  to { transform: rotate(360deg); }
+}
+.animate-ec-spin {
+  animation: ec-spin 30s linear infinite;
+}
+@keyframes ec-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-3px); }
+}
+.animate-ec-bob {
+  animation: ec-bob 1.6s ease-in-out infinite;
 }
