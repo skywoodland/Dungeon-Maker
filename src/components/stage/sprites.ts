@@ -1369,7 +1369,7 @@ let rimCv: HTMLCanvasElement | null = null;
 function rimLight(s: C, side: number) {
   if (!scratch) return;
   if (!rimCv) rimCv = document.createElement("canvas");
-  if (rimCv.width < side) {
+  if (rimCv.width < side || rimCv.height < side) {
     rimCv.width = rimCv.height = Math.max(side, 160);
   }
   const m = rimCv.getContext("2d")!;
@@ -1407,7 +1407,8 @@ export function drawSpriteLit(ctx: C, id: SpriteId, r: number, o: SpriteOpts, fl
     return;
   }
   if (!scratch) scratch = document.createElement("canvas");
-  if (scratch.width < side) {
+  // 캔버스 기본 크기는 300x150 — 높이까지 확인하지 않으면 아래쪽(다리)이 잘린다
+  if (scratch.width < side || scratch.height < side) {
     scratch.width = Math.max(side, 160);
     scratch.height = scratch.width;
   }
@@ -1421,7 +1422,7 @@ export function drawSpriteLit(ctx: C, id: SpriteId, r: number, o: SpriteOpts, fl
   s.setTransform(1, 0, 0, 1, 0, 0);
   if (recolor) {
     if (!scratchMask) scratchMask = document.createElement("canvas");
-    if (scratchMask.width < scratch.width) {
+    if (scratchMask.width < scratch.width || scratchMask.height < scratch.height) {
       scratchMask.width = scratch.width;
       scratchMask.height = scratch.height;
     }
