@@ -6,12 +6,12 @@
  * 영구 스탯 강화는 없다 — 골드는 "새로 여는 것"에만 쓴다.
  */
 
-import { Check, ChevronLeft, Coins, Crown, Lock, Minus, Plus, Swords } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { Check, ChevronLeft, ChevronRight, Coins, Crown, Lock, Minus, Plus, Swords } from "lucide-react";
+import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 
 import { DECK_MAX, LORDS, LORD_IDS, LORD_TIER_COST, LORD_TIER_STAT, MONSTERS, MONSTER_IDS, SKILLS, TRAPS, TRAP_IDS } from "@/data/balance";
 import { playSfx } from "@/engine/sound";
-import { isCardUnlocked, lordShopOpen, shopOpen, useGameStore } from "@/store/useGameStore";
+import { DECK_SLOTS, isCardUnlocked, lordShopOpen, shopOpen, useGameStore } from "@/store/useGameStore";
 import { branchHint, cardBrief } from "@/data/describe";
 import { LORD_BARKS, LORD_SKINS, skinFilter } from "@/data/story";
 import { cardKey, type Branch, type CardRef, type LordId } from "@/types/game";
@@ -36,6 +36,7 @@ export function cardName(c: CardRef): string {
 export function LegionScene() {
   const changeScene = useGameStore((s) => s.changeScene);
   const deck = useGameStore((s) => s.deck);
+  const deckSlot = useGameStore((s) => s.deckSlot);
   const selectedStage = useGameStore((s) => s.selectedStage);
   const [tab, setTab] = useState<Tab>("MONSTER");
   const [sel, setSel] = useState<Sel>({ kind: "MONSTER", id: "goblin" });
@@ -56,7 +57,9 @@ export function LegionScene() {
           <ChevronLeft className="size-5" />
         </IconButton>
         <p className="text-[15px] font-extrabold text-bone">군단</p>
-        <span className="text-[11px] text-ash">덱 {deck.cards.length}/{DECK_MAX}</span>
+        <span className="text-[11px] text-ash">
+          덱 {deckSlot + 1} · {deck.cards.length}/{DECK_MAX}
+        </span>
         <div className="ml-auto flex items-center gap-1.5">
           <GameButton className="h-8 px-2.5 text-[11.5px]" onClick={() => changeScene("TALENT")}>
             <Crown className="size-3.5" /> 특성
@@ -73,7 +76,13 @@ export function LegionScene() {
 
       <div className="relative flex min-h-0 flex-1 gap-2 p-2">
         {/* 덱 */}
-        <DeckPanel onPick={(s) => setSel(s)} />
+        <DeckPanel
+          onPick={(s) => setSel(s)}
+          onSlot={(n) => {
+            setSel((cur) => (cur.kind === "LORD" ? { kind: "LORD", id: useGameStore.getState().deck.lord } : cur));
+            toast.show(`덱 ${n + 1}로 바꿨어요`);
+          }}
+        />
 
         {/* 목록 */}
         <div className="flex min-w-0 flex-1 flex-col rounded-xl border border-stone-800 bg-black/40 p-1.5">
@@ -107,13 +116,94 @@ export function LegionScene() {
   );
 }
 
-function DeckPanel({ onPick }: { onPick: (s: Sel) => void }) {
+/** 끌기로 인정하는 손가락 이동 (화면 px) */
+const DRAG_SLOP_PX = 8;
+
+/**
+ * 왼쪽 덱 패널 — 프리셋 [1][2][3] + 군주 + 카드 8칸.
+ * 카드를 누르면 상세, 끌어서 다른 칸에 놓으면 순서가 바뀐다 (전투 원형 메뉴도 이 순서).
+ * 터치 탭 보정(rescueTaps)과 겹치지 않도록 data-raw-pointer 로 포인터를 직접 처리한다.
+ */
+function DeckPanel({ onPick, onSlot }: { onPick: (s: Sel) => void; onSlot: (slot: number) => void }) {
   const deck = useGameStore((s) => s.deck);
+  const deckSlot = useGameStore((s) => s.deckSlot);
+  const selectDeckSlot = useGameStore((s) => s.selectDeckSlot);
+  const moveDeckCard = useGameStore((s) => s.moveDeckCard);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const press = useRef<{ id: number; from: number; x: number; y: number; dragging: boolean } | null>(null);
+  const [drag, setDrag] = useState<{ from: number; over: number | null; x: number; y: number } | null>(null);
   const slots = Array.from({ length: DECK_MAX }, (_, i) => deck.cards[i] ?? null);
+  const n = deck.cards.length;
+
+  /** 화면 좌표 → 패널 안 가상 좌표 (스테이지가 transform: scale 로 확대돼 있다) */
+  const local = (e: { clientX: number; clientY: number }) => {
+    const el = panelRef.current!;
+    const r = el.getBoundingClientRect();
+    const k = r.width / el.offsetWidth || 1;
+    return { x: (e.clientX - r.left) / k, y: (e.clientY - r.top) / k };
+  };
+  const slotAt = (e: { clientX: number; clientY: number }) => {
+    const hit = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>("[data-deck-slot]");
+    return hit ? Math.min(Number(hit.dataset.deckSlot), n - 1) : null;
+  };
+
+  const onDown = (i: number) => (e: ReactPointerEvent<HTMLButtonElement>) => {
+    if (e.button > 0) return;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    press.current = { id: e.pointerId, from: i, x: e.clientX, y: e.clientY, dragging: false };
+  };
+  const onMove = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    const pr = press.current;
+    if (!pr || pr.id !== e.pointerId) return;
+    if (!pr.dragging && Math.hypot(e.clientX - pr.x, e.clientY - pr.y) < DRAG_SLOP_PX) return;
+    pr.dragging = true;
+    setDrag({ from: pr.from, over: slotAt(e), ...local(e) });
+  };
+  const onUp = (c: CardRef) => (e: ReactPointerEvent<HTMLButtonElement>) => {
+    const pr = press.current;
+    press.current = null;
+    if (!pr || pr.id !== e.pointerId) return;
+    setDrag(null);
+    if (!pr.dragging) {
+      playSfx("CLICK");
+      onPick(c);
+      return;
+    }
+    const to = slotAt(e);
+    if (to !== null && to !== pr.from) {
+      moveDeckCard(pr.from, to);
+      playSfx("CLICK");
+    }
+  };
+  const onCancel = () => {
+    press.current = null;
+    setDrag(null);
+  };
+  const dragCard = drag ? deck.cards[drag.from] : null;
+
   return (
-    <div className="flex w-[132px] shrink-0 flex-col gap-1.5 rounded-xl border border-amber-900/40 bg-black/50 p-1.5">
+    <div ref={panelRef} data-raw-pointer className="relative flex w-[132px] shrink-0 flex-col gap-1.5 rounded-xl border border-amber-900/40 bg-black/50 p-1.5">
+      {/* 프리셋 */}
+      <div className="grid grid-cols-3 gap-1">
+        {Array.from({ length: DECK_SLOTS }, (_, i) => (
+          <GameButton
+            key={i}
+            variant={i === deckSlot ? "primary" : "secondary"}
+            className="h-7 px-0 text-[11px]"
+            aria-label={`덱 ${i + 1}`}
+            aria-pressed={i === deckSlot}
+            onClick={() => {
+              if (i === deckSlot) return;
+              selectDeckSlot(i);
+              onSlot(i);
+            }}
+          >
+            덱 {i + 1}
+          </GameButton>
+        ))}
+      </div>
       <button type="button" onClick={() => onPick({ kind: "LORD", id: deck.lord })} className="flex items-center gap-1.5 rounded-lg border border-amber-500/60 bg-gradient-to-r from-amber-950/80 to-black p-1">
-        <SpriteToken id={deck.lord} size={36} animate={false} />
+        <SpriteToken id={deck.lord} size={32} animate={false} />
         <div className="min-w-0 text-left">
           <p className="text-[9px] font-bold text-amber-300">군주</p>
           <p className="truncate text-[11.5px] font-extrabold text-bone">{LORDS[deck.lord].name}</p>
@@ -122,17 +212,50 @@ function DeckPanel({ onPick }: { onPick: (s: Sel) => void }) {
       <div className="grid flex-1 grid-cols-2 gap-1">
         {slots.map((c, i) =>
           c ? (
-            <button key={cardKey(c)} type="button" onClick={() => onPick(c)} className="flex flex-col items-center justify-center rounded-md border border-stone-600 bg-stone-900/80">
-              <SpriteToken id={cardSprite(c)} size={30} animate={false} />
+            <button
+              key={cardKey(c)}
+              type="button"
+              data-deck-slot={i}
+              onPointerDown={onDown(i)}
+              onPointerMove={onMove}
+              onPointerUp={onUp(c)}
+              onPointerCancel={onCancel}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") onPick(c);
+              }}
+              style={{ touchAction: "none" }}
+              className={cx(
+                "relative flex flex-col items-center justify-center rounded-md border bg-stone-900/80 transition-[opacity,border-color]",
+                drag?.from === i ? "border-dashed border-amber-500/60 opacity-30" : drag?.over === i ? "border-amber-300 bg-amber-950/70" : "border-stone-600",
+              )}
+            >
+              <span className="absolute top-0.5 left-1 font-mono text-[8.5px] font-black text-ash">{i + 1}</span>
+              <SpriteToken id={cardSprite(c)} size={28} animate={false} />
               <span className="w-full truncate px-0.5 text-center text-[9px] font-bold text-bone">{cardName(c)}</span>
             </button>
           ) : (
-            <div key={`e${i}`} className="flex items-center justify-center rounded-md border border-dashed border-stone-700 text-[9px] text-stone-600">
+            <div
+              key={`e${i}`}
+              data-deck-slot={i}
+              className={cx("flex items-center justify-center rounded-md border border-dashed text-[9px]", drag && drag.over === n - 1 && i >= n ? "border-amber-500/50 text-amber-300/70" : "border-stone-700 text-stone-600")}
+            >
               빈 칸
             </div>
           ),
         )}
       </div>
+      <p className="text-center text-[8.5px] leading-tight text-ash">카드를 끌어 순서 변경</p>
+
+      {/* 끌고 있는 카드 */}
+      {dragCard && drag ? (
+        <div
+          className="pointer-events-none absolute z-20 flex h-[52px] w-[56px] -translate-x-1/2 -translate-y-1/2 scale-110 flex-col items-center justify-center rounded-md border border-amber-300 bg-stone-900/95 shadow-[0_6px_16px_rgb(0_0_0/0.8)]"
+          style={{ left: drag.x, top: drag.y }}
+        >
+          <SpriteToken id={cardSprite(dragCard)} size={28} animate={false} />
+          <span className="w-full truncate px-0.5 text-center text-[9px] font-bold text-bone">{cardName(dragCard)}</span>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -230,7 +353,8 @@ function BranchBox({ card, branch, toast }: { card: CardRef; branch: Branch; toa
 function CardDetail({ card, toast }: { card: CardRef; toast: (t: ReactNode) => void }) {
   const st = useGameStore();
   const owned = isCardUnlocked(st, card);
-  const inDeck = st.deck.cards.some((c) => cardKey(c) === cardKey(card));
+  const deckIdx = st.deck.cards.findIndex((c) => cardKey(c) === cardKey(card));
+  const inDeck = deckIdx >= 0;
   const def = card.kind === "MONSTER" ? MONSTERS[card.id] : TRAPS[card.id];
   const open = shopOpen(st, def.unlock.afterStage);
   const m = card.kind === "MONSTER" ? MONSTERS[card.id] : null;
@@ -292,17 +416,29 @@ function CardDetail({ card, toast }: { card: CardRef; toast: (t: ReactNode) => v
       </div>
       <div className="mt-1.5">
         {owned ? (
-          <GameButton variant={inDeck ? "secondary" : "primary"} className="h-9 w-full text-[12.5px]" onClick={toggle}>
+          <div className="flex gap-1">
             {inDeck ? (
-              <>
-                <Minus className="size-4" /> 덱에서 빼기
-              </>
-            ) : (
-              <>
-                <Plus className="size-4" /> 덱에 넣기
-              </>
-            )}
-          </GameButton>
+              <GameButton className="h-9 w-8 shrink-0 px-0" aria-label="덱에서 앞으로" disabled={deckIdx === 0} onClick={() => st.moveDeckCard(deckIdx, deckIdx - 1)}>
+                <ChevronLeft className="size-4" />
+              </GameButton>
+            ) : null}
+            <GameButton variant={inDeck ? "secondary" : "primary"} className="h-9 min-w-0 flex-1 text-[12.5px]" onClick={toggle}>
+              {inDeck ? (
+                <>
+                  <Minus className="size-4" /> {deckIdx + 1}번 · 빼기
+                </>
+              ) : (
+                <>
+                  <Plus className="size-4" /> 덱 {st.deckSlot + 1}에 넣기
+                </>
+              )}
+            </GameButton>
+            {inDeck ? (
+              <GameButton className="h-9 w-8 shrink-0 px-0" aria-label="덱에서 뒤로" disabled={deckIdx === st.deck.cards.length - 1} onClick={() => st.moveDeckCard(deckIdx, deckIdx + 1)}>
+                <ChevronRight className="size-4" />
+              </GameButton>
+            ) : null}
+          </div>
         ) : open ? (
           <GameButton variant="primary" className="h-9 w-full text-[12.5px]" disabled={st.gold < def.unlock.gold} onClick={unlock}>
             <Coins className="size-4" /> {fmt(def.unlock.gold)} 골드로 해금
