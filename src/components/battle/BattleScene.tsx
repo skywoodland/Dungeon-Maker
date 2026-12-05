@@ -12,7 +12,7 @@
  * - 준비 시간 40초로 시작 (DEPLOY 화면 없음). 결과는 전투 화면 위 오버레이.
  */
 
-import { ChartNoAxesColumn, Gauge, Heart, Lock, Pause, Shield, Skull, Star, Swords, Target } from "lucide-react";
+import { ChartNoAxesColumn, Gauge, Lock, Pause, Shield, Skull, Star, Target } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type WheelEvent as ReactWheelEvent } from "react";
 
 import { ENEMIES, FEATURE_TEXT, LORDS, SKILLS, SKILL_AIM_SLOWMO, LORD_TIER_STAT, STAGE_COUNT, STAR_LIVES, TRAPS } from "@/data/balance";
@@ -73,7 +73,8 @@ import { BATTLE_SPEEDS, type Branch, type CardRef, type EnemyId, type StoryCard,
 
 import { StoryCardModal } from "../modals/StoryCardModal";
 import { GuideCard, skipAllGuides } from "../ui/GuideCard";
-import { cx, useToast } from "../ui/GameUI";
+import { GameIcon } from "../ui/GameIcons";
+import { Ribbon, cx, useToast } from "../ui/GameUI";
 import { SpriteToken } from "../ui/SpriteToken";
 import { VIEW_H, VIEW_W, clampCamera, clampZoom, fitZoom, screenToWorld, worldToScreen, zoomAt, type Camera } from "./camera";
 import { DamageMeter, InfoBar, LordPanel, PauseMenu, ResultPanel, RingButton, TIER_NAME, WavePreview, branchLabel, cardSprite, ringSlot } from "./parts";
@@ -1264,65 +1265,83 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
         <canvas ref={canvasRef} className="absolute inset-0 block" style={{ width: VIEW_W, height: VIEW_H }} />
       </div>
 
-      {/* 상단 HUD */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex h-[38px] items-center gap-1.5 bg-gradient-to-b from-black/85 to-transparent px-2">
-        <button
-          type="button"
-          onClick={() => toast.show(`생명: 적이 코어에 닿으면 줄어요. ${starRule} · 보스가 닿으면 즉시 패배`)}
-          className={cx("pointer-events-auto flex items-center gap-1 rounded-full border py-0.5 pr-1.5 pl-1", s.time - leakT.current < 1.2 ? "animate-pulse border-red-400 bg-red-950/80" : "hud-chip")}
-        >
-          <Heart className="size-4 fill-red-500 text-red-500" />
-          <span className="font-mono text-[13px] font-black text-red-100 tabular-nums">{s.lives}</span>
-          <span className="flex">
-            {[0, 1, 2].map((i) => (
-              <Star key={i} className={cx("size-2.5", i < starsNow ? "fill-amber-300 text-amber-300" : "text-stone-600")} />
-            ))}
-          </span>
-        </button>
-        <button type="button" onClick={() => toast.show("마력: 소환 · 강화 · 군주 강화 · 재건에 써요. 초당 자동으로 차고, 적을 처치하면 더 얻어요")} className="pointer-events-auto flex items-center gap-1 rounded-full border border-violet-400/50 hud-chip py-0.5 pr-2 pl-1">
-          <span className="flex size-4 items-center justify-center rounded-full bg-gradient-to-b from-violet-300 to-indigo-700 text-[9px] font-black text-indigo-950">◆</span>
-          <span className="font-mono text-[13px] font-black text-violet-100 tabular-nums">{Math.floor(s.mana)}</span>
-          <span className="font-mono text-[9px] text-violet-300/70">+{manaRegen(s).toFixed(1)}/s</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => toast.show("지휘: 동시에 둘 수 있는 개체 한도. 카드마다 칸을 차지하고, 보조 코어가 살아 있으면 늘어나요")}
-          className={cx("pointer-events-auto flex items-center gap-1 rounded-full border py-0.5 pr-2 pl-1.5", cmdUsed >= cmdCap ? "border-amber-400/80 bg-amber-950/80" : "hud-chip")}
-        >
-          <Swords className="size-3.5 text-amber-200" />
-          <span className="text-[9px] font-bold text-amber-200/80">지휘</span>
-          <span className="font-mono text-[12px] font-bold text-amber-100 tabular-nums">
-            {cmdUsed}/{cmdCap}
-          </span>
-        </button>
-        <div className="mx-auto flex flex-col items-center leading-tight">
-          <span className="text-[12.5px] font-extrabold text-bone [text-shadow:0_1px_3px_black]">
-            {prep ? "준비 시간" : `웨이브 ${s.waveIdx} / ${s.stage.waves.length}`}
-            {next !== null ? <span className="ml-1.5 font-mono text-amber-200">· 다음 {Math.ceil(next)}s</span> : null}
-          </span>
-          <span className="text-[9.5px] text-ash [text-shadow:0_1px_2px_black]">
+      {/* 상단 HUD (v8) — 왼쪽 자원 · 가운데 생명/웨이브 판 · 오른쪽 금테 원 버튼 */}
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex h-[48px] items-start gap-1.5 bg-gradient-to-b from-black/70 to-transparent px-2 pt-1">
+        <div className="flex flex-col gap-1">
+          <button type="button" onClick={() => toast.show("마력: 소환 · 강화 · 군주 강화 · 재건에 써요. 초당 자동으로 차고, 적을 처치하면 더 얻어요")} className="ec-pill pointer-events-auto flex h-[20px] items-center gap-1 pr-2 pl-0.5">
+            <GameIcon name="crystal" size={18} />
+            <span className="ec-num text-[13px] text-violet-100">{Math.floor(s.mana)}</span>
+            <span className="font-mono text-[9px] font-bold text-violet-300/80">+{manaRegen(s).toFixed(1)}/s</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => toast.show("지휘: 동시에 둘 수 있는 개체 한도. 카드마다 칸을 차지하고, 보조 코어가 살아 있으면 늘어나요")}
+            className={cx("ec-pill pointer-events-auto flex h-[20px] items-center gap-1 pr-2 pl-0.5", cmdUsed >= cmdCap && "ring-2 ring-amber-400")}
+          >
+            <GameIcon name="helmet" size={18} />
+            <span className="text-[9px] font-bold text-amber-200/80">지휘</span>
+            <span className="ec-num text-[12px] text-amber-100">
+              {cmdUsed}/{cmdCap}
+            </span>
+          </button>
+        </div>
+
+        {/* 가운데 판 */}
+        <div className="mx-auto flex flex-col items-center">
+          <div className="flex items-center">
+            {/* 생명 (초록) */}
+            <button type="button" onClick={() => toast.show(`생명: 적이 코어에 닿으면 줄어요. ${starRule} · 보스가 닿으면 즉시 패배`)} className="pointer-events-auto relative flex items-center">
+              <span className={cx("ec-ring ec-ring-thin relative z-10 flex size-[34px] items-center justify-center", s.time - leakT.current < 1.2 && "animate-pulse ring-2 ring-red-500")}>
+                <GameIcon name="heart" size={20} />
+              </span>
+              <span className="relative -ml-2 h-[16px] w-[118px] overflow-hidden rounded-r-full border-2 border-black bg-[#1a0e08] shadow-[inset_0_2px_3px_rgb(0_0_0/0.8)]">
+                <i className="absolute inset-y-0 left-0 rounded-r-full bg-gradient-to-b from-[#c8ff7a] via-[#4cc02a] to-[#1e7a10] transition-[width] duration-300" style={{ width: `${(s.lives / Math.max(1, s.maxLives)) * 100}%` }} />
+                <span className="ec-text absolute inset-0 flex items-center justify-center gap-1 pl-2 text-[11px] leading-none">
+                  {s.lives}
+                  <span className="flex">
+                    {[0, 1, 2].map((i) => (
+                      <Star key={i} className={cx("size-2.5", i < starsNow ? "fill-amber-300 text-black" : "fill-stone-700 text-black")} strokeWidth={1.5} />
+                    ))}
+                  </span>
+                </span>
+              </span>
+            </button>
+            {/* 웨이브 메달 */}
+            <div className="relative z-20 -mx-1.5 flex h-[40px] min-w-[66px] flex-col items-center justify-center rounded-[10px] border-2 border-black bg-[radial-gradient(circle_at_50%_30%,#fff3b0,#f2b230_55%,#9a5806)] px-1.5 shadow-[inset_0_-3px_0_rgb(0_0_0/0.25),0_2px_4px_rgb(0_0_0/0.6)]">
+              <span className="font-[family-name:var(--font-display)] text-[15px] leading-none text-[#3a1a02]">{prep ? "준비" : `${s.waveIdx}/${s.stage.waves.length}`}</span>
+              <span className="mt-0.5 font-mono text-[9.5px] leading-none font-black text-[#5a2a04]">{next !== null ? `다음 ${Math.ceil(next)}s` : "마지막"}</span>
+            </div>
+            {/* 웨이브 진행 (빨강) */}
+            <div className="relative flex items-center">
+              <span className="relative -mr-2 h-[16px] w-[118px] overflow-hidden rounded-l-full border-2 border-black bg-[#1a0e08] shadow-[inset_0_2px_3px_rgb(0_0_0/0.8)]">
+                <i className="absolute inset-y-0 right-0 rounded-l-full bg-gradient-to-b from-[#ff9a7a] via-[#d42a1a] to-[#7a0a06] transition-[width] duration-300" style={{ width: `${(1 - s.waveIdx / Math.max(1, s.stage.waves.length)) * 100}%` }} />
+                <span className="ec-text absolute inset-0 flex items-center justify-center pr-2 text-[10.5px] leading-none">{prep ? `모험가 ${stageHeadcount(stage)}` : `남은 적 ${remaining}`}</span>
+              </span>
+              <span className="ec-ring ec-ring-thin ec-ring-red relative z-10 flex size-[34px] items-center justify-center">
+                <GameIcon name="skull" size={20} />
+              </span>
+            </div>
+          </div>
+          <span className="ec-text -mt-0.5 text-[9.5px]">
             {stage.difficulty === "HEROIC" ? "영웅 " : ""}
-            {stage.label} {stage.name} · {prep ? `모험가 ${stageHeadcount(stage)}명` : `남은 적 ${remaining}`}
+            {stage.label} {stage.name}
           </span>
         </div>
-        <div className="pointer-events-auto flex items-center gap-1">
-          <button
-            type="button"
-            aria-label="딜 미터"
-            onClick={() => toggleMeter(!meter)}
-            className={cx("flex size-7 items-center justify-center rounded-md border hud-chip", meter ? "border-amber-400/80 text-amber-200" : "border-stone-500/60 text-bone")}
-          >
-            <ChartNoAxesColumn className="size-4" />
+
+        <div className="pointer-events-auto flex items-center gap-1.5 pt-0.5">
+          <button type="button" aria-label="딜 미터" onClick={() => toggleMeter(!meter)} className={cx("ec-ring ec-ring-thin flex size-[36px] items-center justify-center text-amber-100", meter && "ring-2 ring-[#ffd34d]")}>
+            <ChartNoAxesColumn className="size-[18px]" strokeWidth={3} />
           </button>
           <button
             type="button"
+            aria-label={`속도 ${speed}x`}
             onClick={() => updateSettings({ battleSpeed: BATTLE_SPEEDS[(BATTLE_SPEEDS.indexOf(speed) + 1) % BATTLE_SPEEDS.length] })}
-            className="h-7 min-w-[40px] rounded-md border border-stone-500/60 hud-chip px-1.5 font-mono text-[12px] font-black text-amber-100"
+            className={cx("ec-ring ec-ring-thin flex size-[36px] items-center justify-center", speed > 1 && "ring-2 ring-[#ffd34d]")}
           >
-            {speed}x
+            <span className="ec-gold text-[14px] leading-none">{speed}x</span>
           </button>
-          <button type="button" aria-label="일시정지" onClick={() => setPaused(true)} className="flex size-7 items-center justify-center rounded-md border border-stone-500/60 hud-chip text-bone">
-            <Pause className="size-4" />
+          <button type="button" aria-label="일시정지" onClick={() => setPaused(true)} className="ec-ring ec-ring-thin flex size-[36px] items-center justify-center text-amber-100">
+            <Pause className="size-[18px] fill-current" strokeWidth={2.5} />
           </button>
         </div>
       </div>
@@ -1330,12 +1349,12 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
       {meter && !result ? <DamageMeter damageBy={s.stats.damageBy} killsBy={s.stats.killsBy} takenBy={s.stats.takenBy} lordName={LORDS[s.lordId]?.name ?? ""} onClose={() => toggleMeter(false)} /> : null}
 
       {tutorialStep && !guide && !story ? (
-        <div className="pointer-events-none absolute top-[42px] left-1/2 z-10 -translate-x-1/2 animate-pulse rounded-lg border border-amber-400/70 bg-black/85 px-3 py-1 text-[12px] font-extrabold whitespace-nowrap text-amber-100">{tutorialStep}</div>
+        <div className="pointer-events-none absolute top-[52px] left-1/2 z-10 -translate-x-1/2 animate-pulse rounded-lg border border-amber-400/70 bg-black/85 px-3 py-1 text-[12px] font-extrabold whitespace-nowrap text-amber-100">{tutorialStep}</div>
       ) : null}
 
       {/* 조준 · 집결 · 군주 이동 안내 */}
       {aimSlot !== null || rallyUid !== null || lordSelected ? (
-        <div className="absolute top-[42px] left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-sky-400/70 bg-black/85 px-3 py-1" onPointerDown={(e) => e.stopPropagation()}>
+        <div className="absolute top-[52px] left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-sky-400/70 bg-black/85 px-3 py-1" onPointerDown={(e) => e.stopPropagation()}>
           <span className="text-[12px] font-extrabold text-sky-100">
             {aimSlot !== null ? `${SKILLS[LORDS[s.lordId].skills[aimSlot].id].name} — 맵을 눌러 시전 (시간 느리게)` : rallyUid !== null ? "깃발을 꽂을 곳을 누르세요" : "군주가 갈 곳을 누르세요 · 두 번 누르면 군주 보기"}
           </span>
@@ -1348,15 +1367,10 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
       {/* 배너 */}
       {banner ? (
         <div key={banner.id} className="pointer-events-none absolute top-[78px] left-1/2 z-30 -translate-x-1/2 animate-warn-banner text-center">
-          <div
-            className={cx(
-              "rounded-lg border-2 px-6 py-1.5 shadow-[0_0_24px_rgb(0_0_0/0.8)]",
-              banner.tone === "boss" ? "border-red-500 bg-red-950/90" : banner.tone === "hero" ? "border-amber-400 bg-amber-950/90" : banner.tone === "danger" ? "border-red-700 bg-black/90" : "border-amber-700/70 bg-black/85",
-            )}
-          >
-            <p className={cx("text-[17px] font-black whitespace-nowrap", banner.tone === "boss" || banner.tone === "danger" ? "text-red-200" : "text-amber-100")}>{banner.title}</p>
-            {banner.sub ? <p className="text-[10.5px] whitespace-nowrap text-bone/80">{banner.sub}</p> : null}
-          </div>
+          <Ribbon color={banner.tone === "boss" || banner.tone === "danger" ? "red" : banner.tone === "hero" ? "gold" : "violet"} className="h-[44px] min-w-[280px] px-12">
+            <span className="text-[20px] whitespace-nowrap">{banner.title}</span>
+          </Ribbon>
+          {banner.sub ? <p className="ec-text mt-0.5 text-[11px] whitespace-nowrap">{banner.sub}</p> : null}
         </div>
       ) : null}
 

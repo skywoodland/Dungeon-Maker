@@ -7,7 +7,7 @@
  * - 전리품 전당: 물리친 적의 전리품 진열 → 던전 명성 · 칭호
  */
 
-import { Check, Coins, Gem, Lock, Trophy } from "lucide-react";
+import { Check, Coins, Lock, Trophy } from "lucide-react";
 import { useState } from "react";
 
 import { ENEMIES, MONSTERS, TRAPS } from "@/data/balance";
@@ -20,6 +20,7 @@ import type { MonsterId, TrapId } from "@/types/game";
 
 import { CosmeticPreview } from "../ui/CosmeticPreview";
 import { CurrencyHud, GameButton, cx, fmt, useToast } from "../ui/GameUI";
+import { GameIcon } from "../ui/GameIcons";
 import { ModalFrame } from "./ModalFrame";
 
 type Tab = "SHOP" | "MINE" | "HALL";
@@ -37,7 +38,7 @@ export function TreasuryModal() {
   const closeOverlay = useGameStore((s) => s.closeOverlay);
   const [tab, setTab] = useState<Tab>("SHOP");
   return (
-    <ModalFrame title="보물고" icon={<Gem className="size-4" />} onClose={closeOverlay} className="h-full max-w-[680px]">
+    <ModalFrame title="보물고" icon={<GameIcon name="chest" size={24} />} onClose={closeOverlay} className="h-full max-w-[680px]">
       <div className="flex shrink-0 items-center gap-1 border-b border-amber-900/40 bg-black/30 px-2 py-1.5">
         {(
           [

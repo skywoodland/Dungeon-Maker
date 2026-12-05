@@ -5,7 +5,7 @@
  * (웹앱 카드/대시보드 스타일 금지: 돌판 패널, 금속 테두리, 불씨 하이라이트)
  */
 
-import { BookOpen, ChevronLeft, Coins, Gem, Maximize, Minimize, Settings } from "lucide-react";
+import { BookOpen, Maximize, Minimize, Settings } from "lucide-react";
 import {
   useCallback,
   useRef,
@@ -500,11 +500,22 @@ export function useToast(position = "top-16") {
   return { show, node };
 }
 
-export function StatRow({ label, value, next }: { label: string; value: ReactNode; next?: ReactNode }) {
+const STAT_ICON: [RegExp, IconName][] = [
+  [/^HP|^체력/, "heart"],
+  [/^ATK|^공격/, "swords"],
+  [/^저지|^방어/, "shield"],
+  [/^사거리|^광역/, "expand"],
+  [/^공속|^재장전|^발동|^이동/, "flame"],
+];
+
+/** 능력치 한 줄 (v8) — 아이콘 + 이름 + 금빛 숫자 */
+export function StatRow({ label, value, next, icon }: { label: string; value: ReactNode; next?: ReactNode; icon?: IconName }) {
+  const ic = icon ?? STAT_ICON.find(([re]) => re.test(label))?.[1];
   return (
-    <div className="flex items-center justify-between rounded-md bg-black/35 px-2 py-1 text-[11px]">
-      <span className="text-ash">{label}</span>
-      <span className="font-mono font-bold text-bone tabular-nums">
+    <div className="flex items-center gap-1.5 rounded-md border border-black/70 bg-gradient-to-b from-[#1a2023] to-[#262e31] px-1.5 py-[3px] shadow-[inset_0_1px_2px_rgb(0_0_0/0.6),0_1px_0_rgb(255_255_255/0.06)]">
+      {ic ? <GameIcon name={ic} size={16} /> : null}
+      <span className="text-[10.5px] font-bold text-stone-300">{label}</span>
+      <span className="ec-num ml-auto text-[12px] text-amber-100">
         {value}
         {next !== undefined ? <span className="ml-1 text-emerald-300">→ {next}</span> : null}
       </span>

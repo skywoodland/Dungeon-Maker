@@ -128,8 +128,8 @@ body {
   background:
     radial-gradient(120% 80% at 50% 0%, rgb(255 225 160 / 0.08), transparent 60%) padding-box,
     repeating-linear-gradient(45deg, rgb(255 255 255 / 0.018) 0 2px, transparent 2px 9px) padding-box,
-    linear-gradient(180deg, #2b2620 0%, #1d1915 60%, #15120f 100%) padding-box,
-    linear-gradient(180deg, #8a7458 0%, #3d3328 30%, #1f1a15 70%, #6b5a44 100%) border-box;
+    linear-gradient(180deg, #343c40 0%, #252b2e 60%, #1a1f21 100%) padding-box,
+    linear-gradient(180deg, #c9a45a 0%, #6b5226 30%, #3a2c14 70%, #a8843e 100%) border-box;
   box-shadow:
     inset 0 0 0 1px rgb(0 0 0 / 0.75),
     inset 0 2px 0 rgb(255 230 180 / 0.12),
@@ -153,13 +153,10 @@ body {
 /* 반투명 유리 패널 (전투 HUD 위 정보창) */
 .glass-panel {
   border-radius: 8px;
-  border: 1px solid transparent;
+  border: 2px solid #0e0a06;
   background:
-    linear-gradient(180deg, rgb(30 26 42 / 0.82), rgb(10 8 16 / 0.82)) padding-box,
-    linear-gradient(160deg, rgb(246 220 154 / 0.8), rgb(120 84 30 / 0.5) 40%, rgb(201 154 74 / 0.7)) border-box;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 6px 16px rgb(0 0 0 / 0.6);
-  -webkit-backdrop-filter: blur(4px);
-  backdrop-filter: blur(4px);
+    linear-gradient(180deg, rgb(52 58 62 / 0.92), rgb(24 28 30 / 0.94)) padding-box;
+  box-shadow: inset 0 0 0 1.5px #8a6a36, inset 0 1px 0 rgb(255 255 255 / 0.12), 0 4px 12px rgb(0 0 0 / 0.6);
 }
 
 /* 광택 버튼 — 위쪽 반사광 + (primary) 주기적으로 지나가는 빛줄기 */
@@ -207,29 +204,25 @@ body {
 
 /* 전투 HUD 칩 — 어두운 유리 + 금속 테두리 */
 .hud-chip {
-  border: 1px solid transparent !important;
-  background:
-    linear-gradient(180deg, rgb(40 34 54 / 0.9), rgb(8 6 12 / 0.9)) padding-box,
-    linear-gradient(180deg, rgb(255 230 170 / 0.85), rgb(110 76 28 / 0.8)) border-box !important;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.1), 0 2px 6px rgb(0 0 0 / 0.6);
+  border: 2px solid #0e0a06 !important;
+  background: linear-gradient(180deg, #3a4246 0%, #1e2427 100%) !important;
+  box-shadow: inset 0 0 0 1.5px #b08a44, inset 0 1px 0 rgb(255 255 255 / 0.15), 0 2px 5px rgb(0 0 0 / 0.6);
 }
 
 /* 카드 프레임 (군단 카드 · 덱 슬롯) */
 .card-frame {
   position: relative;
-  border: 1.5px solid transparent !important;
+  border: 2px solid #0a0604 !important;
   background:
-    radial-gradient(90% 70% at 50% 25%, rgb(255 255 255 / 0.07), transparent 70%) padding-box,
-    linear-gradient(180deg, #2a2438 0%, #16121e 100%) padding-box,
-    linear-gradient(160deg, #8b7a9e 0%, #3a3148 50%, #6d5d80 100%) border-box !important;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.1), 0 4px 10px rgb(0 0 0 / 0.55);
+    radial-gradient(90% 70% at 50% 30%, rgb(255 255 255 / 0.1), transparent 70%),
+    radial-gradient(90% 80% at 50% 30%, #2f5560 0%, #173038 60%, #0d1c21 100%) !important;
+  box-shadow: inset 0 0 0 1.5px #8a6a36, inset 0 0 10px rgb(0 0 0 / 0.55), 0 3px 6px rgb(0 0 0 / 0.55);
 }
 .card-frame.card-on {
   background:
-    radial-gradient(90% 70% at 50% 25%, rgb(255 220 150 / 0.16), transparent 70%) padding-box,
-    linear-gradient(180deg, #3a2a1c 0%, #1a120c 100%) padding-box,
-    linear-gradient(160deg, #fff0bf 0%, #d4a24a 35%, #6b4a1c 60%, #f2c66d 100%) border-box !important;
-  box-shadow: inset 0 1px 0 rgb(255 240 200 / 0.2), 0 0 14px rgb(240 170 60 / 0.35), 0 4px 10px rgb(0 0 0 / 0.55);
+    radial-gradient(90% 70% at 50% 30%, rgb(255 230 150 / 0.25), transparent 70%),
+    radial-gradient(90% 80% at 50% 30%, #6a4a1c 0%, #3a2610 60%, #1c1208 100%) !important;
+  box-shadow: inset 0 0 0 2px #ffd34d, 0 0 12px rgb(255 200 60 / 0.55), 0 3px 6px rgb(0 0 0 / 0.55);
 }
 
 @keyframes bar-grow {
@@ -562,3 +555,15 @@ body {
 .animate-ec-bob {
   animation: ec-bob 1.6s ease-in-out infinite;
 }
+
+@keyframes ec-star {
+  0% { transform: scale(0) rotate(-90deg); opacity: 0; }
+  70% { transform: scale(1.3) rotate(8deg); opacity: 1; }
+  100% { transform: scale(1) rotate(0); opacity: 1; }
+}
+.animate-ec-star { animation: ec-star 0.5s cubic-bezier(0.3, 1.5, 0.5, 1) both; }
+@keyframes ec-drop {
+  0% { transform: translateY(-30px) scale(1.2); opacity: 0; }
+  100% { transform: translateY(0) scale(1); opacity: 1; }
+}
+.animate-ec-drop { animation: ec-drop 0.35s cubic-bezier(0.3, 1.4, 0.5, 1) both; }

@@ -1,6 +1,6 @@
 "use client";
 
-import { AudioLines, AudioWaveform, BookOpen, Download, Settings, Share2, Trash2, Vibrate, Volume2, Zap, VolumeX } from "lucide-react";
+import { AudioLines, AudioWaveform, BookOpen, Download, Share2, Trash2, Vibrate, Volume2, Zap, VolumeX } from "lucide-react";
 import { useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { playSfx, syncSoundSettings } from "@/engine/sound";
@@ -9,6 +9,7 @@ import { canPromptInstall, isIos, isStandalone, promptInstall, shareGame, subscr
 import { useGameStore } from "@/store/useGameStore";
 
 import { GameButton, cx } from "../ui/GameUI";
+import { GameIcon } from "../ui/GameIcons";
 import { ModalFrame } from "./ModalFrame";
 
 function Row({ icon, label, children, dim }: { icon: ReactNode; label: string; children: ReactNode; dim?: boolean }) {
@@ -112,7 +113,7 @@ export function SettingsModal() {
   const [confirmReset, setConfirmReset] = useState(false);
 
   return (
-    <ModalFrame title="설정" icon={<Settings className="size-4" />} onClose={closeOverlay}>
+    <ModalFrame title="설정" icon={<GameIcon name="gear" size={24} />} onClose={closeOverlay}>
       <div className="flex flex-col gap-2 p-3">
         <Row icon={settings.muted ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />} label="음소거">
           <Toggle

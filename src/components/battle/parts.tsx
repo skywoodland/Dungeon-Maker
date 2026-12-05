@@ -4,7 +4,7 @@
  * 전투 화면 DOM 부품 (SPEC_V4 §4) — 원형 메뉴 · 군주 패널 · 웨이브 미리보기 · 일시정지 · 결과
  */
 
-import { ArrowDownToLine, ChevronsUp, Coins, Flag, Flame, Footprints, Heart, HeartPulse, Lock, Megaphone, Pause, Play, RotateCcw, Settings, ShieldPlus, Skull, Sprout, Star, Swords, Timer, Users, X, Zap, type LucideIcon } from "lucide-react";
+import { ArrowDownToLine, ChevronsUp, Flame, Footprints, HeartPulse, Lock, Megaphone, Play, RotateCcw, Settings, ShieldPlus, Skull, Sprout, Star, Swords, Timer, X, Zap, type LucideIcon } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 
 import { ENEMIES, FEATURE_TEXT, LORDS, MONSTERS, SKILLS, TRAPS } from "@/data/balance";
@@ -13,7 +13,8 @@ import { waveSummary } from "@/data/stages";
 import type { StageResult } from "@/store/useGameStore";
 import type { Branch, CardRef, StageDef, Tier, WaveDef } from "@/types/game";
 
-import { GameButton, Stars, cx, fmt } from "../ui/GameUI";
+import { GameIcon } from "../ui/GameIcons";
+import { GameButton, Ribbon, cx, fmt } from "../ui/GameUI";
 import { SpriteToken } from "../ui/SpriteToken";
 import { stageLabelS } from "../ui/labels";
 
@@ -103,14 +104,15 @@ export function RingButton({
   tone?: "stone" | "gold" | "red" | "green" | "violet" | "teal" | "orange";
   size?: number;
 }) {
-  const toneCls: Record<string, string> = {
-    stone: "border-stone-400/70 from-stone-700 to-stone-950",
-    gold: "border-amber-300 from-amber-600 to-amber-950",
-    red: "border-red-300/80 from-red-700 to-red-950",
-    green: "border-emerald-300/80 from-emerald-700 to-emerald-950",
-    violet: "border-violet-300/80 from-violet-700 to-violet-950",
-    teal: "border-teal-300/80 from-teal-700 to-teal-950",
-    orange: "border-orange-300/80 from-orange-700 to-orange-950",
+  // v8: 모두 금테 원 — 안쪽 색으로 종류를 구분한다
+  const toneBg: Record<string, string> = {
+    stone: "#5a5248, #2a241e 60%, #120e0a",
+    gold: "#ffd27a, #b8700c 60%, #4a2804",
+    red: "#ff7a6a, #a3221b 60%, #3a0806",
+    green: "#8af07a, #2a8a2a 60%, #0a3a0a",
+    violet: "#c9a2ff, #6a2ac0 60%, #24084a",
+    teal: "#7af0e0, #1a8a8a 60%, #063a3a",
+    orange: "#ffb46a, #c8601a 60%, #4a1a04",
   };
   return (
     <div className="absolute flex flex-col items-center" style={{ left: x, top: y, transform: "translate(-50%, -50%)" }}>
@@ -122,16 +124,19 @@ export function RingButton({
         }}
         onPointerDown={(e) => e.stopPropagation()}
         className={cx(
-          "relative flex items-center justify-center rounded-full border-2 bg-gradient-to-b shadow-[0_3px_8px_rgb(0_0_0/0.8)] transition-transform active:scale-95",
-          toneCls[tone],
+          "ec-ring ec-ring-thin relative flex items-center justify-center text-white transition-transform active:scale-95 [&_svg]:drop-shadow-[0_1px_0_#000]",
           active && "scale-110 ring-[3px] ring-amber-200",
           disabled && "opacity-55 grayscale",
         )}
-        style={{ width: size, height: size }}
+        style={{
+          width: size,
+          height: size,
+          background: `radial-gradient(circle at 50% 30%, ${toneBg[tone]}) padding-box, conic-gradient(from 200deg, #fff0b3, #c98a1e, #6b3f0a, #f6c759, #fff3c9, #a3660f, #5a3407, #e7b042, #fff0b3) border-box`,
+        }}
       >
         {children}
       </button>
-      {label ? <div className="pointer-events-none mt-0.5 rounded bg-black/80 px-1 font-mono text-[9.5px] leading-tight font-bold whitespace-nowrap text-amber-100">{label}</div> : null}
+      {label ? <div className="pointer-events-none -mt-1 rounded-sm border border-black bg-gradient-to-b from-[#3a4246] to-[#15191b] px-1 font-mono text-[9.5px] leading-tight font-bold whitespace-nowrap text-amber-100 shadow-[0_1px_2px_black]">{label}</div> : null}
     </div>
   );
 }
@@ -223,6 +228,37 @@ function Arc({ frac, color, size, width = 4 }: { frac: number; color: string; si
   );
 }
 
+/** 톱니 테두리 (v8 스킬 버튼) — 금빛 톱니바퀴 */
+function gearPoints(size: number, teeth = 10): string {
+  const c = size / 2;
+  const R = c - 0.5;
+  const r = c - 4.5;
+  const pts: string[] = [];
+  for (let i = 0; i < teeth; i++) {
+    const a0 = (i / teeth) * Math.PI * 2;
+    const step = (Math.PI * 2) / teeth;
+    for (const [f, rad] of [[0, r], [0.12, R], [0.38, R], [0.5, r]] as const) {
+      const a = a0 + step * f;
+      pts.push(`${(c + Math.cos(a) * rad).toFixed(1)},${(c + Math.sin(a) * rad).toFixed(1)}`);
+    }
+  }
+  return pts.join(" ");
+}
+function GearFrame({ size, active }: { size: number; active: boolean }) {
+  return (
+    <svg width={size} height={size} className="pointer-events-none absolute inset-0" aria-hidden>
+      <defs>
+        <radialGradient id={`gear-${active ? 1 : 0}`} cx="50%" cy="35%" r="65%">
+          <stop offset="0" stopColor={active ? "#fff3b0" : "#c8c8c8"} />
+          <stop offset="0.55" stopColor={active ? "#e0a020" : "#7a7a7a"} />
+          <stop offset="1" stopColor={active ? "#7a4306" : "#3a3a3a"} />
+        </radialGradient>
+      </defs>
+      <polygon points={gearPoints(size)} fill={`url(#gear-${active ? 1 : 0})`} stroke="#1a0e05" strokeWidth="1.5" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 export function LordPanel({
   lordId,
   hpFrac,
@@ -265,7 +301,7 @@ export function LordPanel({
   return (
     <div className="pointer-events-none absolute bottom-2 left-2 z-10 flex items-end gap-1.5 *:pointer-events-auto" onPointerDown={(e) => e.stopPropagation()}>
       <button type="button" onClick={onLord} className="relative size-[60px] rounded-full" aria-label="군주 선택">
-        <div className={cx("absolute inset-[4px] flex items-center justify-center overflow-hidden rounded-full border-2 bg-gradient-to-b from-stone-800 to-black", selected ? "border-yellow-300" : "border-amber-700")}>
+        <div className={cx("ec-ring ec-ring-red absolute inset-[5px] flex items-center justify-center overflow-hidden", selected && "ring-[3px] ring-yellow-300")}>
           <div className={cx(deadFor !== null && "brightness-[0.3] grayscale")}>
             <SpriteToken id={lordId} size={50} animate={false} />
           </div>
@@ -282,8 +318,8 @@ export function LordPanel({
             <Lock className="size-2.5" /> {FEATURE_TEXT.LORD_MOVE}
           </span>
         ) : null}
-        <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 rounded bg-black/85 px-1 text-[9px] font-extrabold whitespace-nowrap text-amber-100">{def.name}</span>
-        <span className={cx("absolute -top-0.5 -left-0.5 flex size-[18px] items-center justify-center rounded-full border text-[10px] font-black", tier === 4 ? "border-fuchsia-300 bg-fuchsia-900 text-fuchsia-50" : "border-amber-400 bg-stone-900 text-amber-100")}>
+        <span className="ec-text absolute -bottom-1.5 left-1/2 -translate-x-1/2 text-[10.5px] whitespace-nowrap">{def.name}</span>
+        <span className={cx("absolute -top-0.5 -left-0.5 z-10 flex size-[20px] items-center justify-center rounded-full border-2 border-black text-[10px] font-black shadow-[0_1px_2px_black]", tier === 4 ? "bg-gradient-to-b from-fuchsia-300 to-fuchsia-800 text-white" : "bg-gradient-to-b from-[#fff3b0] to-[#c8800c] text-[#3a1a02]")}>
           {TIER_NAME[tier]}
         </span>
       </button>
@@ -293,8 +329,8 @@ export function LordPanel({
         disabled={upgradeCost === null}
         aria-label="군주 강화"
         className={cx(
-          "mb-1 flex h-[46px] w-[44px] flex-col items-center justify-center rounded-lg border-2 bg-gradient-to-b leading-none",
-          upgradeCost === null ? "border-fuchsia-400/60 from-fuchsia-950 to-black" : canUpgrade ? "border-amber-300 from-amber-700 to-stone-950" : "border-stone-600 from-stone-800 to-stone-950 opacity-80",
+          "ec-btn mb-1 h-[48px] w-[46px] flex-col gap-0 px-0 leading-none",
+          upgradeCost === null ? "ec-btn-violet" : canUpgrade ? "ec-btn-gold" : "ec-btn-dark",
         )}
       >
         {upgradeCost === null ? (
@@ -306,12 +342,12 @@ export function LordPanel({
           </>
         ) : (
           <>
-            <span className="flex items-center text-[9px] font-black text-bone">
-              <ChevronsUp className={cx("size-3", canUpgrade ? "text-amber-100" : "text-stone-400")} />
+            <span className="flex items-center text-[10px]">
+              <ChevronsUp className="size-3" strokeWidth={3} />
               강화
             </span>
-            <span className="text-[9px] font-black text-amber-100">→{TIER_NAME[(tier + 1) as Tier]}</span>
-            <span className={cx("font-mono text-[9px] font-bold", canUpgrade ? "text-violet-200" : "text-stone-400")}>◆{upgradeCost}</span>
+            <span className="text-[10px]">→{TIER_NAME[(tier + 1) as Tier]}</span>
+            <span className="mt-0.5 rounded-sm bg-black/50 px-0.5 font-mono text-[9px] font-bold text-violet-100">◆{upgradeCost}</span>
           </>
         )}
       </button>
@@ -362,20 +398,25 @@ function SkillButton({
     () => onInfo(`${skill.name} (대기 ${Math.round(maxCd)}초${skill.aimed ? " · 지점 지정" : " · 즉시"}) — ${skill.desc}`),
   );
   return (
-    <div className="mb-1 flex flex-col items-center">
-      <button type="button" {...press} aria-label={skill.name} className={cx("relative size-[44px] rounded-full", aiming && "ring-[3px] ring-sky-300")}>
+    <div className="mb-0.5 flex flex-col items-center">
+      <button type="button" {...press} aria-label={skill.name} className={cx("relative size-[50px] rounded-full", aiming && "scale-110")}>
+        <GearFrame size={50} active={ready && !locked && !lordDown} />
         <div
           className={cx(
-            "absolute inset-[3px] flex items-center justify-center rounded-full border-2 bg-gradient-to-b",
-            ready && !locked && !lordDown ? "border-sky-300 from-sky-700 to-indigo-950" : "border-stone-600 from-stone-800 to-stone-950",
+            "absolute inset-[7px] flex items-center justify-center overflow-hidden rounded-full border-2 border-black",
+            ready && !locked && !lordDown ? "bg-[radial-gradient(circle_at_50%_30%,#7ad8ff,#1a6ac0_60%,#0a2a5a)]" : "bg-[radial-gradient(circle_at_50%_30%,#6a6a72,#2a2a30)]",
+            aiming && "ring-[3px] ring-sky-300",
           )}
         >
-          {locked ? <Lock className="size-4 text-stone-400" /> : <Icon className={cx("size-5", ready ? "text-sky-50" : "text-stone-400")} />}
+          {locked ? <Lock className="size-4 text-stone-300" /> : <Icon className={cx("size-[22px] drop-shadow-[0_1px_0_#000]", ready ? "text-white" : "text-stone-300")} strokeWidth={2.5} />}
+          {/* 대기 — 시계 방향으로 걷히는 어둠 */}
+          {!ready && !locked ? (
+            <span className="absolute inset-0" style={{ background: `conic-gradient(rgb(0 0 0 / 0.65) ${(cd / Math.max(1, maxCd)) * 360}deg, transparent 0)` }} />
+          ) : null}
+          {!ready && !locked ? <span className="ec-text absolute inset-0 flex items-center justify-center text-[15px]">{Math.ceil(cd)}</span> : null}
         </div>
-        {!locked ? <Arc frac={1 - cd / Math.max(1, maxCd)} color={ready ? "#7dd3fc" : "#64748b"} size={44} width={3.5} /> : null}
-        {!ready && !locked ? <span className="absolute -top-1 right-0 rounded bg-black/85 px-0.5 font-mono text-[9px] font-bold text-stone-200">{Math.ceil(cd)}</span> : null}
       </button>
-      <span className="mt-0.5 max-w-[56px] truncate rounded bg-black/80 px-1 text-[8.5px] font-bold text-sky-100">{skill.name}</span>
+      <span className="ec-text -mt-0.5 max-w-[60px] truncate text-[9.5px]">{skill.name}</span>
     </div>
   );
 }
@@ -386,8 +427,8 @@ function SkillButton({
 
 export function InfoBar({ title, sub, desc }: { title: ReactNode; sub?: ReactNode; desc?: ReactNode }) {
   return (
-    <div className="pointer-events-none absolute bottom-2 left-1/2 z-10 w-[250px] -translate-x-1/2 rounded-lg border border-amber-700/60 bg-black/85 px-2.5 py-1.5 text-center shadow-[0_0_14px_rgb(0_0_0/0.8)]">
-      <p className="text-[12.5px] font-extrabold text-amber-100">{title}</p>
+    <div className="glass-panel pointer-events-none absolute bottom-2 left-1/2 z-10 w-[260px] -translate-x-1/2 px-2.5 py-1.5 text-center">
+      <p className="ec-gold text-[14px]">{title}</p>
       {sub ? <p className="font-mono text-[10px] text-bone/80">{sub}</p> : null}
       {desc ? <p className="text-[10px] leading-snug text-ash">{desc}</p> : null}
     </div>
@@ -410,10 +451,10 @@ export function PauseMenu({ onResume, onRestart, onSettings, onQuit }: { onResum
   const [confirm, setConfirm] = useState<"restart" | "quit" | null>(null);
   return (
     <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/70" onPointerDown={(e) => e.stopPropagation()}>
-      <div className="panel-stone flex w-[260px] animate-pop-in flex-col gap-2 rounded-xl p-4">
-        <p className="flex items-center justify-center gap-1.5 text-[16px] font-extrabold text-bone">
-          <Pause className="size-4" /> 일시정지
-        </p>
+      <div className="panel-stone flex w-[270px] animate-pop-in flex-col gap-2 rounded-xl p-4 pt-1">
+        <Ribbon color="teal" className="-mx-8 -mt-6 mb-1">
+          일시정지
+        </Ribbon>
         <GameButton variant="primary" className="h-11 text-[14px]" onClick={onResume}>
           <Play className="size-4 fill-current" /> 계속
         </GameButton>
@@ -478,43 +519,74 @@ export function ResultPanel({
   const tipText = tip ?? (!win ? DEFEAT_TIPS[stage.index % DEFEAT_TIPS.length] : null);
   const hasDetails = result.unlocks.length > 0 || !!result.challenge || !!result.endless || !!damage?.length || !!starRule || !!tipText;
   return (
-    // 결과 화면: 한 화면(720x405)에 들어가도록 2단 배치. 내용이 넘치면 가운데만 터치 스크롤(.game-scroll)되고 버튼 줄은 항상 아래에 고정.
-    <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/75 p-2" onPointerDown={(e) => e.stopPropagation()}>
+    // 결과 화면 (v8): 빛줄기 배경 + 별 + 리본 제목 + 슬레이트 패널. 내용이 넘치면 패널 가운데만 스크롤, 버튼 줄은 아래 고정.
+    <div className="absolute inset-0 z-40 flex flex-col items-center justify-center overflow-hidden bg-black/80 px-2 py-2" onPointerDown={(e) => e.stopPropagation()}>
+      {/* 회전 빛줄기 */}
       <div
-        className={cx("panel-stone relative flex max-h-full w-[640px] animate-pop-in flex-col overflow-hidden rounded-xl border-2", win ? "border-amber-400/80" : "border-red-700/80")}
-        style={{ boxShadow: win ? "0 0 40px rgb(251 191 36 / 0.3)" : "0 0 40px rgb(185 28 28 / 0.35)" }}
-      >
-        <div className="game-scroll min-h-0 flex-1 px-3 pt-2.5 pb-1.5">
+        className="animate-ec-spin pointer-events-none absolute top-1/2 left-1/2 -mt-[450px] -ml-[450px] size-[900px] rounded-full"
+        style={{
+          background: win
+            ? "repeating-conic-gradient(from 0deg, rgb(255 220 120 / 0.28) 0 7deg, transparent 7deg 20deg)"
+            : "repeating-conic-gradient(from 0deg, rgb(180 40 30 / 0.22) 0 7deg, transparent 7deg 20deg)",
+          maskImage: "radial-gradient(circle, black 15%, transparent 60%)",
+          WebkitMaskImage: "radial-gradient(circle, black 15%, transparent 60%)",
+        }}
+      />
+      <div
+        className="pointer-events-none absolute inset-0"
+        style={{ background: win ? "radial-gradient(50% 45% at 50% 18%, rgb(255 230 140 / 0.45), transparent 70%)" : "radial-gradient(50% 45% at 50% 18%, rgb(200 40 30 / 0.35), transparent 70%)" }}
+      />
+      {/* 별 */}
+      {win ? (
+        <div className="relative z-10 flex h-[46px] items-end gap-1">
+          {[0, 1, 2].map((i) => (
+            <span key={i} className={cx("animate-ec-star", i === 1 ? "-translate-y-2" : "", i >= reward.stars && "brightness-[0.35] grayscale")} style={{ animationDelay: `${0.15 + i * 0.18}s` }}>
+              <GameIcon name="star" size={i === 1 ? 50 : 40} />
+            </span>
+          ))}
+        </div>
+      ) : (
+        <div className="relative z-10 flex h-[46px] items-end">
+          <span className="animate-ec-drop">
+            <GameIcon name="skull" size={44} />
+          </span>
+        </div>
+      )}
+      {/* 리본 제목 */}
+      <div className="animate-ec-drop relative z-20 -mb-4 w-[360px]">
+        <Ribbon color={win ? "gold" : "red"} className="h-[50px]">
+          <span className="text-[26px]">{win ? "던전 수호 성공!" : "코어 함락"}</span>
+        </Ribbon>
+      </div>
+      <div className={cx("panel-stone relative z-10 flex min-h-0 w-[640px] shrink animate-pop-in flex-col overflow-hidden rounded-xl")} style={{ boxShadow: win ? "0 0 30px rgb(251 191 36 / 0.35)" : "0 0 30px rgb(185 28 28 / 0.4)" }}>
+        <div className="game-scroll min-h-0 flex-1 px-3 pt-5 pb-1.5">
           <div className="text-center">
-            <p className="text-[10px] font-bold text-ash">
+            <p className="text-[10.5px] font-bold text-stone-300">
               {stage.difficulty === "HEROIC" ? "영웅 " : ""}
               {stageLabelS(stage.index)} {stage.name}
+              {win ? null : ` · 웨이브 ${outcome.wavesCleared}/${stage.waves.length} 처리`}
             </p>
-            <div className="flex items-center justify-center gap-2">
-              <p className={cx("text-[24px] leading-tight font-black tracking-tight", win ? "text-amber-200" : "text-red-300")}>{win ? "던전 수호 성공" : "코어 함락"}</p>
-              {win ? <Stars count={reward.stars} size={22} /> : <p className="text-[11px] text-ash">웨이브 {outcome.wavesCleared}/{stage.waves.length} 처리</p>}
-            </div>
             {report ? <p className="text-[11px] leading-snug text-bone/70 italic">{report}</p> : null}
           </div>
 
           <div className={cx("mt-2 grid gap-2", hasDetails ? "grid-cols-2" : "mx-auto max-w-[320px] grid-cols-1")}>
             <div className="flex flex-col gap-1.5">
               <div className="grid grid-cols-4 gap-1 text-center">
-                <Stat icon={<Heart className="size-3 fill-red-500 text-red-500" />} label="생명" value={`${outcome.lives}`} />
-                <Stat icon={<Swords className="size-3 text-amber-300" />} label="처치" value={`${outcome.kills}`} />
+                <Stat icon={<GameIcon name="heart" size={13} />} label="생명" value={`${outcome.lives}`} />
+                <Stat icon={<GameIcon name="swords" size={13} />} label="처치" value={`${outcome.kills}`} />
                 <Stat icon={<Timer className="size-3 text-sky-300" />} label="시간" value={`${mins}:${String(secs).padStart(2, "0")}`} />
                 <Stat icon={<ChevronsUp className="size-3 text-violet-300" />} label="조기 호출" value={`${outcome.earlyCalls}`} />
               </div>
 
-              <div className="rounded-lg border border-amber-800/50 bg-black/45 p-2">
+              <div className="ec-plank p-2">
                 <Row label={result.label ?? (win ? (reward.firstClear ? "최초 클리어" : "반복 클리어") : "패배 보상")} value={reward.base} />
                 {reward.starBonus ? <Row label={`새 별 ${reward.newStars}개`} value={reward.starBonus} icon={<Star className="size-3 fill-amber-300 text-amber-300" />} /> : null}
                 {reward.greedBonus ? <Row label={`욕심의 대가 (조기 호출 ${outcome.earlyCalls}회)`} value={reward.greedBonus} /> : null}
                 {challengeGold ? <Row label="도전 과제 달성" value={challengeGold} /> : null}
                 <div className="mt-1 flex items-center justify-between border-t border-amber-900/50 pt-1">
-                  <span className="text-[12px] font-extrabold text-amber-100">합계</span>
-                  <span className="flex items-center gap-1 font-mono text-[16px] font-black text-amber-200">
-                    <Coins className="size-4" /> +{fmt(reward.total + challengeGold)}
+                  <span className="ec-text text-[13px]">합계</span>
+                  <span className="ec-gold flex items-center gap-1 text-[20px]">
+                    <GameIcon name="coin" size={20} /> +{fmt(reward.total + challengeGold)}
                   </span>
                 </div>
                 {reward.newStars > 0 ? (
@@ -582,19 +654,19 @@ export function ResultPanel({
           </div>
         </div>
 
-        <div className="flex shrink-0 gap-1.5 border-t border-amber-900/40 bg-black/30 px-3 py-2">
-          <GameButton className="h-10 flex-1 text-[12px]" onClick={onWorld}>
-            <Flag className="size-3.5" /> 월드맵
+        <div className="flex shrink-0 gap-1.5 border-t-2 border-black/50 bg-black/30 px-3 py-2">
+          <GameButton className="h-11 flex-1 text-[13px]" onClick={onWorld}>
+            <GameIcon name="flag" size={18} /> 월드맵
           </GameButton>
-          <GameButton className="h-10 flex-1 text-[12px]" onClick={onLegion}>
-            <Users className="size-3.5" /> 군단
+          <GameButton className="h-11 flex-1 text-[13px]" onClick={onLegion}>
+            <GameIcon name="helmet" size={18} /> 군단
           </GameButton>
-          <GameButton variant={win && hasNext ? "secondary" : "primary"} className="h-10 flex-1 text-[12px]" onClick={onRetry}>
-            <RotateCcw className="size-3.5" /> 다시
+          <GameButton variant={win && hasNext ? "secondary" : "danger"} className="h-11 flex-1 text-[13px]" onClick={onRetry}>
+            <RotateCcw className="size-4" strokeWidth={3} /> 다시
           </GameButton>
           {win && hasNext ? (
-            <GameButton variant="primary" className="h-10 flex-[1.4] text-[13px]" onClick={onNext}>
-              다음 <ArrowDownToLine className="size-3.5 -rotate-90" />
+            <GameButton variant="primary" className="h-11 flex-[1.4] text-[15px]" onClick={onNext}>
+              다음 스테이지 <ArrowDownToLine className="size-4 -rotate-90" strokeWidth={3} />
             </GameButton>
           ) : null}
         </div>
@@ -605,12 +677,12 @@ export function ResultPanel({
 
 function Stat({ icon, label, value }: { icon: ReactNode; label: string; value: string }) {
   return (
-    <div className="rounded-md bg-black/45 py-1">
-      <p className="flex items-center justify-center gap-0.5 text-[9px] text-ash">
+    <div className="rounded-md border border-black/70 bg-gradient-to-b from-[#1a2023] to-[#262e31] py-1 shadow-[inset_0_1px_2px_rgb(0_0_0/0.6)]">
+      <p className="flex items-center justify-center gap-0.5 text-[9.5px] font-bold text-stone-300">
         {icon}
         {label}
       </p>
-      <p className="font-mono text-[13px] font-bold text-bone">{value}</p>
+      <p className="ec-num text-[15px] text-amber-100">{value}</p>
     </div>
   );
 }

@@ -6,7 +6,7 @@
  * 영구 스탯 강화는 없다 — 골드는 "새로 여는 것"에만 쓴다.
  */
 
-import { Check, ChevronLeft, ChevronRight, Coins, Crown, Lock, Minus, Plus, Swords } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Coins, Lock, Minus, Plus } from "lucide-react";
 import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 
 import { DECK_MAX, LORDS, LORD_IDS, LORD_TIER_COST, LORD_TIER_STAT, MONSTERS, MONSTER_IDS, SKILLS, TRAPS, TRAP_IDS } from "@/data/balance";
@@ -16,11 +16,11 @@ import { branchHint, cardBrief } from "@/data/describe";
 import { LORD_BARKS, LORD_SKINS, skinFilter } from "@/data/story";
 import { cardKey, type Branch, type CardRef, type LordId } from "@/types/game";
 
-import { CurrencyHud, GameButton, IconButton, OverlayButtons, Segmented, StatRow, cx, fmt, useToast } from "../ui/GameUI";
+import { GameIcon } from "../ui/GameIcons";
+import { CurrencyHud, GameButton, Ribbon, SceneTopBar, StatRow, cx, fmt, useToast } from "../ui/GameUI";
 import { SceneGuide } from "../ui/GuideCard";
 import { ROLE_LABEL, TRAP_KIND_LABEL, ZONE_LABEL, stageLabelS } from "../ui/labels";
 import { SpriteToken } from "../ui/SpriteToken";
-import { DungeonBackdrop } from "./DungeonBackdrop";
 
 type Tab = "MONSTER" | "TRAP" | "LORD";
 type Sel = CardRef | { kind: "LORD"; id: LordId };
@@ -48,70 +48,112 @@ export function LegionScene() {
       : tab === "TRAP"
         ? TRAP_IDS.map((id) => ({ kind: "TRAP" as const, id }))
         : LORD_IDS.map((id) => ({ kind: "LORD" as const, id }));
+  const pickTab = (t: Tab) => {
+    setTab(t);
+    setSel(t === "MONSTER" ? { kind: "MONSTER", id: "goblin" } : t === "TRAP" ? { kind: "TRAP", id: "arrow-turret" } : { kind: "LORD", id: deck.lord });
+  };
 
   return (
-    <div className="absolute inset-0 flex flex-col">
-      <DungeonBackdrop intensity={0.3} />
-      <div className="relative z-10 flex h-11 shrink-0 items-center gap-2 border-b border-amber-900/30 bg-gradient-to-b from-black/85 to-black/30 px-2.5">
-        <IconButton label="월드맵" className="touch-hit-down" onClick={() => changeScene("WORLD")}>
-          <ChevronLeft className="size-5" />
-        </IconButton>
-        <p className="text-[15px] font-extrabold text-bone">군단</p>
-        <span className="text-[11px] text-ash">
-          덱 {deckSlot + 1} · {deck.cards.length}/{DECK_MAX}
-        </span>
-        <div className="ml-auto flex items-center gap-1.5">
-          <GameButton className="h-8 px-2.5 text-[11.5px]" onClick={() => changeScene("TALENT")}>
-            <Crown className="size-3.5" /> 특성
-          </GameButton>
-          {selectedStage ? (
-            <GameButton variant="primary" className="h-8 px-2.5 text-[11.5px]" onClick={() => changeScene("BATTLE")}>
-              <Swords className="size-3.5" /> 출격
+    <div className="ec-rune-bg absolute inset-0 flex flex-col">
+      <SceneTopBar
+        title={
+          <span className="flex items-baseline gap-2">
+            군단
+            <span className="ec-text text-[12px]">
+              덱 {deckSlot + 1} · {deck.cards.length}/{DECK_MAX}
+            </span>
+          </span>
+        }
+        onBack={() => changeScene("WORLD")}
+        right={
+          <div className="flex items-center gap-1.5">
+            <GameButton className="h-9 px-2.5 text-[12px]" onClick={() => changeScene("TALENT")}>
+              <GameIcon name="tree" size={18} /> 특성
             </GameButton>
-          ) : null}
-          <CurrencyHud />
-          <OverlayButtons />
+            {selectedStage ? (
+              <GameButton variant="danger" className="h-9 px-3 text-[12.5px]" onClick={() => changeScene("BATTLE")}>
+                <GameIcon name="swords" size={18} /> 출격
+              </GameButton>
+            ) : null}
+            <CurrencyHud />
+          </div>
+        }
+      />
+
+      <div className="relative flex min-h-0 flex-1 gap-1.5 px-2 pb-1">
+        {/* 스포트라이트 */}
+        <Showcase sel={sel} />
+
+        {/* 상세 */}
+        <div className="panel-stone flex w-[238px] shrink-0 flex-col rounded-xl p-2">
+          {sel.kind === "LORD" ? <LordDetail id={sel.id} toast={toast.show} /> : <CardDetail card={sel} toast={toast.show} />}
         </div>
-      </div>
 
-      <div className="relative flex min-h-0 flex-1 gap-2 p-2">
-        {/* 덱 */}
-        <DeckPanel
-          onPick={(s) => setSel(s)}
-          onSlot={(n) => {
-            setSel((cur) => (cur.kind === "LORD" ? { kind: "LORD", id: useGameStore.getState().deck.lord } : cur));
-            toast.show(`덱 ${n + 1}로 바꿨어요`);
-          }}
-        />
-
-        {/* 목록 */}
-        <div className="panel-stone flex min-w-0 flex-1 flex-col rounded-xl p-1.5">
-          <Segmented<Tab>
-            value={tab}
-            onChange={(t) => {
-              setTab(t);
-              setSel(t === "MONSTER" ? { kind: "MONSTER", id: "goblin" } : t === "TRAP" ? { kind: "TRAP", id: "arrow-turret" } : { kind: "LORD", id: deck.lord });
-            }}
-            options={[
-              { value: "MONSTER", label: `몬스터 ${MONSTER_IDS.length}` },
-              { value: "TRAP", label: `함정 ${TRAP_IDS.length}` },
-              { value: "LORD", label: `군주 ${LORD_IDS.length}` },
-            ]}
-          />
-          <div className="game-scroll mt-1.5 grid flex-1 grid-cols-4 content-start gap-1.5">
+        {/* 보관함 */}
+        <div className="panel-stone flex min-w-0 flex-1 flex-col rounded-xl p-1.5 pt-0">
+          <div className="-mx-1.5 flex shrink-0 gap-1 border-b-2 border-black/50 bg-black/25 px-1.5 pt-1.5">
+            {(
+              [
+                ["MONSTER", `몬스터`, "skull"],
+                ["TRAP", `함정`, "rune"],
+                ["LORD", `군주`, "crown"],
+              ] as const
+            ).map(([v, label, ic]) => (
+              <button key={v} type="button" onClick={() => pickTab(v)} className={cx("ec-tab flex flex-1 items-center justify-center gap-1 px-1 whitespace-nowrap", tab === v && "ec-tab-on")}>
+                <GameIcon name={ic} size={15} />
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="game-scroll mt-1.5 grid flex-1 grid-cols-4 content-start gap-1">
             {list.map((c) => (
               <ListTile key={`${c.kind}:${c.id}`} sel={c} active={sel.kind === c.kind && sel.id === c.id} onClick={() => setSel(c)} />
             ))}
           </div>
         </div>
-
-        {/* 상세 */}
-        <div className="panel-stone flex w-[236px] shrink-0 flex-col rounded-xl p-2">
-          {sel.kind === "LORD" ? <LordDetail id={sel.id} toast={toast.show} /> : <CardDetail card={sel} toast={toast.show} />}
-        </div>
       </div>
+
+      {/* 덱 — 하단 초상화 줄 */}
+      <DeckPanel
+        onPick={(s) => setSel(s)}
+        onSlot={(n) => {
+          setSel((cur) => (cur.kind === "LORD" ? { kind: "LORD", id: useGameStore.getState().deck.lord } : cur));
+          toast.show(`덱 ${n + 1}로 바꿨어요`);
+        }}
+      />
       {toast.node}
       <SceneGuide id="w-legion" />
+    </div>
+  );
+}
+
+/** 왼쪽 스포트라이트 — 선택한 유닛을 크게, 빛기둥과 받침대 위에 */
+function Showcase({ sel }: { sel: Sel }) {
+  const st = useGameStore();
+  const lord = sel.kind === "LORD";
+  const owned = lord ? st.ownedLords.includes(sel.id) : isCardUnlocked(st, sel);
+  const sprite = lord ? sel.id : cardSprite(sel);
+  const name = lord ? LORDS[sel.id].name : cardName(sel);
+  const sub = lord ? "군주" : sel.kind === "MONSTER" ? ROLE_LABEL[MONSTERS[sel.id].role] : TRAP_KIND_LABEL[TRAPS[sel.id].kind];
+  return (
+    <div className="relative flex w-[176px] shrink-0 flex-col items-center justify-end overflow-hidden pb-2">
+      {/* 빛기둥 */}
+      <div className="pointer-events-none absolute inset-x-4 top-0 bottom-10 bg-[radial-gradient(60%_100%_at_50%_100%,rgb(255_236_170/0.45),transparent_70%)]" />
+      <div className="pointer-events-none absolute top-0 left-1/2 h-full w-28 -translate-x-1/2 bg-gradient-to-b from-[rgb(255_240_190/0.18)] to-transparent [clip-path:polygon(35%_0,65%_0,100%_100%,0_100%)]" />
+      <Ribbon color={lord ? "red" : sel.kind === "TRAP" ? "teal" : "violet"}>{sub}</Ribbon>
+      <p className="ec-gold mt-1 text-[21px] leading-none">{owned ? name : "???"}</p>
+      <div className="relative mt-auto">
+        <div className={cx("animate-ec-bob relative z-10", !owned && "brightness-0 opacity-70")} style={lord ? { filter: skinFilter(st.lordSkin[sel.id]) } : undefined}>
+          <SpriteToken id={sprite} size={148} />
+        </div>
+        {/* 받침대 */}
+        <div className="absolute -bottom-1 left-1/2 h-7 w-[130px] -translate-x-1/2 rounded-[50%] border-2 border-black bg-[radial-gradient(ellipse_at_50%_35%,#8a7a5a,#3a3226_70%)] shadow-[inset_0_-3px_0_rgb(0_0_0/0.4),0_0_0_2px_#b08a44,0_6px_10px_rgb(0_0_0/0.6)]" />
+      </div>
+      {!owned ? (
+        <span className="ec-text absolute bottom-12 z-20 flex items-center gap-1 text-[12px]">
+          <GameIcon name="lock" size={16} /> 미해금
+        </span>
+      ) : null}
     </div>
   );
 }
@@ -182,36 +224,40 @@ function DeckPanel({ onPick, onSlot }: { onPick: (s: Sel) => void; onSlot: (slot
   const dragCard = drag ? deck.cards[drag.from] : null;
 
   return (
-    <div ref={panelRef} data-raw-pointer className="panel-stone relative flex w-[132px] shrink-0 flex-col gap-1.5 rounded-xl p-1.5">
+    <div ref={panelRef} data-raw-pointer className="relative z-10 flex h-[66px] shrink-0 items-center gap-2 border-t-2 border-[#b08a44] bg-gradient-to-b from-[#2e3538] to-[#151a1c] px-2.5 shadow-[0_-4px_10px_rgb(0_0_0/0.5)]">
       {/* 프리셋 */}
-      <div className="grid grid-cols-3 gap-1">
+      <div className="flex flex-col gap-1">
         {Array.from({ length: DECK_SLOTS }, (_, i) => (
-          <GameButton
+          <button
             key={i}
-            variant={i === deckSlot ? "primary" : "secondary"}
-            className="h-7 px-0 text-[11px]"
+            type="button"
             aria-label={`덱 ${i + 1}`}
             aria-pressed={i === deckSlot}
             onClick={() => {
               if (i === deckSlot) return;
+              playSfx("CLICK");
               selectDeckSlot(i);
               onSlot(i);
             }}
+            className={cx("ec-btn h-[19px] w-[46px] text-[10.5px]", i === deckSlot ? "ec-btn-gold" : "ec-btn-dark")}
           >
             덱 {i + 1}
-          </GameButton>
+          </button>
         ))}
       </div>
-      <button type="button" onClick={() => onPick({ kind: "LORD", id: deck.lord })} className="flex items-center gap-1.5 rounded-lg border border-amber-500/60 bg-gradient-to-r from-amber-950/80 to-black p-1">
-        <SpriteToken id={deck.lord} size={32} animate={false} />
-        <div className="min-w-0 text-left">
-          <p className="text-[9px] font-bold text-amber-300">군주</p>
-          <p className="truncate text-[11.5px] font-extrabold text-bone">{LORDS[deck.lord].name}</p>
-        </div>
+      {/* 군주 */}
+      <button type="button" onClick={() => onPick({ kind: "LORD", id: deck.lord })} className="relative flex shrink-0 flex-col items-center">
+        <span className="ec-ring ec-ring-red flex size-[54px] items-center justify-center overflow-hidden">
+          <SpriteToken id={deck.lord} size={50} animate={false} />
+        </span>
+        <span className="ec-text absolute -bottom-0.5 rounded bg-red-800 px-1 text-[9px] leading-tight ring-1 ring-black">군주</span>
       </button>
-      <div className="grid flex-1 grid-cols-2 gap-1">
-        {slots.map((c, i) =>
-          c ? (
+      <div className="h-12 w-0.5 shrink-0 bg-gradient-to-b from-transparent via-[#b08a44] to-transparent" />
+      {/* 카드 8칸 */}
+      <div className="flex min-w-0 flex-1 items-center justify-between gap-1">
+        {slots.map((c, i) => {
+          const cost = c ? (c.kind === "MONSTER" ? MONSTERS[c.id].cost : TRAPS[c.id].cost) : 0;
+          return c ? (
             <button
               key={cardKey(c)}
               type="button"
@@ -224,36 +270,39 @@ function DeckPanel({ onPick, onSlot }: { onPick: (s: Sel) => void; onSlot: (slot
                 if (e.key === "Enter" || e.key === " ") onPick(c);
               }}
               style={{ touchAction: "none" }}
-              className={cx(
-                "relative flex flex-col items-center justify-center rounded-md border transition-[opacity,border-color]",
-                drag?.from === i ? "border-dashed border-amber-500/60 opacity-30" : drag?.over === i ? "card-frame card-on" : "card-frame",
-              )}
+              className={cx("relative flex flex-col items-center transition-opacity", drag?.from === i && "opacity-30")}
             >
-              <span className="absolute top-0.5 left-1 font-mono text-[8.5px] font-black text-ash">{i + 1}</span>
-              <SpriteToken id={cardSprite(c)} size={28} animate={false} />
-              <span className="w-full truncate px-0.5 text-center text-[9px] font-bold text-bone">{cardName(c)}</span>
+              <span className={cx("ec-ring ec-ring-thin flex size-[50px] items-center justify-center overflow-hidden", drag?.over === i && drag.from !== i && "ring-[3px] ring-[#ffd34d]")}>
+                <SpriteToken id={cardSprite(c)} size={46} animate={false} />
+              </span>
+              <span className="ec-badge absolute -top-1 -left-1">{i + 1}</span>
+              <span className="ec-text absolute -bottom-0.5 rounded-sm bg-violet-800 px-1 text-[9px] leading-tight ring-1 ring-black">◆{cost}</span>
             </button>
           ) : (
             <div
               key={`e${i}`}
               data-deck-slot={i}
-              className={cx("flex items-center justify-center rounded-md border border-dashed text-[9px]", drag && drag.over === n - 1 && i >= n ? "border-amber-500/50 text-amber-300/70" : "border-stone-700 text-stone-600")}
+              className={cx(
+                "flex size-[50px] items-center justify-center rounded-full border-2 border-dashed text-[9.5px] font-bold",
+                drag && drag.over === n - 1 && i >= n ? "border-amber-400/70 text-amber-300/80" : "border-stone-600 bg-black/30 text-stone-500",
+              )}
             >
               빈 칸
             </div>
-          ),
-        )}
+          );
+        })}
       </div>
-      <p className="text-center text-[8.5px] leading-tight text-ash">카드를 끌어 순서 변경</p>
+      <p className="w-[52px] shrink-0 text-center text-[9px] leading-tight text-stone-400">끌어서
+        <br />
+        순서 변경
+      </p>
 
       {/* 끌고 있는 카드 */}
       {dragCard && drag ? (
-        <div
-          className="pointer-events-none absolute z-20 flex h-[52px] w-[56px] -translate-x-1/2 -translate-y-1/2 scale-110 flex-col items-center justify-center rounded-md border border-amber-300 bg-stone-900/95 shadow-[0_6px_16px_rgb(0_0_0/0.8)]"
-          style={{ left: drag.x, top: drag.y }}
-        >
-          <SpriteToken id={cardSprite(dragCard)} size={28} animate={false} />
-          <span className="w-full truncate px-0.5 text-center text-[9px] font-bold text-bone">{cardName(dragCard)}</span>
+        <div className="pointer-events-none absolute z-20 -translate-x-1/2 -translate-y-1/2 scale-110" style={{ left: drag.x, top: drag.y }}>
+          <span className="ec-ring flex size-[54px] items-center justify-center overflow-hidden shadow-[0_6px_16px_rgb(0_0_0/0.8)]">
+            <SpriteToken id={cardSprite(dragCard)} size={50} animate={false} />
+          </span>
         </div>
       ) : null}
     </div>
@@ -285,29 +334,23 @@ function ListTile({ sel, active, onClick }: { sel: Sel; active: boolean; onClick
     price = u.gold;
   }
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={cx(
-        "card-frame relative flex h-[86px] flex-col items-center justify-center rounded-lg p-1",
-        active && "card-on",
-        !owned && "opacity-75",
-      )}
-    >
-      <div className={cx(!owned && "brightness-[0.35] grayscale")}>
-        <SpriteToken id={sprite} size={44} animate={false} />
+    <button type="button" onClick={onClick} className={cx("ec-slot relative flex aspect-square flex-col items-center justify-center p-0.5", active && "ec-slot-on")}>
+      <div className={cx(!owned && "brightness-[0.3] grayscale")}>
+        <SpriteToken id={sprite} size={42} animate={false} />
       </div>
-      <span className="mt-0.5 w-full truncate text-center text-[10.5px] font-extrabold text-bone">{name}</span>
+      <span className="ec-text absolute inset-x-0 bottom-0.5 truncate px-0.5 text-center text-[9.5px] leading-none">{name}</span>
       {owned ? (
         inDeck ? (
-          <span className="absolute top-1 right-1 flex size-4 items-center justify-center rounded-full bg-emerald-500 text-black">
-            <Check className="size-3" strokeWidth={3} />
+          <span className="absolute top-0.5 right-0.5 flex size-4 items-center justify-center rounded-full border border-black bg-emerald-500 text-black">
+            <Check className="size-3" strokeWidth={3.5} />
           </span>
         ) : null
       ) : open ? (
-        <span className="absolute top-1 right-1 rounded bg-amber-500 px-1 font-mono text-[9px] font-black text-black">{fmt(price)}</span>
+        <span className="absolute top-0.5 right-0.5 flex items-center gap-0.5 rounded border border-black bg-gradient-to-b from-amber-300 to-amber-600 px-0.5 font-mono text-[8.5px] font-black text-black">{fmt(price)}</span>
       ) : (
-        <Lock className="absolute top-1 right-1 size-3.5 text-stone-400" />
+        <span className="absolute top-0.5 right-0.5">
+          <GameIcon name="lock" size={14} />
+        </span>
       )}
     </button>
   );
@@ -375,13 +418,10 @@ function CardDetail({ card, toast }: { card: CardRef; toast: (t: ReactNode) => v
 
   return (
     <>
-      <div className="flex items-center gap-2">
-        <div className="flex size-14 shrink-0 items-center justify-center rounded-lg border border-stone-700 bg-stone-950">
-          <SpriteToken id={cardSprite(card)} size={52} />
-        </div>
+      <div>
         <div className="min-w-0">
-          <p className="text-[14px] font-extrabold text-bone">{def.name}</p>
-          <div className="mt-0.5 flex flex-wrap gap-1">
+          <p className="ec-gold text-[17px] leading-none">{def.name}</p>
+          <div className="mt-1 flex flex-wrap gap-1">
             <span className="rounded bg-stone-800 px-1 text-[9.5px] font-bold text-ash">{m ? ROLE_LABEL[m.role] : TRAP_KIND_LABEL[t!.kind]}</span>
             <span className="rounded bg-stone-800 px-1 text-[9.5px] font-bold text-ash">{ZONE_LABEL[def.zone]}</span>
             <span className="rounded bg-violet-950 px-1 text-[9.5px] font-bold text-violet-200">◆{def.cost} · 지휘 {def.command}</span>
@@ -461,20 +501,17 @@ function LordDetail({ id, toast }: { id: LordId; toast: (t: ReactNode) => void }
   const active = st.deck.lord === id;
   return (
     <>
-      <div className="flex items-center gap-2">
-        <div className="flex size-16 shrink-0 items-center justify-center rounded-lg border border-amber-700 bg-stone-950" style={{ filter: skinFilter(st.lordSkin[id]) }}>
-          <SpriteToken id={id} size={60} />
-        </div>
+      <div>
         <div className="min-w-0">
           <p className="text-[9.5px] font-bold text-amber-300">보스 몬스터 · 직접 조작</p>
-          <p className="text-[15px] font-extrabold text-bone">{l.name}</p>
+          <p className="ec-gold text-[17px] leading-none">{l.name}</p>
           <p className="text-[10px] text-ash">{l.short}</p>
         </div>
       </div>
       <p className="mt-1 text-[10.5px] leading-snug text-bone/75">{l.description}</p>
       <div className="mt-1 grid grid-cols-2 gap-0.5">
-        <StatRow label="HP Ⅰ→Ⅳ" value={`${l.hp}→${Math.round(l.hp * LORD_TIER_STAT[4])}`} />
-        <StatRow label="ATK Ⅰ→Ⅳ" value={`${l.atk}→${Math.round(l.atk * LORD_TIER_STAT[4])}`} />
+        <StatRow label="HP" value={`${l.hp}→${Math.round(l.hp * LORD_TIER_STAT[4])}`} />
+        <StatRow label="ATK" value={`${l.atk}→${Math.round(l.atk * LORD_TIER_STAT[4])}`} />
         <StatRow label="이동" value={l.move} />
         <StatRow label={l.block ? "저지" : "사거리"} value={l.block || l.range} />
       </div>
