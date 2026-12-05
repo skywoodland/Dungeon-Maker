@@ -16,21 +16,28 @@ export interface Camera {
   zoom: number;
 }
 
+/**
+ * 최소 배율 — 화면이 맵으로 꽉 차는 배율 (맵 바깥의 빈 공간이 보이지 않는다).
+ * 맵은 모두 16:9 근처라 이 배율에서 사실상 맵 전체가 보인다.
+ */
 export function fitZoom(mapW: number, mapH: number): number {
-  return Math.min(VIEW_W / mapW, VIEW_H / mapH);
+  return Math.max(VIEW_W / mapW, VIEW_H / mapH);
+}
+
+/** 배율만 허용 범위(맵이 화면을 꽉 채우는 배율 ~ MAX_ZOOM)로 자른다 */
+export function clampZoom(zoom: number, mapW: number, mapH: number): number {
+  return Math.max(fitZoom(mapW, mapH), Math.min(MAX_ZOOM, zoom));
 }
 
 export function clampCamera(c: Camera, mapW: number, mapH: number): Camera {
-  const minZ = fitZoom(mapW, mapH);
-  const zoom = Math.max(minZ, Math.min(MAX_ZOOM, c.zoom));
+  const zoom = clampZoom(c.zoom, mapW, mapH);
   const halfW = VIEW_W / 2 / zoom;
   const halfH = VIEW_H / 2 / zoom;
-  // 맵 바깥으로 너무 나가지 않게 (가장자리 여유 80)
-  const pad = 80;
+  // 화면 가장자리가 맵 경계를 넘지 않게 — 맵 바깥(검은 영역)이 보이지 않는다
   const clampAxis = (v: number, half: number, size: number) => {
-    const lo = half - pad;
-    const hi = size - half + pad;
-    if (lo > hi) return size / 2;
+    const lo = half;
+    const hi = size - half;
+    if (lo >= hi) return size / 2;
     return Math.max(lo, Math.min(hi, v));
   };
   return { zoom, x: clampAxis(c.x, halfW, mapW), y: clampAxis(c.y, halfH, mapH) };

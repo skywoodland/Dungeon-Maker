@@ -111,6 +111,11 @@ body {
 .game-scroll::-webkit-scrollbar {
   display: none;
 }
+/* 스크롤 영역 아래쪽을 흐리게 — 내용이 더 있다는 신호 */
+.scroll-fade {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 14px), transparent);
+}
 
 /* 판타지 패널 — 돌판 질감 + 얇은 금속 테두리 */
 @layer components {
