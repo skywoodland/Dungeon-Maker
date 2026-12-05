@@ -8,7 +8,10 @@
 import { useEffect, useRef } from "react";
 
 import { dais, gem } from "../battle/render";
-import { drawSpriteLit } from "../stage/sprites";
+import { ENEMIES } from "@/data/balance";
+import type { EnemyId } from "@/types/game";
+
+import { drawSpriteLit, type SpriteId } from "../stage/sprites";
 
 const W = 720;
 const H = 405;
@@ -318,8 +321,56 @@ function paintFrame(c: C, t: number) {
   c.fillRect(0, 0, W, H);
 }
 
-export function TitleArt() {
+/** 전리품 전당 진열품 — 좌우 벽에 방패 명판으로 건다 (보스는 금테) */
+function paintTrophies(c: C, trophies: readonly string[]) {
+  const list = trophies.filter((id) => id in ENEMIES).slice(0, 24);
+  list.forEach((id, i) => {
+    const left = i % 2 === 0;
+    const j = Math.floor(i / 2);
+    const col = j % 3;
+    const row = Math.floor(j / 3);
+    const x = left ? 108 + col * 30 : 612 - col * 30;
+    const y = 70 + row * 38;
+    const e = ENEMIES[id as EnemyId];
+    const boss = e.cls === "BOSS";
+    const hero = e.cls === "HERO";
+    c.save();
+    c.translate(x, y);
+    c.fillStyle = "rgba(0,0,0,0.45)";
+    shield(c, 1.5, 2.5, 12);
+    c.fill();
+    const g = c.createLinearGradient(-11, -12, 11, 14);
+    g.addColorStop(0, boss ? "#5b1a1a" : hero ? "#1e2a4a" : "#3b2a1c");
+    g.addColorStop(1, boss ? "#2a0a0a" : hero ? "#0d1426" : "#1c130c");
+    c.fillStyle = g;
+    shield(c, 0, 0, 12);
+    c.fill();
+    c.strokeStyle = boss ? "#fbbf24" : hero ? "#93c5fd" : "#a8875a";
+    c.lineWidth = boss ? 1.8 : 1.2;
+    c.stroke();
+    drawSpriteLit(c, e.sprite as SpriteId, 6.5, { t: 0 });
+    c.restore();
+  });
+}
+
+function shield(c: C, x: number, y: number, r: number) {
+  c.beginPath();
+  c.moveTo(x - r * 0.9, y - r);
+  c.lineTo(x + r * 0.9, y - r);
+  c.lineTo(x + r * 0.9, y + r * 0.1);
+  c.quadraticCurveTo(x + r * 0.8, y + r * 0.8, x, y + r * 1.15);
+  c.quadraticCurveTo(x - r * 0.8, y + r * 0.8, x - r * 0.9, y + r * 0.1);
+  c.closePath();
+}
+
+export function TitleArt({ trophies = [] }: { trophies?: readonly string[] }) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const trophyRef = useRef(trophies);
+  const key = trophies.join(",");
+  useEffect(() => {
+    trophyRef.current = trophies;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
   useEffect(() => {
     const cv = ref.current;
     if (!cv) return;
@@ -337,6 +388,7 @@ export function TitleArt() {
       const sc = stat.getContext("2d")!;
       sc.scale(k, k);
       paintStatic(sc);
+      paintTrophies(sc, trophyRef.current);
     };
     resize();
     const ro = new ResizeObserver(resize);
@@ -358,6 +410,7 @@ export function TitleArt() {
       cancelAnimationFrame(raf);
       ro.disconnect();
     };
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
   return <canvas ref={ref} className="pointer-events-none absolute inset-0 size-full" aria-hidden />;
 }

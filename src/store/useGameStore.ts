@@ -5,7 +5,7 @@
  * - 씬 머신: currentScene + 0.2초 페이드. 상단 탭 / URL 라우팅 없음.
  * - 세이브: SaveData 필드만 localStorage `dungeon_maker_v4_save` 에 자동 저장 (persist).
  *   v3 세이브는 건드리지 않는다 — v4 는 새 게임으로 시작한다.
- * - 영구 스탯 강화 없음: 골드는 해금 · Ⅳ 갈래 · 특성 · 군주 구매에만 쓴다.
+ * - 영구 스탯 강화 없음: 골드는 해금 · Ⅳ 갈래 · 군주 · 외형 · 전리품에만 쓴다. 특성 트리는 별로 찍는다.
  */
 
 import { create } from "zustand";
@@ -17,9 +17,11 @@ import { DAILY_MISSIONS, applyBattleToDaily, currentDaily, dailyGoldReward, dail
 import { computeReward, type RewardBreakdown } from "../data/rewards";
 import { CHALLENGES, challengeGold, challengeMet } from "../data/challenges";
 import { LORD_SKINS } from "../data/story";
+import { COSMETIC_MAP, weeklyShelf } from "../data/cosmetics";
+import { TROPHY_MAP, trophyOpen } from "../data/trophies";
 import { ENDLESS_UNLOCK_S, endlessGold, endlessStage, weekKey, weeklyGold, weeklyStage, type MutatorId } from "../data/modes";
 import { chapterOf, getStage, stageKey } from "../data/stages";
-import { TALENT_MAP, talentAvailable, talentCost, talentSpent } from "../data/talents";
+import { TALENT_MAP, legacyTalentGold, starsEarned, talentAvailable, talentCost, talentSpent } from "../data/talents";
 import {
   BATTLE_SPEEDS,
   cardKey,
@@ -46,7 +48,8 @@ import {
 /* ------------------------------------------------------------------ */
 
 export const SAVE_STORAGE_KEY = "dungeon_maker_v4_save";
-export const SAVE_VERSION = 1;
+/** v2: 특성 트리가 골드 → 별로 바뀜 (v1 특성은 초기화하고 쓴 골드 환불) */
+export const SAVE_VERSION = 2;
 export const SCENE_FADE_MS = SCENE_FADE_SEC * 1000;
 
 export const SCENE_TRANSITIONS: Record<Scene, readonly Scene[]> = {
@@ -136,7 +139,7 @@ export interface StageResult {
 
 type SaveFields = Omit<SaveData, never>;
 
-export type BuyResult = { ok: true } | { ok: false; reason: "GOLD" | "LOCKED" | "OWNED" | "MAX" };
+export type BuyResult = { ok: true } | { ok: false; reason: "GOLD" | "STARS" | "LOCKED" | "OWNED" | "MAX" };
 
 interface GameState extends SaveFields {
   currentScene: Scene;
@@ -176,6 +179,12 @@ interface GameState extends SaveFields {
   /** 군주 외형 (색만, 능력치 없음) — skin undefined = 기본 */
   buySkin: (id: LordId, skin: string) => BuyResult;
   setSkin: (id: LordId, skin: string | undefined) => void;
+  /** 외형 상점 — 이번 주 진열품만 산다. 사면 바로 장착 */
+  buyCosmetic: (id: string) => BuyResult;
+  /** 외형 장착 / 해제 (id undefined = 기본) */
+  equipCosmetic: (slot: string, id: string | undefined) => void;
+  /** 전리품 전당 진열 */
+  buyTrophy: (id: string) => BuyResult;
   toggleDeckCard: (card: CardRef) => "ADDED" | "REMOVED" | "FULL" | "LAST";
   setLord: (id: LordId) => boolean;
 
@@ -214,6 +223,9 @@ export function createInitialSave(): SaveFields {
     endlessBest: 0,
     ownedSkins: [],
     lordSkin: {},
+    cosmetics: [],
+    equipped: {},
+    trophies: [],
   };
 }
 
@@ -226,6 +238,23 @@ function pickSave(state: GameState): SaveFields {
 }
 
 type ProgressView = Pick<SaveData, "stageRecords">;
+
+/** 특성에 쓸 수 있는 남은 별 = 얻은 별 합계 − 특성에 쓴 별 */
+export function starsAvailable(save: Pick<SaveData, "stageRecords" | "talents">): number {
+  return Math.max(0, starsEarned(save.stageRecords) - talentSpent(save.talents));
+}
+
+/** 손상 · 조작된 특성: 랭크 범위를 맞추고, 쓴 별이 얻은 별보다 많으면 초기화 */
+function sanitizeTalents(raw: Record<string, unknown>, records: SaveData["stageRecords"]): SaveData["talents"] {
+  const out: SaveData["talents"] = {};
+  for (const [id, r] of Object.entries(raw)) {
+    const t = TALENT_MAP[id as TalentId];
+    if (!t || typeof r !== "number" || !Number.isFinite(r)) continue;
+    const rank = Math.max(0, Math.min(t.maxRank, Math.floor(r)));
+    if (rank > 0) out[id as TalentId] = rank;
+  }
+  return talentSpent(out) > starsEarned(records) ? {} : out;
+}
 
 export function isStageUnlocked(save: ProgressView, difficulty: Difficulty, S: number): boolean {
   if (S < 1 || S > STAGE_COUNT) return false;
@@ -578,6 +607,35 @@ export const useGameStore = create<GameState>()(
           set({ lordSkin: { ...s.lordSkin, [id]: skin }, ...touch() });
         },
 
+        buyCosmetic: (id) => {
+          const s = get();
+          const def = COSMETIC_MAP[id];
+          if (!def || !weeklyShelf().some((c) => c.id === id)) return { ok: false, reason: "LOCKED" };
+          if (s.cosmetics.includes(id)) return { ok: false, reason: "OWNED" };
+          if (!spend(def.price)) return { ok: false, reason: "GOLD" };
+          set((st) => ({ cosmetics: [...st.cosmetics, id], equipped: { ...st.equipped, [def.slot]: id }, ...touch() }));
+          return { ok: true };
+        },
+
+        equipCosmetic: (slot, id) => {
+          const s = get();
+          if (id && (!s.cosmetics.includes(id) || COSMETIC_MAP[id]?.slot !== slot)) return;
+          const equipped = { ...s.equipped };
+          if (id) equipped[slot] = id;
+          else delete equipped[slot];
+          set({ equipped, ...touch() });
+        },
+
+        buyTrophy: (id) => {
+          const s = get();
+          const def = TROPHY_MAP[id];
+          if (!def || !trophyOpen(s, def.id)) return { ok: false, reason: "LOCKED" };
+          if (s.trophies.includes(id)) return { ok: false, reason: "OWNED" };
+          if (!spend(def.price)) return { ok: false, reason: "GOLD" };
+          set((st) => ({ trophies: [...st.trophies, id], ...touch() }));
+          return { ok: true };
+        },
+
         toggleDeckCard: (card) => {
           const s = get();
           if (!isCardUnlocked(s, card)) return "FULL";
@@ -608,15 +666,15 @@ export const useGameStore = create<GameState>()(
           const r = s.talents[id] ?? 0;
           if (r >= t.maxRank) return { ok: false, reason: "MAX" };
           if (!talentAvailable(s.talents, id)) return { ok: false, reason: "LOCKED" };
-          if (!spend(talentCost(t, r))) return { ok: false, reason: "GOLD" };
-          set((st) => ({ talents: { ...st.talents, [id]: r + 1 } }));
+          if (starsAvailable(s) < talentCost(t, r)) return { ok: false, reason: "STARS" };
+          set((st) => ({ talents: { ...st.talents, [id]: r + 1 }, ...touch() }));
           return { ok: true };
         },
 
         resetTalents: () => {
           const s = get();
           const refund = talentSpent(s.talents);
-          set({ gold: s.gold + refund, talents: {}, ...touch() });
+          set({ talents: {}, ...touch() });
           return refund;
         },
 
@@ -639,7 +697,16 @@ export const useGameStore = create<GameState>()(
       storage: createJSONStorage(() => localStorage),
       skipHydration: true,
       partialize: (state) => pickSave(state),
-      migrate: (persisted) => (persisted && typeof persisted === "object" ? persisted : {}) as GameState,
+      migrate: (persisted, version) => {
+        const p = (persisted && typeof persisted === "object" ? persisted : {}) as Partial<SaveFields>;
+        // v1 → v2: 골드로 찍은 특성을 돌려주고 초기화 (이제 특성은 별로 찍는다)
+        if (version < 2 && p.talents && typeof p.talents === "object") {
+          const refund = legacyTalentGold(p.talents);
+          p.gold = (typeof p.gold === "number" && Number.isFinite(p.gold) ? p.gold : 0) + refund;
+          p.talents = {};
+        }
+        return p as GameState;
+      },
       // 손상된 세이브: 누락 · 잘못된 필드는 초기값으로 보충
       merge: (persisted, current) => {
         const base = createInitialSave();
@@ -654,10 +721,11 @@ export const useGameStore = create<GameState>()(
           ...current,
           ...base,
           ...p,
+          version: SAVE_VERSION,
           gold: typeof p.gold === "number" && Number.isFinite(p.gold) ? Math.max(0, Math.floor(p.gold)) : 0,
           ...save,
           branches: obj(p.branches, {}),
-          talents: obj(p.talents, {}),
+          talents: sanitizeTalents(obj(p.talents, {}), obj(p.stageRecords, {})),
           deck: sanitizeDeck(p.deck, save),
           stageRecords: obj(p.stageRecords, {}),
           settings: sanitizeSettings({ ...base.settings, ...obj(p.settings, {}) }),
@@ -669,6 +737,9 @@ export const useGameStore = create<GameState>()(
           endlessBest: typeof p.endlessBest === "number" && Number.isFinite(p.endlessBest) ? Math.max(0, Math.floor(p.endlessBest)) : 0,
           ownedSkins: arr<string>(p.ownedSkins, (x) => typeof x === "string"),
           lordSkin: obj(p.lordSkin, {}),
+          cosmetics: arr<string>(p.cosmetics, (x) => typeof x === "string" && x in COSMETIC_MAP),
+          equipped: obj(p.equipped, {}),
+          trophies: arr<string>(p.trophies, (x) => typeof x === "string" && x in TROPHY_MAP),
         };
       },
     },

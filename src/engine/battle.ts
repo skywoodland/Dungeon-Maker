@@ -55,6 +55,7 @@ import {
   PARTY_DR,
   HUNTER_DETECT,
   HUNTER_GIVE_UP,
+  STAGE_HP_TUNE,
 } from "../data/balance";
 import { CORE_RADIUS, SIDE_MAX, SIDE_MIN, SPAWN_RADIUS, SUBCORE_RADIUS, distToPath, mulberry32, nearestPathPoint, resolveMap } from "../data/maps";
 import { talentEffects, type TalentEffects } from "../data/talents";
@@ -1222,7 +1223,7 @@ function spawnEnemy(s: BattleState, id: EnemyId, routeIdx: number, dist = 0, hpR
   const lane = def.cls === "BOSS" ? 0 : (s.rnd() - 0.5) * 2 * 30;
   const u = blankUnit(s, "ENEMY", "ENEMY", id, def.name, lanePos(r, dist, lane));
   const isBoss = def.cls === "BOSS";
-  const hpMul = isBoss ? s.stage.factor * (s.stage.difficulty === "HEROIC" ? 1.5 : 1) : s.stage.enemyHpMul;
+  const hpMul = isBoss ? s.stage.factor * (STAGE_HP_TUNE[s.stage.index] ?? 1) * (s.stage.difficulty === "HEROIC" ? 1.5 : 1) : s.stage.enemyHpMul;
   const atkMul = isBoss ? s.stage.factor : s.stage.enemyAtkMul;
   // 3·4장 머릿수 배율: 일반 모험가 한 명은 약하게 (SPEC_V4 §10.5)
   const crowd = def.cls === "BASIC" ? s.stage.crowd : 1;

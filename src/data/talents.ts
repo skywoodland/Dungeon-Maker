@@ -1,8 +1,12 @@
 /**
- * 특성 트리 4갈래 (SPEC §8.3) — 골드로 랭크를 올린다. 위 노드에 1점 이상 있어야 아래 노드가 열린다.
+ * 특성 트리 4갈래 (SPEC §8.3) — 클리어로 얻은 별로 랭크를 올린다. 위 노드에 1점 이상 있어야 아래 노드가 열린다.
+ * 별은 깎이지 않는다: 쓸 수 있는 별 = 모든 스테이지 기록의 별 합계 − 특성에 쓴 별.
  */
 
-import type { TalentBranch, TalentDef, TalentId, TalentRanks } from "../types/game";
+import type { StageRecord, TalentBranch, TalentDef, TalentId, TalentRanks } from "../types/game";
+
+/** 갈래 안 위치(0~5)별 랭크당 별 비용 — 전부 찍으면 91★ (일반 60★ + 영웅 60★ = 최대 120★) */
+export const TALENT_STAR_BY_TIER = [1, 1, 2, 2, 3, 4] as const;
 
 export const TALENT_BRANCHES: { id: TalentBranch; name: string; color: string; desc: string }[] = [
   { id: "LEGION", name: "군단", color: "#f87171", desc: "몬스터 HP · 공격력 · 지휘 · 부활" },
@@ -47,9 +51,27 @@ export function talentsOf(branch: TalentBranch): TalentDef[] {
   return TALENTS.filter((t) => t.branch === branch);
 }
 
-/** 랭크 r → r+1 비용 (랭크마다 조금씩 비싸진다) */
-export function talentCost(t: TalentDef, rank: number): number {
-  return Math.round(t.cost * (1 + 0.5 * rank));
+/** 랭크 r → r+1 별 비용 (갈래 아래쪽 노드일수록 비싸다) */
+export function talentCost(t: TalentDef, _rank?: number): number {
+  const i = talentsOf(t.branch).findIndex((x) => x.id === t.id);
+  return TALENT_STAR_BY_TIER[Math.max(0, Math.min(TALENT_STAR_BY_TIER.length - 1, i))];
+}
+
+/** 예전(골드 특성) 저장의 랭크를 골드로 환산 — 저장 v2 이전 특성 환불용 */
+export function legacyTalentGold(ranks: TalentRanks): number {
+  let sum = 0;
+  for (const t of TALENTS) {
+    const r = Math.max(0, Math.min(t.maxRank, Math.floor(ranks[t.id] ?? 0)));
+    for (let k = 0; k < r; k++) sum += Math.round(t.cost * (1 + 0.5 * k));
+  }
+  return sum;
+}
+
+/** 지금까지 얻은 별 합계 (일반 + 영웅, 스테이지마다 최고 기록) */
+export function starsEarned(records: Partial<Record<string, StageRecord>>): number {
+  let n = 0;
+  for (const r of Object.values(records)) n += Math.max(0, Math.min(3, r?.stars ?? 0));
+  return n;
 }
 
 /** 이 노드를 올릴 수 있는가 — 같은 갈래 바로 위 노드에 1점 이상 */

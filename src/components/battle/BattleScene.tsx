@@ -17,7 +17,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as
 
 import { ENEMIES, FEATURE_TEXT, LORDS, SKILLS, SKILL_AIM_SLOWMO, LORD_TIER_STAT, STAGE_COUNT, STAR_LIVES, TRAPS } from "@/data/balance";
 import { cardBrief, enemyTags, enemyWeakness, leakTip, topDamage } from "@/data/describe";
-import { BOSS_LINES, ENDINGS, HERO_LINES, LORD_BARKS, LORD_JOIN, guildReport, skinFilter } from "@/data/story";
+import { BOSS_LINES, ENDINGS, HERO_LINES, LORD_BARKS, LORD_JOIN, guildReport, skinRecolor } from "@/data/story";
+import { loadoutOf } from "@/data/cosmetics";
 import { battleFeatures, guideById, introGuidesFor } from "@/data/guides";
 import { stageHeadcount, stageKey, waveSummary } from "@/data/stages";
 import {
@@ -180,7 +181,8 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
     selectedSkull: null,
     flashSubCore: null,
     screenFx,
-    lordFilter: skinFilter(useGameStore.getState().lordSkin[battle.lordId]),
+    lordRecolor: skinRecolor(useGameStore.getState().lordSkin[battle.lordId]),
+    loadout: loadoutOf(useGameStore.getState().equipped),
   });
 
   const canvasRef = useRef<HTMLCanvasElement>(null);

@@ -126,19 +126,28 @@ export const PARTY_DR = 0.1;
 export const HUNTER_DETECT = 200;
 export const HUNTER_GIVE_UP = 420;
 
+/**
+ * 스테이지별 적 HP 보정 (v6) — 특성이 별로 바뀌어 5장 시점 특성이 줄어든 만큼 후반 적(영웅 · 보스 포함) HP 를 덜어 준다.
+ * 머릿수(STAGE_TUNE)로는 고정 등장하는 영웅 · 보스가 줄지 않아 HP 로 맞춘다.
+ */
+export const STAGE_HP_TUNE: Record<number, number> = { 17: 0.92, 18: 0.92, 19: 0.8, 20: 0.8 };
+
 export function enemyMultiplier(S: number, difficulty: Difficulty): { hp: number; atk: number } {
   const base = Math.pow(ENEMY_GROWTH, S - 1);
-  return difficulty === "HEROIC" ? { hp: base * 1.5, atk: base * 1.25 } : { hp: base, atk: base };
+  const hp = base * (STAGE_HP_TUNE[S] ?? 1);
+  return difficulty === "HEROIC" ? { hp: hp * 1.5, atk: base * 1.25 } : { hp, atk: base };
 }
 
+/** v6 경제: 특성이 별로 바뀌어 골드 지출처가 줄었으므로 수입도 낮춘다 (SPEC §8.1) */
 export function baseGold(S: number): number {
-  return 300 + 120 * S;
+  return 250 + 90 * S;
 }
 
 export const FIRST_CLEAR_MUL = 2.0;
-export const REPLAY_MUL = 0.6;
+export const REPLAY_MUL = 0.4;
 export const HEROIC_MUL = 1.5;
-export const STAR_GOLD_PER_S = 60;
+/** 별 골드 보너스 없음 — 별은 그 자체로 특성 재화 */
+export const STAR_GOLD_PER_S = 0;
 export const DEFEAT_GOLD_RATIO = 0.25;
 
 /** ★ 기준 남은 생명 — SPEC §5.7 */
@@ -322,7 +331,7 @@ export const MONSTERS: Record<MonsterId, MonsterDef> = {
       B: { name: "덫거미", desc: "적중 시 1.2초 속박 · 저지 +1", mods: { blockAdd: 1, onHit: [{ status: "ROOT", dur: 1.2, chance: 0.35 }] } },
     },
     branchCost: 800,
-    unlock: { gold: 500, afterStage: 1 },
+    unlock: { gold: 600, afterStage: 1 },
     sprites: ["spider", "venom-spider", "giant-spider", "giant-spider"],
     short: "길옆에서 도약해 붙잡음",
     description: "길옆 바위에 숨어 있다가 170 안의 적에게 뛰어든다. 적이 없으면 돌아간다.",
@@ -353,7 +362,7 @@ export const MONSTERS: Record<MonsterId, MonsterDef> = {
       B: { name: "늪 트롤", desc: "HP x1.3 · 재생 +2%", mods: { hpMul: 1.3, regen: 0.05 } },
     },
     branchCost: 1000,
-    unlock: { gold: 1200, afterStage: 2 },
+    unlock: { gold: 1400, afterStage: 2 },
     sprites: ["troll", "troll", "troll", "troll"],
     short: "초당 3% 재생하는 저지형",
     description: "상처가 바로 아문다. 오래 버티는 전선.",
@@ -384,7 +393,7 @@ export const MONSTERS: Record<MonsterId, MonsterDef> = {
       B: { name: "역병 리치", desc: "공격이 광역 독", mods: { aoe: 50, onHit: [{ status: "POISON" }] } },
     },
     branchCost: 1200,
-    unlock: { gold: 1800, afterStage: 6 },
+    unlock: { gold: 2200, afterStage: 6 },
     sprites: ["lich", "lich", "lich", "lich"],
     short: "원거리 + 해골 전사 2기 소환",
     description: "가까운 길 위에 해골 전사를 일으킨다. 해골은 적 1명씩 붙잡는다.",
@@ -415,7 +424,7 @@ export const MONSTERS: Record<MonsterId, MonsterDef> = {
       B: { name: "폭풍 가고일", desc: "공격 속도 x1.4 · 연쇄 번개 3", mods: { aspdMul: 1.4, chain: 3 } },
     },
     branchCost: 1000,
-    unlock: { gold: 1500, afterStage: 4 },
+    unlock: { gold: 1800, afterStage: 4 },
     sprites: ["gargoyle", "gargoyle", "gargoyle", "gargoyle"],
     short: "공중 탱커 · 비행 적에게 2배",
     description: "돌 피부로 화살을 튕겨 낸다. 그리폰 기수의 천적.",
@@ -446,7 +455,7 @@ export const MONSTERS: Record<MonsterId, MonsterDef> = {
       B: { name: "망령 기사", desc: "불사 5초 · 베기 범위 +30%", mods: { undyingSec: 5, aoeMul: 1.3 } },
     },
     branchCost: 1500,
-    unlock: { gold: 3000, afterStage: 9 },
+    unlock: { gold: 3600, afterStage: 9 },
     sprites: ["dullahan", "dullahan", "dullahan", "dullahan"],
     short: "부채꼴 광역 베기 · 1회 불사",
     description: "목 없는 기사. 몰려든 적을 한 번에 벤다.",
@@ -477,7 +486,7 @@ export const MONSTERS: Record<MonsterId, MonsterDef> = {
       B: { name: "박쥐의 왕", desc: "급습 시 주변 적 출혈", mods: { diveBleed: true, onHit: [{ status: "BLEED" }] } },
     },
     branchCost: 1500,
-    unlock: { gold: 3500, afterStage: 12 },
+    unlock: { gold: 4200, afterStage: 12 },
     sprites: ["vampire", "vampire", "vampire", "vampire"],
     short: "후방 사제·마법사·궁수 급습",
     description: "220 안의 후방 적을 먼저 노린다. 흡혈로 오래 버틴다.",
@@ -575,7 +584,7 @@ export const TRAPS: Record<TrapId, TrapDef> = {
       B: { name: "끈적 가시", desc: "둔화 70%", mods: { slow: 0.7 } },
     },
     branchCost: 700,
-    unlock: { gold: 700, afterStage: 1 },
+    unlock: { gold: 800, afterStage: 1 },
     short: "밟는 동안 피해 + 둔화",
     description: "지나가는 모든 적을 느리게 만든다. 포탑 사거리 안에 깔면 좋다.",
   },
@@ -603,7 +612,7 @@ export const TRAPS: Record<TrapId, TrapDef> = {
       B: { name: "지옥불", desc: "화상 피해 2배", mods: { atkMul: 1.25, onHit: [{ status: "BURN", power: 2 }] } },
     },
     branchCost: 900,
-    unlock: { gold: 900, afterStage: 2 },
+    unlock: { gold: 1100, afterStage: 2 },
     short: "부채꼴 화염 · 화상",
     description: "가까운 무리를 태운다. 비행 적은 못 맞힌다.",
   },
@@ -633,7 +642,7 @@ export const TRAPS: Record<TrapId, TrapDef> = {
       B: { name: "마비 가스", desc: "둔화 50%", mods: { slow: 0.5 } },
     },
     branchCost: 900,
-    unlock: { gold: 1000, afterStage: 4 },
+    unlock: { gold: 1200, afterStage: 4 },
     short: "독 구름 6초 · 회복 50% 감소",
     description: "사제 회복을 반으로 줄인다. 밀집한 웨이브에 효과적.",
   },
@@ -662,7 +671,7 @@ export const TRAPS: Record<TrapId, TrapDef> = {
       B: { name: "낙뢰", desc: "첫 대상 피해 x2.5", mods: { firstHitMul: 2.5 } },
     },
     branchCost: 1000,
-    unlock: { gold: 1600, afterStage: 6 },
+    unlock: { gold: 1900, afterStage: 6 },
     short: "5명 연쇄 + 1초 기절",
     description: "벼락이 적 사이를 튄다. 맞은 적은 잠시 멈춘다.",
   },
@@ -690,7 +699,7 @@ export const TRAPS: Record<TrapId, TrapDef> = {
       B: { name: "밀쳐내기", desc: "밀어내기 140 · 0.8초 기절", mods: { knockback: 140, stun: 0.8 } },
     },
     branchCost: 1200,
-    unlock: { gold: 2200, afterStage: 9 },
+    unlock: { gold: 2600, afterStage: 9 },
     short: "가까운 길을 내려쳐 뒤로 밀어냄",
     description: "적을 경로 뒤로 밀어낸다. 포탑 앞에 두면 같은 적을 여러 번 쏜다.",
   },
