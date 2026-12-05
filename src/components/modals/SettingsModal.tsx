@@ -1,12 +1,13 @@
 "use client";
 
-import { AudioLines, AudioWaveform, BookOpen, Download, Share2, Trash2, Vibrate, Volume2, Zap, VolumeX } from "lucide-react";
+import { AudioLines, AudioWaveform, BookOpen, Download, Gamepad2, Share2, Trash2, Vibrate, Volume2, Zap, VolumeX } from "lucide-react";
 import { useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { playSfx, syncSoundSettings } from "@/engine/sound";
 import { BGM_CREDITS } from "@/engine/bgm";
 import { canPromptInstall, isIos, isStandalone, promptInstall, shareGame, subscribeInstall } from "@/engine/pwa";
 import { useGameStore } from "@/store/useGameStore";
+import { BASE_PATH } from "@/lib/basePath";
 
 import { GameButton, cx } from "../ui/GameUI";
 import { GameIcon } from "../ui/GameIcons";
@@ -148,6 +149,13 @@ export function SettingsModal() {
         <GuidesRow />
 
         <AppRow />
+
+        {/* 게임 천국(/dmk/)에 들어 있을 때만: 사이트 게임 목록(이 앱 밖의 /)으로. 진행은 자동 저장이라 그대로 남는다 */}
+        {BASE_PATH ? (
+          <GameButton className="h-10 w-full text-[13px]" onClick={() => window.location.assign(new URL("/", window.location.href).href)}>
+            <Gamepad2 className="size-4" /> 다른 게임 하러 가기
+          </GameButton>
+        ) : null}
 
         <div className="rounded-lg border border-red-900/60 bg-red-950/30 p-3">
           <p className="text-[12px] font-bold text-red-200">세이브 초기화</p>
