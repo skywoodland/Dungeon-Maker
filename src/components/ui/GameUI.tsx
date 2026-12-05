@@ -5,7 +5,7 @@
  * (웹앱 카드/대시보드 스타일 금지: 돌판 패널, 금속 테두리, 불씨 하이라이트)
  */
 
-import { BookOpen, ChevronLeft, Coins, Gem, Maximize, Minimize, Settings } from "lucide-react";
+import { BookOpen, Maximize, Minimize, Settings } from "lucide-react";
 import {
   useCallback,
   useRef,
@@ -16,6 +16,7 @@ import {
   type ReactNode,
 } from "react";
 
+import { GameIcon, type IconName } from "./GameIcons";
 import { canFullscreen, isFullscreen, isStandalone, subscribeFullscreen, toggleFullscreen } from "@/engine/pwa";
 import { playSfx } from "@/engine/sound";
 import { useGameStore } from "@/store/useGameStore";
@@ -73,15 +74,11 @@ export const TIER_STYLE: Record<Tier, { ring: string; text: string; bg: string; 
 type Variant = "primary" | "secondary" | "ghost" | "danger" | "mana";
 
 const VARIANT: Record<Variant, string> = {
-  primary:
-    "btn-gloss btn-shine border-amber-200/80 bg-gradient-to-b from-[#ffc24d] via-[#f08a1c] to-[#a33f06] text-white [text-shadow:0_1px_0_rgb(120_40_0),0_0_6px_rgb(120_40_0/0.6)] shadow-[inset_0_1px_0_rgb(255_240_200/0.8),inset_0_-2px_0_rgb(120_40_0/0.6),0_3px_0_rgb(90_32_0),0_7px_16px_rgb(0_0_0/0.6),0_0_18px_rgb(240_140_30/0.25)] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgb(255_240_200/0.8),0_1px_0_rgb(90_32_0)]",
-  secondary:
-    "btn-gloss border-[#8a7350]/70 bg-gradient-to-b from-[#3b3448] via-[#28222f] to-[#16121b] text-bone [text-shadow:0_1px_0_black] shadow-[inset_0_1px_0_rgb(255_255_255/0.16),inset_0_-2px_0_rgb(0_0_0/0.4),0_3px_0_rgb(8_6_10),0_6px_12px_rgb(0_0_0/0.55)] active:translate-y-[2px] active:shadow-[inset_0_1px_0_rgb(255_255_255/0.16),0_1px_0_rgb(8_6_10)]",
-  ghost: "border-transparent bg-black/30 text-bone/90 active:bg-black/50",
-  danger:
-    "btn-gloss border-red-300/70 bg-gradient-to-b from-[#ef4444] via-[#b91c1c] to-[#5b0b0b] text-red-50 [text-shadow:0_1px_0_rgb(60_0_0)] shadow-[inset_0_1px_0_rgb(255_210_210/0.55),0_3px_0_rgb(50_0_0),0_6px_12px_rgb(0_0_0/0.5)] active:translate-y-[2px]",
-  mana:
-    "btn-gloss border-violet-200/70 bg-gradient-to-b from-[#a78bfa] via-[#6d28d9] to-[#2e1065] text-violet-50 [text-shadow:0_1px_0_rgb(30_10_70)] shadow-[inset_0_1px_0_rgb(230_220_255/0.6),0_3px_0_rgb(25_10_60),0_6px_12px_rgb(0_0_0/0.5),0_0_14px_rgb(139_92_246/0.3)] active:translate-y-[2px]",
+  primary: "ec-btn ec-btn-gold",
+  secondary: "ec-btn ec-btn-wood",
+  ghost: "rounded-lg border border-transparent bg-black/30 text-bone/90 active:bg-black/50",
+  danger: "ec-btn ec-btn-red",
+  mana: "ec-btn ec-btn-violet",
 };
 
 /** 누르는 순간 짧은 탭음 — 진동이 없는 iPhone 에서도 손끝 반응을 준다 */
@@ -108,7 +105,7 @@ export function GameButton({
         onPointerDown?.(e);
       }}
       className={cx(
-        "touch-hit inline-flex items-center justify-center gap-1.5 rounded-lg border font-bold tracking-tight transition-[transform,box-shadow,filter] duration-75 active:brightness-110",
+        "touch-hit inline-flex items-center justify-center gap-1.5 tracking-tight",
         VARIANT[variant],
         disabled && "pointer-events-none opacity-40 grayscale",
         className,
@@ -136,7 +133,7 @@ export function IconButton({
         onPointerDown?.(e);
       }}
       className={cx(
-        "touch-hit btn-gloss flex size-9 items-center justify-center rounded-lg border border-[#8a7350]/60 bg-gradient-to-b from-[#342e40] to-[#120f17] text-bone/90 shadow-[inset_0_1px_0_rgb(255_255_255/0.12),0_2px_0_rgb(0_0_0/0.8),0_3px_8px_rgb(0_0_0/0.6)] active:scale-95",
+        "touch-hit ec-ring ec-ring-thin flex size-9 items-center justify-center text-amber-100 active:scale-95",
         className,
       )}
     >
@@ -149,32 +146,27 @@ export function IconButton({
 /* HUD                                                                  */
 /* ------------------------------------------------------------------ */
 
-export function CurrencyPill({ kind, value, compact }: { kind: "gold" | "mana"; value: number; compact?: boolean }) {
+export function CurrencyPill({ kind, value, compact, onPlus }: { kind: "gold" | "mana"; value: number; compact?: boolean; onPlus?: () => void }) {
   const gold = kind === "gold";
   return (
-    <div
-      className={cx(
-        "hud-chip flex items-center gap-1 rounded-full py-0.5 pr-2.5 pl-1 font-mono font-bold tabular-nums",
-        gold ? "text-amber-100" : "text-violet-100",
-        compact ? "pr-2 text-[10px]" : "text-xs",
-      )}
-    >
-      <span
-        className={cx(
-          "flex size-5 items-center justify-center rounded-full border shadow-[inset_0_1px_0_rgb(255_255_255/0.7),0_0_8px_var(--tw-shadow-color)]",
-          gold ? "border-amber-100/80 bg-gradient-to-b from-[#fff1b8] via-[#f5b733] to-[#a15c07] shadow-amber-400/50" : "border-violet-100/80 bg-gradient-to-b from-[#ede9fe] via-[#8b5cf6] to-[#3b0f8f] shadow-violet-400/50",
-        )}
-      >
-        {gold ? <Coins className="size-3 text-amber-950" strokeWidth={2.6} /> : <Gem className="size-3 text-indigo-950" strokeWidth={2.6} />}
+    <div className={cx("ec-pill relative gap-1 pr-1 pl-0", compact ? "h-[21px]" : "")}>
+      <span className="-ml-2.5 flex shrink-0 items-center">
+        <GameIcon name={gold ? "coin" : "crystal"} size={compact ? 22 : 26} />
       </span>
-      {fmt(value)}
+      <span className={cx("ec-num min-w-[38px] pr-1 text-right text-amber-50 [text-shadow:0_1px_0_black]", compact ? "text-[11px]" : "text-[13px]")}>{fmt(value)}</span>
+      {onPlus ? (
+        <button type="button" aria-label="더 보기" onClick={onPlus} onPointerDown={tapFeedback} className="ec-plus touch-hit">
+          +
+        </button>
+      ) : null}
     </div>
   );
 }
 
 export function CurrencyHud({ compact }: { compact?: boolean }) {
   const gold = useGameStore((s) => s.gold);
-  return <CurrencyPill kind="gold" value={gold} compact={compact} />;
+  const openOverlay = useGameStore((s) => s.openOverlay);
+  return <CurrencyPill kind="gold" value={gold} compact={compact} onPlus={() => openOverlay("TREASURY")} />;
 }
 
 /** 코덱스 / 설정 오버레이 버튼 (씬 이탈 없음) */
@@ -207,17 +199,119 @@ export function OverlayButtons() {
   );
 }
 
-/** 씬 상단 바 — 뒤로 + 제목 + 우측 슬롯 */
+/** 씬 상단 바 — 금테 뒤로 버튼 + 굵은 금빛 제목 + 우측 슬롯 */
 export function SceneTopBar({ title, onBack, right }: { title: ReactNode; onBack?: () => void; right?: ReactNode }) {
   return (
-    <div className="relative z-10 flex h-12 shrink-0 items-center gap-2 bg-gradient-to-b from-[#0b0910]/95 via-[#120e18]/80 to-transparent px-2.5 after:absolute after:inset-x-3 after:bottom-0 after:h-px after:bg-gradient-to-r after:from-transparent after:via-amber-300/50 after:to-transparent">
-      {onBack ? (
-        <IconButton label="뒤로" onClick={onBack} className="touch-hit-down">
-          <ChevronLeft className="size-5" />
-        </IconButton>
-      ) : null}
-      <div className="min-w-0 flex-1 truncate text-[16px] font-black tracking-tight whitespace-nowrap text-bone [text-shadow:0_2px_4px_black,0_0_10px_rgb(240_170_60/0.25)]">{title}</div>
+    <div className="relative z-10 flex h-12 shrink-0 items-center gap-2 bg-gradient-to-b from-black/80 via-black/45 to-transparent px-2.5">
+      {onBack ? <BackButton onClick={onBack} /> : null}
+      <div className="ec-gold min-w-0 flex-1 truncate text-[22px] leading-none whitespace-nowrap">{title}</div>
       {right}
+    </div>
+  );
+}
+
+/** 금테 원 + 금빛 화살표 뒤로 버튼 */
+export function BackButton({ onClick, label = "뒤로" }: { onClick: () => void; label?: string }) {
+  return (
+    <button type="button" aria-label={label} onPointerDown={tapFeedback} onClick={onClick} className="touch-hit touch-hit-down ec-ring flex size-10 shrink-0 items-center justify-center active:scale-95">
+      <GameIcon name="back" size={24} />
+    </button>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* v8 원형 메뉴 버튼 · 옆 아이콘 · 리본 · 닫기                              */
+/* ------------------------------------------------------------------ */
+
+/** 큰 원형 메뉴 (하단 메뉴줄) — 금테 원 안 채색 아이콘 + 아래 테두리 글씨 + 알림 숫자 */
+export function RingButton({
+  icon,
+  label,
+  onClick,
+  badge,
+  size = 52,
+  red,
+  disabled,
+  tag,
+}: {
+  icon: IconName;
+  label: string;
+  onClick?: () => void;
+  badge?: number | boolean;
+  size?: number;
+  red?: boolean;
+  disabled?: boolean;
+  tag?: string;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      disabled={disabled}
+      onPointerDown={() => !disabled && tapFeedback()}
+      onClick={onClick}
+      className={cx("touch-hit group relative flex flex-col items-center active:scale-95", disabled && "grayscale-[0.85] opacity-70")}
+      style={{ width: size + 12 }}
+    >
+      <span className={cx("ec-ring flex items-center justify-center", red && "ec-ring-red")} style={{ width: size, height: size }}>
+        <GameIcon name={disabled ? "lock" : icon} size={size * 0.66} />
+      </span>
+      {tag ? <span className="ec-text absolute top-0 left-1/2 -translate-x-1/2 rounded bg-gradient-to-b from-[#ffe08a] to-[#c9790f] px-1 text-[8.5px] leading-[13px]">{tag}</span> : null}
+      <span className={cx("ec-text relative mt-0.5 text-[12px] leading-none whitespace-nowrap", red && "text-[#ffd0b0]")}>{label}</span>
+      {badge ? <span className="ec-badge top-[-2px] right-[4px]">{typeof badge === "number" ? badge : "!"}</span> : null}
+    </button>
+  );
+}
+
+/** 옆 세로줄 작은 아이콘 (일일 임무 · 도감 · 설정) */
+export function SideIcon({ icon, label, onClick, badge }: { icon: IconName; label: string; onClick?: () => void; badge?: number | boolean }) {
+  return (
+    <button type="button" aria-label={label} onPointerDown={tapFeedback} onClick={onClick} className="touch-hit relative flex w-[52px] flex-col items-center active:scale-95">
+      <GameIcon name={icon} size={34} />
+      <span className="ec-text mt-0.5 text-[10.5px] leading-none whitespace-nowrap">{label}</span>
+      {badge ? <span className="ec-badge top-[-4px] right-[6px]">{typeof badge === "number" ? badge : "!"}</span> : null}
+    </button>
+  );
+}
+
+/** 리본 띠 제목 (보라 · 파랑 · 빨강) */
+export function Ribbon({ children, color = "violet", className }: { children: ReactNode; color?: "violet" | "teal" | "red" | "gold"; className?: string }) {
+  const pal = { violet: ["#c9a2ff", "#7a3ad8", "#3a1280"], teal: ["#9ff0ff", "#1aa0c0", "#0a4a62"], red: ["#ff9a7a", "#c8261a", "#5a0a06"], gold: ["#fff0a8", "#e09a1c", "#7a4306"] }[color];
+  return (
+    <div className={cx("relative flex h-10 items-center justify-center px-10", className)}>
+      <svg viewBox="0 0 300 40" preserveAspectRatio="none" className="absolute inset-0 size-full" aria-hidden>
+        <defs>
+          <linearGradient id={`rb-${color}`} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stopColor={pal[0]} />
+            <stop offset="0.5" stopColor={pal[1]} />
+            <stop offset="1" stopColor={pal[2]} />
+          </linearGradient>
+        </defs>
+        <path d="M0 10 L22 10 L22 34 L0 34 L10 22 Z M300 10 L278 10 L278 34 L300 34 L290 22 Z" fill={pal[2]} stroke="#1a0e05" strokeWidth="2" />
+        <path d="M18 4 L282 4 L282 32 L18 32 Z" fill={`url(#rb-${color})`} stroke="#1a0e05" strokeWidth="2.5" />
+        <path d="M22 8 L278 8" stroke="#fff" strokeOpacity="0.45" strokeWidth="2" />
+      </svg>
+      <span className="ec-text relative text-[17px] leading-none">{children}</span>
+    </div>
+  );
+}
+
+export function CloseButton({ onClick, className }: { onClick: () => void; className?: string }) {
+  return (
+    <button type="button" aria-label="닫기" onPointerDown={tapFeedback} onClick={onClick} className={cx("touch-hit ec-close active:scale-95", className)}>
+      <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden>
+        <path d="M6 6 L18 18 M18 6 L6 18" stroke="currentColor" strokeWidth="4" strokeLinecap="round" />
+      </svg>
+    </button>
+  );
+}
+
+/** 금색 프로그레스 바 */
+export function GoldBar({ value, className, label }: { value: number; className?: string; label?: ReactNode }) {
+  return (
+    <div className={cx("ec-bar", className)}>
+      <i style={{ width: `${Math.max(0, Math.min(1, value)) * 100}%` }} />
+      {label !== undefined ? <span className="ec-text absolute inset-0 flex items-center justify-center text-[9.5px] leading-none">{label}</span> : null}
     </div>
   );
 }
@@ -370,11 +464,15 @@ export function BottomSheet({ onClose, children, className }: { onClose: () => v
   );
 }
 
-export function Dialog({ children, onClose, className }: { children: ReactNode; onClose?: () => void; className?: string }) {
+export function Dialog({ children, onClose, className, title }: { children: ReactNode; onClose?: () => void; className?: string; title?: ReactNode }) {
   return (
     <div className="absolute inset-0 z-40 flex items-center justify-center px-5">
       <button type="button" aria-label="닫기" className="absolute inset-0 bg-black/75" onClick={onClose} />
-      <div className={cx("panel-stone relative w-full max-w-[340px] animate-pop-in rounded-xl p-4", className)}>{children}</div>
+      <div className={cx("panel-stone relative w-full max-w-[340px] animate-pop-in p-4", className)}>
+        {title ? <p className="ec-gold mb-2 pr-8 text-[20px] leading-none">{title}</p> : null}
+        {onClose && title ? <CloseButton onClick={onClose} className="absolute -top-3 -right-3" /> : null}
+        {children}
+      </div>
     </div>
   );
 }
@@ -402,11 +500,22 @@ export function useToast(position = "top-16") {
   return { show, node };
 }
 
-export function StatRow({ label, value, next }: { label: string; value: ReactNode; next?: ReactNode }) {
+const STAT_ICON: [RegExp, IconName][] = [
+  [/^HP|^체력/, "heart"],
+  [/^ATK|^공격/, "swords"],
+  [/^저지|^방어/, "shield"],
+  [/^사거리|^광역/, "expand"],
+  [/^공속|^재장전|^발동|^이동/, "flame"],
+];
+
+/** 능력치 한 줄 (v8) — 아이콘 + 이름 + 금빛 숫자 */
+export function StatRow({ label, value, next, icon }: { label: string; value: ReactNode; next?: ReactNode; icon?: IconName }) {
+  const ic = icon ?? STAT_ICON.find(([re]) => re.test(label))?.[1];
   return (
-    <div className="flex items-center justify-between rounded-md bg-black/35 px-2 py-1 text-[11px]">
-      <span className="text-ash">{label}</span>
-      <span className="font-mono font-bold text-bone tabular-nums">
+    <div className="flex items-center gap-1.5 rounded-md border border-black/70 bg-gradient-to-b from-[#1a2023] to-[#262e31] px-1.5 py-[3px] shadow-[inset_0_1px_2px_rgb(0_0_0/0.6),0_1px_0_rgb(255_255_255/0.06)]">
+      {ic ? <GameIcon name={ic} size={16} /> : null}
+      <span className="text-[10.5px] font-bold text-stone-300">{label}</span>
+      <span className="ec-num ml-auto text-[12px] text-amber-100">
         {value}
         {next !== undefined ? <span className="ml-1 text-emerald-300">→ {next}</span> : null}
       </span>

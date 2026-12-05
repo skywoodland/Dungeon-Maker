@@ -1369,7 +1369,7 @@ let rimCv: HTMLCanvasElement | null = null;
 function rimLight(s: C, side: number) {
   if (!scratch) return;
   if (!rimCv) rimCv = document.createElement("canvas");
-  if (rimCv.width < side) {
+  if (rimCv.width < side || rimCv.height < side) {
     rimCv.width = rimCv.height = Math.max(side, 160);
   }
   const m = rimCv.getContext("2d")!;
@@ -1398,6 +1398,12 @@ const EXT = 1.9;
  * @param tint 실루엣 덧칠 (반투명 색을 모양 위에 깐다)
  * @param recolor 외형 색조 — 명암은 두고 색상 · 채도만 바꾼다 (ctx.filter 없이, Safari 호환)
  */
+/** 외곽선 두께 (오프스크린 한 변 대비) · 색 */
+const OUTLINE_FRAC = 0.015;
+const OUTLINE_INK = "#1a0e05";
+let scratchSil: HTMLCanvasElement | null = null;
+let scratchOut: HTMLCanvasElement | null = null;
+
 export function drawSpriteLit(ctx: C, id: SpriteId, r: number, o: SpriteOpts, flash = 0, tint?: string, recolor?: string) {
   const m = ctx.getTransform();
   const px = Math.hypot(m.a, m.b);
@@ -1407,7 +1413,8 @@ export function drawSpriteLit(ctx: C, id: SpriteId, r: number, o: SpriteOpts, fl
     return;
   }
   if (!scratch) scratch = document.createElement("canvas");
-  if (scratch.width < side) {
+  // 캔버스 기본 크기는 300x150 — 높이까지 확인하지 않으면 아래쪽(다리)이 잘린다
+  if (scratch.width < side || scratch.height < side) {
     scratch.width = Math.max(side, 160);
     scratch.height = scratch.width;
   }
@@ -1421,7 +1428,7 @@ export function drawSpriteLit(ctx: C, id: SpriteId, r: number, o: SpriteOpts, fl
   s.setTransform(1, 0, 0, 1, 0, 0);
   if (recolor) {
     if (!scratchMask) scratchMask = document.createElement("canvas");
-    if (scratchMask.width < scratch.width) {
+    if (scratchMask.width < scratch.width || scratchMask.height < scratch.height) {
       scratchMask.width = scratch.width;
       scratchMask.height = scratch.height;
     }
@@ -1462,5 +1469,37 @@ export function drawSpriteLit(ctx: C, id: SpriteId, r: number, o: SpriteOpts, fl
   }
   s.globalCompositeOperation = "source-over";
   const half = r * EXT;
+  // (v8) 굵은 외곽선 — 실루엣을 사방으로 찍어 테두리를 두껍게 (채색 SD 일러스트 느낌)
+  const d = side * OUTLINE_FRAC;
+  if (d >= 0.8) {
+    if (!scratchSil) scratchSil = document.createElement("canvas");
+    if (!scratchOut) scratchOut = document.createElement("canvas");
+    for (const cv of [scratchSil, scratchOut]) {
+      if (cv.width < scratch.width || cv.height < scratch.height) {
+        cv.width = scratch.width;
+        cv.height = scratch.height;
+      }
+    }
+    const sl = scratchSil.getContext("2d")!;
+    sl.setTransform(1, 0, 0, 1, 0, 0);
+    sl.globalCompositeOperation = "copy";
+    sl.drawImage(scratch, 0, 0, side, side, 0, 0, side, side);
+    sl.globalCompositeOperation = "source-in";
+    sl.fillStyle = OUTLINE_INK;
+    sl.fillRect(0, 0, side, side);
+    sl.globalCompositeOperation = "source-over";
+    const out = scratchOut.getContext("2d")!;
+    out.setTransform(1, 0, 0, 1, 0, 0);
+    out.globalCompositeOperation = "source-over";
+    out.clearRect(0, 0, side + 2, side + 2);
+    const n = d > 2.5 ? 12 : 8;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2;
+      out.drawImage(scratchSil, 0, 0, side, side, Math.cos(a) * d, Math.sin(a) * d, side, side);
+    }
+    out.drawImage(scratch, 0, 0, side, side, 0, 0, side, side);
+    ctx.drawImage(scratchOut, 0, 0, side, side, -half, -half, half * 2, half * 2);
+    return;
+  }
   ctx.drawImage(scratch, 0, 0, side, side, -half, -half, half * 2, half * 2);
 }

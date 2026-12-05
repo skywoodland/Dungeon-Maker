@@ -6,8 +6,10 @@
  * 군단 · 특성 트리로 가는 큰 버튼은 하단에 둔다 (상단 웹앱 탭 금지).
  */
 
-import { CalendarCheck, ChevronLeft, Crown, Flame, Gem, Heart, Infinity as InfinityIcon, Lock, Shuffle, Skull, Sparkles, Swords, Users } from "lucide-react";
-import { useMemo, useState, type ReactNode } from "react";
+import { Flame, Infinity as InfinityIcon, Shuffle, Swords } from "lucide-react";
+import { useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+
+import { canFullscreen, isStandalone, toggleFullscreen } from "@/engine/pwa";
 
 import { CHAPTER_NAMES, ENEMIES, FIRST_CLEAR_MUL, HEROIC_MUL, REPLAY_MUL, STAR_LIVES, baseGold } from "@/data/balance";
 import { CHALLENGES, challengeGold } from "@/data/challenges";
@@ -20,20 +22,55 @@ import { highestClearedNormal } from "@/data/guides";
 import { highestClearedHeroic, isStageUnlocked, useGameStore } from "@/store/useGameStore";
 import type { Difficulty } from "@/types/game";
 
-import { CurrencyHud, Dialog, GameButton, IconButton, OverlayButtons, Segmented, Stars, cx, fmt } from "../ui/GameUI";
+import { CloseButton, CurrencyHud, Dialog, GameButton, RingButton, Ribbon, SideIcon, Stars, cx, fmt, tapFeedback } from "../ui/GameUI";
+import { GameIcon, type IconName } from "../ui/GameIcons";
 import { SceneGuide } from "../ui/GuideCard";
-import { ChapterArt } from "../ui/ChapterArt";
+import { WorldMapArt } from "../ui/WorldMapArt";
 import { MapThumb } from "../ui/MapThumb";
 import { SpriteToken } from "../ui/SpriteToken";
-import { DungeonBackdrop } from "./DungeonBackdrop";
 
-/** 챕터 패널 안 스테이지 노드 위치 (패널 좌표) */
-const NODE_POS = [
-  { x: 50, y: 210 },
-  { x: 140, y: 120 },
-  { x: 240, y: 200 },
-  { x: 330, y: 95 },
+
+/** 전체 화면 지도 위 스테이지 깃발 위치 (720x405) — 챕터마다 다른 굽은 길 */
+const NODE_FULL = [
+  [{ x: 150, y: 300 }, { x: 270, y: 175 }, { x: 420, y: 265 }, { x: 560, y: 160 }],
+  [{ x: 140, y: 190 }, { x: 280, y: 290 }, { x: 430, y: 170 }, { x: 575, y: 260 }],
+  [{ x: 150, y: 270 }, { x: 260, y: 150 }, { x: 410, y: 245 }, { x: 565, y: 150 }],
+  [{ x: 145, y: 160 }, { x: 290, y: 270 }, { x: 440, y: 160 }, { x: 570, y: 280 }],
+  [{ x: 150, y: 290 }, { x: 280, y: 190 }, { x: 420, y: 290 }, { x: 565, y: 175 }],
 ];
+const CHAPTER_ICON: IconName[] = ["tree", "swords", "crystal", "castle", "flame"];
+/** 챕터 색보정 — 위는 맑게, 아래는 깊게 (그림 같은 공기감) */
+const CHAPTER_GRADE = [
+  "linear-gradient(180deg, rgb(255 255 220 / 0.12), transparent 30%, transparent 70%, rgb(10 20 5 / 0.3))",
+  "linear-gradient(180deg, rgb(255 230 180 / 0.12), transparent 30%, transparent 70%, rgb(40 10 0 / 0.3))",
+  "linear-gradient(180deg, rgb(200 200 255 / 0.12), transparent 30%, transparent 70%, rgb(10 5 40 / 0.35))",
+  "linear-gradient(180deg, rgb(255 245 220 / 0.12), transparent 30%, transparent 70%, rgb(20 10 20 / 0.3))",
+  "linear-gradient(180deg, rgb(255 160 80 / 0.15), transparent 30%, transparent 70%, rgb(40 5 0 / 0.4))",
+];
+
+function trailPath(pts: { x: number; y: number }[]): string {
+  let d = `M${pts[0].x} ${pts[0].y}`;
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1];
+    const b = pts[i];
+    const mx = (a.x + b.x) / 2;
+    d += ` C${mx} ${a.y} ${mx} ${b.y} ${b.x} ${b.y}`;
+  }
+  return d;
+}
+
+/** 보스 스테이지 대표 적 (마지막 웨이브의 보스) */
+function bossOf(st: ReturnType<typeof getStage>): EnemyId {
+  const all = st.waves.flatMap((w) => w.groups.map((g) => g.enemy));
+  return all.find((e) => ENEMIES[e].cls === "BOSS") ?? all[all.length - 1];
+}
+
+function FullscreenSide() {
+  const supported = useSyncExternalStore(noSub, () => canFullscreen() && !isStandalone(), () => false);
+  if (!supported) return null;
+  return <SideIcon icon="expand" label="전체 화면" onClick={() => void toggleFullscreen()} />;
+}
+const noSub = () => () => {};
 
 const CHAPTER_TINT = ["#1c2214", "#28170f", "#111624", "#1c181d", "#1b0e0a"];
 const CHAPTER_THEME: MapTheme[] = ["moss", "canyon", "crystal", "cathedral", "lava"];
@@ -48,6 +85,7 @@ export function WorldScene() {
   const weeklyDone = useGameStore((s) => s.weeklyDone);
   const endlessBest = useGameStore((s) => s.endlessBest);
   const [modeDlg, setModeDlg] = useState<"WEEKLY" | "ENDLESS" | null>(null);
+  const [infoOpen, setInfoOpen] = useState(false);
 
   const progress = highestClearedNormal({ stageRecords });
   const heroicProgress = highestClearedHeroic({ stageRecords });
@@ -84,201 +122,234 @@ export function WorldScene() {
   const weekly = weeklyFor(wk, progress);
   const endlessOpen = progress >= ENDLESS_UNLOCK_S;
 
-  return (
-    <div className="absolute inset-0 flex flex-col">
-      <DungeonBackdrop intensity={0.35} />
+  const chapterStars = (ch: number) => [1, 2, 3, 4].reduce((a, f) => a + (stageRecords[stageKey(difficulty, (ch - 1) * 4 + f)]?.stars ?? 0), 0);
+  const pickChapter = (ch: number) => {
+    if (ch < 1 || ch > 5 || (ch - 1) * 4 + 1 > frontier) return;
+    setChapter(ch);
+    setSelected(Math.min(frontier, ch * 4) >= (ch - 1) * 4 + 1 ? Math.min(frontier, ch * 4) : (ch - 1) * 4 + 1);
+  };
+  const nodes = NODE_FULL[chapter - 1];
 
-      {/* 상단 바 */}
-      <div className="relative z-10 flex h-11 shrink-0 items-center gap-2 border-b border-amber-900/30 bg-gradient-to-b from-black/85 to-black/30 px-2.5">
-        <IconButton label="타이틀" className="touch-hit-down" onClick={() => changeScene("TITLE")}>
-          <ChevronLeft className="size-5" />
-        </IconButton>
-        <p className="text-[15px] font-extrabold text-bone">월드맵</p>
-        <span className="text-[11px] text-ash">{difficulty === "HEROIC" ? "영웅 " : ""}진행 {difficulty === "HEROIC" ? heroicProgress : progress}/20</span>
-        <div className="ml-auto flex items-center gap-1.5">
-          <CurrencyHud />
-          <IconButton label="일일 임무" className="touch-hit-down relative" onClick={() => openOverlay("MISSIONS")}>
-            <CalendarCheck className="size-4" />
-            {dailyReady ? <span className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full bg-red-500 ring-2 ring-black" /> : null}
-          </IconButton>
-          <OverlayButtons />
+  return (
+    <div className="absolute inset-0 overflow-hidden" style={{ background: CHAPTER_TINT[chapter - 1] }}>
+      {/* 챕터 지도 (화면 가득) */}
+      <WorldMapArt theme={CHAPTER_THEME[chapter - 1]} nodes={nodes} seed={chapter * 131 + 7} className="pointer-events-none absolute inset-0 size-full" />
+      <div className="pointer-events-none absolute inset-0" style={{ background: CHAPTER_GRADE[chapter - 1] }} />
+      {/* 빛나는 길 */}
+      <svg viewBox="0 0 720 405" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 size-full" aria-hidden>
+        <path d={trailPath(nodes)} fill="none" stroke="rgba(255,255,255,0.25)" strokeWidth="8" strokeLinecap="round" />
+        <path d={trailPath(nodes)} fill="none" stroke="rgba(255,252,235,0.95)" strokeWidth="2.6" strokeLinecap="round" />
+      </svg>
+
+      {/* 스테이지 깃발 */}
+      {nodes.map((p, f) => {
+        const s = (chapter - 1) * 4 + f + 1;
+        const st = getStage(difficulty, s);
+        const rec = stageRecords[stageKey(difficulty, s)];
+        const open = isStageUnlocked({ stageRecords }, difficulty, s);
+        const active = s === S;
+        const boss = st.isBoss;
+        return (
+          <button
+            key={s}
+            type="button"
+            onPointerDown={() => tapFeedback()}
+            onClick={() => {
+              setSelected(s);
+              setInfoOpen(true);
+            }}
+            className="touch-hit absolute flex -translate-x-1/2 -translate-y-[78%] flex-col items-center"
+            style={{ left: p.x, top: p.y }}
+          >
+            {active && open ? <span className="absolute bottom-[14px] left-1/2 h-4 w-14 -translate-x-1/2 animate-pulse-glow rounded-[50%] bg-amber-300/40" /> : null}
+            {boss ? (
+              <span className={cx("relative flex items-center justify-center", open && "animate-ec-bob")}>
+                <span className={cx("ec-ring ec-ring-red flex size-[50px] items-center justify-center", !open && "grayscale")}>
+                  {open ? <SpriteToken id={ENEMIES[bossOf(st)].sprite} size={42} animate={false} /> : <GameIcon name="lock" size={26} />}
+                </span>
+              </span>
+            ) : (
+              <span className={cx("relative", active && open && "animate-ec-bob", !open && "grayscale brightness-75")}>
+                <GameIcon name={open ? "flag" : "lock"} size={open ? 36 : 28} />
+              </span>
+            )}
+            <span className={cx("ec-text mt-0.5 text-[13px] leading-none", !open && "text-stone-300")}>{st.label}</span>
+            <span className="mt-0.5 flex gap-px">
+              {[0, 1, 2].map((i) => (
+                <span key={i} className={cx("size-[9px] rounded-full border border-black/80", i < (rec?.stars ?? 0) ? "bg-gradient-to-b from-[#fff3b0] to-[#d08a10]" : "bg-black/60")} />
+              ))}
+            </span>
+          </button>
+        );
+      })}
+
+      {/* 상단: 타이틀 · 명성 / 챕터 / 재화 */}
+      <div className="absolute top-1.5 left-2 flex items-start gap-1.5">
+        <SideIcon icon="castle" label="타이틀" onClick={() => changeScene("TITLE")} />
+        <div className="relative mt-0.5 flex h-[46px] w-[40px] flex-col items-center justify-center rounded-b-[14px] border-2 border-[#2a0a04] bg-gradient-to-b from-[#e0452e] to-[#7a1208] shadow-[inset_0_1px_0_rgb(255_200_170/0.6),0_3px_6px_rgb(0_0_0/0.6)]">
+          <span className="ec-text text-[7.5px] leading-none text-amber-100">진행</span>
+          <span className="ec-text text-[17px] leading-none">{difficulty === "HEROIC" ? heroicProgress : progress}</span>
+          <span className="ec-text text-[7px] leading-none text-amber-100/90">/ 20</span>
         </div>
       </div>
 
-      <div className="relative flex min-h-0 flex-1 gap-2 p-2">
-        {/* 챕터 목록 */}
-        <div className="flex w-[118px] shrink-0 flex-col gap-1.5">
-          {([1, 2, 3, 4, 5] as const).map((ch) => CHAPTER_NAMES[ch]).map((name, i) => {
-            const ch = i + 1;
+      <div className="absolute top-1 left-1/2 flex -translate-x-1/2 flex-col items-center">
+        <div className="flex items-center gap-1">
+          <button type="button" aria-label="이전 챕터" className={cx("touch-hit ec-gold px-1 text-[22px] leading-none", chapter === 1 && "opacity-30")} onClick={() => pickChapter(chapter - 1)}>
+            ‹
+          </button>
+          {([1, 2, 3, 4, 5] as const).map((ch) => {
             const open = (ch - 1) * 4 + 1 <= frontier;
-            const stars = [1, 2, 3, 4].reduce((a, f) => a + (stageRecords[stageKey(difficulty, (ch - 1) * 4 + f)]?.stars ?? 0), 0);
             return (
               <button
                 key={ch}
                 type="button"
+                aria-label={`챕터 ${ch}`}
                 disabled={!open}
-                onClick={() => {
-                  setChapter(ch);
-                  setSelected(Math.min(frontier, ch * 4) >= (ch - 1) * 4 + 1 ? Math.min(frontier, ch * 4) : (ch - 1) * 4 + 1);
-                }}
-                className={cx(
-                  "flex flex-1 flex-col justify-center rounded-lg border px-2 text-left transition-colors",
-                  chapter === ch ? "border-amber-400/80 bg-gradient-to-r from-amber-900/70 to-black/60" : "border-stone-700/70 bg-black/50",
-                  !open && "opacity-40",
-                )}
+                onPointerDown={() => open && tapFeedback()}
+                onClick={() => pickChapter(ch)}
+                className={cx("touch-hit flex items-center justify-center rounded-full transition-transform", chapter === ch ? "ec-ring size-9 scale-110 shadow-[0_0_14px_rgb(255_200_80/0.7)]" : "ec-ring ec-ring-thin size-7", !open && "opacity-45 grayscale")}
               >
-                <span className="flex items-center gap-1 text-[10px] font-bold text-amber-300/80">
-                  {open ? null : <Lock className="size-2.5" />} 챕터 {ch}
-                </span>
-                <span className="truncate text-[12px] font-extrabold text-bone">{name}</span>
-                <span className="font-mono text-[9.5px] text-ash">★ {stars}/12</span>
+                <GameIcon name={open ? CHAPTER_ICON[ch - 1] : "lock"} size={chapter === ch ? 22 : 17} />
               </button>
             );
           })}
+          <button type="button" aria-label="다음 챕터" className={cx("touch-hit ec-gold px-1 text-[22px] leading-none", (chapter === 5 || chapter * 4 + 1 > frontier) && "opacity-30")} onClick={() => pickChapter(chapter + 1)}>
+            ›
+          </button>
         </div>
+        <p className="ec-text mt-1 text-[14px] leading-none whitespace-nowrap">
+          챕터{chapter}. {CHAPTER_NAMES[chapter as 1 | 2 | 3 | 4 | 5]}
+          <span className="ml-1.5 text-[12px] text-amber-200">★ {chapterStars(chapter)}/12</span>
+        </p>
+      </div>
 
-        {/* 챕터 지도 */}
-        <div
-          className="relative min-w-0 flex-1 overflow-hidden rounded-xl border border-amber-900/50"
-          style={{ background: CHAPTER_TINT[chapter - 1] }}
-        >
-          <div className="absolute top-2 left-2 z-10 w-[150px]">
-            <Segmented<Difficulty>
-              value={difficulty}
-              onChange={setDifficulty}
-              options={[
-                { value: "NORMAL", label: "일반" },
-                { value: "HEROIC", label: "영웅", disabled: !heroicOpen(1) },
-              ]}
-            />
-          </div>
-          <ChapterArt theme={CHAPTER_THEME[chapter - 1]} nodes={NODE_POS} className="pointer-events-none absolute inset-0 size-full" />
-          {NODE_POS.map((p, f) => {
-            const s = (chapter - 1) * 4 + f + 1;
-            const st = getStage(difficulty, s);
-            const rec = stageRecords[stageKey(difficulty, s)];
-            const open = isStageUnlocked({ stageRecords }, difficulty, s);
-            const active = s === S;
-            return (
-              <button
-                key={s}
-                type="button"
-                onClick={() => setSelected(s)}
-                className="absolute flex -translate-x-1/2 -translate-y-1/2 flex-col items-center"
-                style={{ left: `${(p.x / 380) * 100}%`, top: `${(p.y / 300) * 100}%` }}
-              >
-                <span
-                  className={cx(
-                    "flex items-center justify-center rounded-full border-[3px] font-black shadow-[0_4px_10px_rgb(0_0_0/0.7)]",
-                    st.isBoss ? "size-14 text-[15px]" : "size-11 text-[13px]",
-                    !open
-                      ? "border-stone-700 bg-stone-900 text-stone-500"
-                      : rec?.cleared
-                        ? "border-amber-300 bg-gradient-to-b from-amber-600 to-amber-900 text-amber-50"
-                        : st.isBoss
-                          ? "animate-pulse-glow border-red-400 bg-gradient-to-b from-red-700 to-red-950 text-red-50"
-                          : "animate-pulse-glow border-amber-200 bg-gradient-to-b from-stone-600 to-stone-900 text-bone",
-                    active && "ring-4 ring-amber-300/70",
-                  )}
-                >
-                  {!open ? <Lock className="size-4" /> : st.isBoss ? <Skull className="size-6" /> : st.label}
-                </span>
-                <span className="mt-0.5 rounded bg-black/70 px-1.5 text-[10px] font-bold whitespace-nowrap text-bone">{st.isBoss ? `${st.label} 보스` : st.name}</span>
-                {rec?.cleared ? <Stars count={rec.stars} size={11} /> : null}
-              </button>
-            );
-          })}
+      <div className="absolute top-2 right-2 flex items-center gap-1.5">
+        <div className="flex overflow-hidden rounded-lg border-2 border-[#120b06]">
+          {(["NORMAL", "HEROIC"] as const).map((d) => (
+            <button
+              key={d}
+              type="button"
+              disabled={d === "HEROIC" && !heroicOpen(1)}
+              onPointerDown={() => tapFeedback()}
+              onClick={() => setDifficulty(d)}
+              className={cx("ec-text h-[22px] px-2 text-[11px] leading-none", difficulty === d ? (d === "HEROIC" ? "bg-gradient-to-b from-[#ff6b4f] to-[#8e0f08]" : "bg-gradient-to-b from-[#ffd34d] to-[#b8650a]") : "bg-gradient-to-b from-[#4a3a2a] to-[#2c2219] text-stone-300", d === "HEROIC" && !heroicOpen(1) && "opacity-40")}
+            >
+              {d === "HEROIC" ? "영웅" : "일반"}
+            </button>
+          ))}
         </div>
+        <CurrencyHud />
+      </div>
 
-        {/* 스테이지 정보 */}
-        <div className="panel-stone flex w-[226px] shrink-0 flex-col rounded-xl p-2">
-          <div className="flex items-center gap-1.5">
-            <span className={cx("rounded px-1.5 text-[10px] font-black", difficulty === "HEROIC" ? "bg-red-900 text-red-100" : "bg-amber-900 text-amber-100")}>
-              {difficulty === "HEROIC" ? "영웅" : "일반"} {stage.label}
-            </span>
-            <p className="truncate text-[13.5px] font-extrabold text-bone">{stage.name}</p>
-          </div>
-          <div className="mt-1.5 overflow-hidden rounded-lg border border-stone-700 bg-black">
-            <MapThumb mapId={stage.mapId} boss={stage.isBoss} className="h-[56px] w-full" />
-          </div>
-          <div className="mt-1.5 grid grid-cols-3 gap-1 text-center">
-            <Info label="웨이브" value={`${stage.waves.length}`} />
-            <Info label="모험가" value={`${stageHeadcount(stage)}`} />
-            <Info label="생명" value={<span className="inline-flex items-center gap-0.5"><Heart className="size-3 fill-red-500 text-red-500" />{stage.lives}</span>} />
-          </div>
-          {stage.newEnemies.length ? (
-            <div className="mt-1.5 flex items-center gap-1 rounded-md bg-black/40 px-1.5 py-1">
-              <Sparkles className="size-3 shrink-0 text-amber-300" />
-              <span className="shrink-0 text-[9.5px] font-bold whitespace-nowrap text-amber-200">새 적</span>
-              <div className="flex gap-0.5">
-                {stage.newEnemies.slice(0, 4).map((e) => (
-                  <SpriteToken key={e} id={ENEMIES[e].sprite} size={22} animate={false} />
-                ))}
+      {/* 왼쪽 · 오른쪽 아이콘 줄 */}
+      <div className="absolute top-[64px] left-1 flex flex-col gap-2.5">
+        <SideIcon icon="scroll" label="일일 임무" badge={dailyReady} onClick={() => openOverlay("MISSIONS")} />
+        <SideIcon icon="book" label="도감" onClick={() => openOverlay("CODEX")} />
+        <FullscreenSide />
+      </div>
+      <div className="absolute top-[64px] right-1 flex flex-col gap-2.5">
+        <SideIcon icon="chest" label="보물고" onClick={() => openOverlay("TREASURY")} />
+        <SideIcon icon="gear" label="환경설정" onClick={() => openOverlay("SETTINGS")} />
+      </div>
+
+      {/* 하단 메뉴 */}
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[92px] bg-gradient-to-t from-black/75 via-black/35 to-transparent" />
+      <div className="absolute bottom-1.5 left-2 flex items-end gap-0.5">
+        <RingButton icon="helmet" label="군단" onClick={() => changeScene("LEGION")} />
+        <RingButton icon="tree" label="특성 트리" onClick={() => changeScene("TALENT")} />
+        <RingButton icon="rune" label="주간 변형" badge={weeklyDone !== wk} onClick={() => setModeDlg("WEEKLY")} red />
+        <RingButton icon="portal" label="끝없는 심연" disabled={!endlessOpen} onClick={() => setModeDlg("ENDLESS")} red />
+      </div>
+      <button
+        type="button"
+        onPointerDown={() => tapFeedback()}
+        onClick={() => setInfoOpen(true)}
+        className={cx("ec-btn absolute right-3 bottom-3 h-[50px] w-[176px] text-[19px]", stage.isBoss ? "ec-btn-red" : "ec-btn-red")}
+      >
+        <GameIcon name="swords" size={26} />
+        <span className="flex flex-col items-start leading-none">
+          <span className="text-[10px] text-amber-100/90">{difficulty === "HEROIC" ? "영웅 " : ""}{stage.label}</span>
+          출격
+        </span>
+      </button>
+
+      {/* 스테이지 정보 팝업 */}
+      {infoOpen ? (
+        <div className="absolute inset-0 z-30 flex items-center justify-center">
+          <button type="button" aria-label="닫기" className="absolute inset-0 bg-black/65" onClick={() => setInfoOpen(false)} />
+          <div className="panel-stone relative flex w-[440px] animate-pop-in flex-col p-3 pt-6">
+            <Ribbon color={stage.isBoss ? "red" : difficulty === "HEROIC" ? "red" : "teal"} className="absolute -top-5 left-1/2 w-[300px] -translate-x-1/2">
+              {stage.label} {stage.name}
+            </Ribbon>
+            <CloseButton onClick={() => setInfoOpen(false)} className="absolute -top-3 -right-3" />
+            <div className="flex gap-2.5">
+              <div className="flex w-[170px] shrink-0 flex-col gap-1.5">
+                <div className="ec-slot overflow-hidden">
+                  <MapThumb mapId={stage.mapId} boss={stage.isBoss} className="h-[84px] w-full" />
+                </div>
+                <div className="grid grid-cols-3 gap-1 text-center">
+                  <Info label="웨이브" value={`${stage.waves.length}`} />
+                  <Info label="모험가" value={`${stageHeadcount(stage)}`} />
+                  <Info label="생명" value={<span className="inline-flex items-center gap-0.5"><GameIcon name="heart" size={12} />{stage.lives}</span>} />
+                </div>
+                <div className="flex items-center justify-between rounded-md bg-black/45 px-2 py-1">
+                  <span className="text-[10px] font-bold text-stone-300">최고 기록</span>
+                  {record?.cleared ? <Stars count={record.stars} size={13} /> : <span className="text-[11px] text-stone-500">—</span>}
+                </div>
               </div>
-              <span className="truncate text-[9.5px] text-ash">{stage.newEnemies.map((e) => ENEMIES[e].name).join(" · ")}</span>
+              <div className="flex min-w-0 flex-1 flex-col">
+                {stage.newEnemies.length ? (
+                  <div className="ec-plank mb-1.5 flex items-center gap-1 px-1.5 py-1">
+                    <span className="ec-text shrink-0 text-[11px] text-amber-200">새 적</span>
+                    <div className="flex gap-0.5">
+                      {stage.newEnemies.slice(0, 4).map((e) => (
+                        <SpriteToken key={e} id={ENEMIES[e].sprite} size={24} animate={false} />
+                      ))}
+                    </div>
+                    <span className="truncate text-[10px] font-bold text-amber-50/90">{stage.newEnemies.map((e) => ENEMIES[e].name).join(" · ")}</span>
+                  </div>
+                ) : null}
+                <div className="game-scroll scroll-fade max-h-[112px] min-h-0 flex-1 space-y-1 pb-1 text-[10.5px] leading-snug font-semibold">
+                  <p className="text-stone-300">
+                    ★ 조건 · 클리어 ★1 · 생명 {STAR_LIVES[difficulty][0]}↑ ★2 · {STAR_LIVES[difficulty][1]}↑ ★3
+                  </p>
+                  {challenge ? (
+                    <p className={challengeDone ? "text-emerald-300" : "text-amber-100"}>
+                      {challengeDone ? "✔" : "◎"} 도전 · {challenge.text} {challengeDone ? "" : `(+${fmt(challengeGold(S, difficulty))} G)`}
+                    </p>
+                  ) : null}
+                  {gimmick ? (
+                    <p className="text-sky-200">
+                      ⚑ {gimmick.name} · {gimmick.desc}
+                    </p>
+                  ) : null}
+                  {advice.length ? <p className="text-emerald-200/90">추천 · {advice.join(" · ")}</p> : null}
+                </div>
+                <div className="mt-1 flex items-center gap-1.5 rounded-md bg-black/45 px-2 py-1">
+                  <GameIcon name="coin" size={18} />
+                  <span className="text-[10px] font-bold text-stone-300">{firstClear ? "최초 클리어" : "반복 클리어"}</span>
+                  <span className="ec-num ml-auto text-[14px] text-amber-200">+{fmt(reward)} G</span>
+                </div>
+                <GameButton
+                  variant={stage.isBoss ? "danger" : "primary"}
+                  className="mt-1.5 h-11 w-full shrink-0 text-[17px]"
+                  disabled={!unlocked}
+                  onClick={() => startStage({ difficulty, index: S })}
+                >
+                  {unlocked ? (
+                    <>
+                      <GameIcon name="swords" size={22} /> 출격
+                    </>
+                  ) : (
+                    <span className="text-[13px]">{difficulty === "HEROIC" && S === 1 ? "일반 1-1 클리어 필요" : difficulty === "HEROIC" ? "이전 영웅 스테이지 클리어" : "이전 스테이지 클리어"}</span>
+                  )}
+                </GameButton>
+              </div>
             </div>
-          ) : null}
-          <div className="game-scroll scroll-fade mt-1 min-h-0 flex-1 space-y-0.5 pb-2 text-[9.5px] leading-snug">
-            <p className="text-ash">
-              ★ 조건 · 클리어 ★1 · 생명 {STAR_LIVES[difficulty][0]}↑ ★2 · {STAR_LIVES[difficulty][1]}↑ ★3
-            </p>
-            {challenge ? (
-              <p className={challengeDone ? "text-emerald-300" : "text-amber-100/90"}>
-                {challengeDone ? "✔" : "◎"} 도전 · {challenge.text} {challengeDone ? "" : `(+${fmt(challengeGold(S, difficulty))} G)`}
-              </p>
-            ) : null}
-            {gimmick ? (
-              <p className="text-sky-200/90">
-                ⚑ {gimmick.name} · {gimmick.desc}
-              </p>
-            ) : null}
-            {advice.length ? <p className="text-emerald-200/80">추천 · {advice.join(" · ")}</p> : null}
           </div>
-          <div className="mt-1 flex items-center justify-between gap-1 rounded-md bg-black/40 px-2 py-1">
-            <span className="text-[10px] text-ash">{firstClear ? "최초 클리어" : "반복 클리어"}</span>
-            <span className="font-mono text-[12px] font-bold text-amber-200">+{fmt(reward)} G~</span>
-            <span className="ml-auto flex items-center gap-1 text-[10px] text-ash">
-              최고 {record?.cleared ? <Stars count={record.stars} size={11} /> : <span className="text-stone-500">—</span>}
-            </span>
-          </div>
-          <GameButton
-            variant={stage.isBoss ? "danger" : "primary"}
-            className="mt-1 h-10 w-full shrink-0 text-[15px]"
-            disabled={!unlocked}
-            onClick={() => startStage({ difficulty, index: S })}
-          >
-            {unlocked ? (
-              <>
-                <Swords className="size-4" /> 출격
-              </>
-            ) : (
-              <>
-                <Lock className="size-4" /> {difficulty === "HEROIC" && S === 1 ? "일반 1-1 클리어 필요" : difficulty === "HEROIC" ? "이전 영웅 스테이지 클리어" : "이전 스테이지 클리어"}
-              </>
-            )}
-          </GameButton>
         </div>
-      </div>
-
-      {/* 하단: 군단 · 특성 */}
-      <div className="relative flex h-[52px] shrink-0 items-center gap-2 border-t border-amber-900/30 bg-black/60 px-2">
-        <GameButton className="h-10 flex-1 text-[13px]" onClick={() => changeScene("LEGION")}>
-          <Users className="size-4" /> 군단 · 해금
-        </GameButton>
-        <GameButton className="h-10 flex-1 text-[13px]" onClick={() => changeScene("TALENT")}>
-          <Crown className="size-4" /> 특성 트리
-        </GameButton>
-        <GameButton className="relative h-10 flex-1 text-[12.5px]" onClick={() => setModeDlg("WEEKLY")}>
-          <Shuffle className="size-4" /> 주간 변형
-          {weeklyDone !== wk ? <span className="absolute -top-1 -right-1 size-2.5 rounded-full bg-red-500 ring-2 ring-black" /> : null}
-        </GameButton>
-        <GameButton className="h-10 flex-1 text-[12.5px]" disabled={!endlessOpen} onClick={() => setModeDlg("ENDLESS")}>
-          {endlessOpen ? <InfinityIcon className="size-4" /> : <Lock className="size-3.5" />} 끝없는 심연
-        </GameButton>
-        <GameButton className="h-10 flex-1 text-[12.5px]" onClick={() => openOverlay("TREASURY")}>
-          <Gem className="size-4" /> 보물고
-        </GameButton>
-      </div>
+      ) : null}
 
       {modeDlg === "WEEKLY" ? (
         <Dialog onClose={() => setModeDlg(null)} className="max-w-[380px]">
@@ -351,9 +422,9 @@ function stageAdvice(ids: EnemyId[]): string[] {
 
 function Info({ label, value }: { label: string; value: ReactNode }) {
   return (
-    <div className="rounded-md bg-black/40 py-0.5">
-      <p className="text-[9px] text-ash">{label}</p>
-      <p className="font-mono text-[12px] font-bold text-bone">{value}</p>
+    <div className="rounded-md bg-black/45 py-0.5">
+      <p className="text-[9px] font-bold text-stone-400">{label}</p>
+      <p className="ec-num text-[13px] text-amber-50">{value}</p>
     </div>
   );
 }

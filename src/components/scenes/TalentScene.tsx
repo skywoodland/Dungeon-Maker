@@ -6,18 +6,28 @@
  * 노드를 한 번 누르면 설명, 다시 누르면 랭크 업.
  */
 
-import { ChevronLeft, Lock, RotateCcw, Star, Users } from "lucide-react";
+import { Lock, RotateCcw } from "lucide-react";
 import { useState } from "react";
 
 import { LORDS, SKILLS } from "@/data/balance";
 import { TALENTS, TALENT_BRANCHES, TALENT_MAP, starsEarned, talentAvailable, talentCost, talentLockReason, talentSpent, talentTotalText, talentsOf } from "@/data/talents";
 import { playSfx } from "@/engine/sound";
 import { starsAvailable, useGameStore } from "@/store/useGameStore";
-import type { TalentId } from "@/types/game";
+import type { TalentBranch, TalentId } from "@/types/game";
 
-import { CurrencyHud, Dialog, GameButton, IconButton, OverlayButtons, cx, useToast } from "../ui/GameUI";
+import { GameIcon, type IconName } from "../ui/GameIcons";
+import { CurrencyHud, Dialog, GameButton, GoldBar, SceneTopBar, cx, useToast } from "../ui/GameUI";
 import { SceneGuide } from "../ui/GuideCard";
-import { DungeonBackdrop } from "./DungeonBackdrop";
+
+const BRANCH_ICON: Record<TalentBranch, IconName> = { LEGION: "helmet", TRAP: "rune", LORD: "crown", DUNGEON: "castle" };
+/** 노드별 아이콘 — 효과 종류로 대략 고른다 (없으면 갈래 아이콘) */
+const NODE_ICON: Partial<Record<TalentId, IconName>> = Object.fromEntries(
+  TALENTS.map((t) => {
+    const d = t.desc;
+    const ic: IconName | undefined = /HP|체력/.test(d) ? "heart" : /공격|피해/.test(d) ? "swords" : /마력/.test(d) ? "crystal" : /회복|부활/.test(d) ? "potion" : /비용/.test(d) ? "coin" : /코어/.test(d) ? "shield" : /스킬|대기/.test(d) ? "flame" : undefined;
+    return [t.id, ic];
+  }).filter(([, ic]) => ic),
+);
 
 export function TalentScene() {
   const changeScene = useGameStore((s) => s.changeScene);
@@ -52,73 +62,91 @@ export function TalentScene() {
   const skillNames = LORDS[lord].skills.map((s) => SKILLS[s.id].name);
 
   return (
-    <div className="absolute inset-0 flex flex-col">
-      <DungeonBackdrop intensity={0.3} />
-      <div className="relative z-10 flex h-11 shrink-0 items-center gap-2 border-b border-amber-900/30 bg-gradient-to-b from-black/85 to-black/30 px-2.5">
-        <IconButton label="월드맵" className="touch-hit-down" onClick={() => changeScene("WORLD")}>
-          <ChevronLeft className="size-5" />
-        </IconButton>
-        <p className="text-[15px] font-extrabold text-bone">특성 트리</p>
-        <span className="flex items-center gap-1 rounded-full border border-amber-500/50 bg-black/50 px-2 py-0.5 text-[12px] font-extrabold text-amber-200">
-          <Star className="size-3.5 fill-amber-300 text-amber-300" /> {avail}
-          <span className="text-[10px] font-bold text-ash">
-            / 얻은 별 {earned} · 사용 {spent}
+    <div className="ec-rune-bg absolute inset-0 flex flex-col">
+      <SceneTopBar
+        title={
+          <span className="flex items-center gap-2">
+            특성 트리
+            <span className="ec-pill flex items-center gap-1 px-2 py-0.5 text-[13px]">
+              <GameIcon name="star" size={16} />
+              <span className="ec-num text-amber-100">{avail}</span>
+              <span className="text-[10px] font-bold text-stone-400">
+                / 얻은 별 {earned} · 사용 {spent}
+              </span>
+            </span>
           </span>
-        </span>
-        <div className="ml-auto flex items-center gap-1.5">
-          <GameButton className="h-8 px-2.5 text-[11.5px]" onClick={() => changeScene("LEGION")}>
-            <Users className="size-3.5" /> 군단
-          </GameButton>
-          <GameButton variant="ghost" className="h-8 px-2.5 text-[11.5px]" disabled={spent === 0} onClick={() => setConfirmReset(true)}>
-            <RotateCcw className="size-3.5" /> 초기화
-          </GameButton>
-          <CurrencyHud />
-          <OverlayButtons />
-        </div>
-      </div>
+        }
+        onBack={() => changeScene("WORLD")}
+        right={
+          <div className="flex items-center gap-1.5">
+            <GameButton className="h-9 px-2.5 text-[12px]" onClick={() => changeScene("LEGION")}>
+              <GameIcon name="helmet" size={18} /> 군단
+            </GameButton>
+            <GameButton variant="danger" className="h-9 px-2.5 text-[12px]" disabled={spent === 0} onClick={() => setConfirmReset(true)}>
+              <RotateCcw className="size-3.5" strokeWidth={3} /> 초기화
+            </GameButton>
+            <CurrencyHud />
+          </div>
+        }
+      />
 
-      <div className="relative flex min-h-0 flex-1 gap-2 p-2">
+      <div className="relative flex min-h-0 flex-1 gap-2 px-2 pb-2">
         <div className="grid min-w-0 flex-1 grid-cols-4 gap-1.5">
           {TALENT_BRANCHES.map((b) => (
-            <div key={b.id} className="flex min-h-0 flex-col rounded-xl border border-stone-800 bg-black/45 p-1">
-              <div className="mb-1 rounded-md px-1 py-0.5 text-center" style={{ background: `${b.color}22` }}>
-                <p className="text-[12px] font-extrabold" style={{ color: b.color }}>
-                  {b.name}
-                </p>
-                <p className="truncate text-[8.5px] text-ash">{b.desc}</p>
+            <div key={b.id} className="panel-stone flex min-h-0 flex-col rounded-xl px-1 pt-1 pb-1.5">
+              <div className="mb-0.5 flex items-center gap-1.5 rounded-md bg-black/30 px-1 py-0.5" style={{ boxShadow: `inset 0 -2px 0 ${b.color}` }}>
+                <span className="ec-ring ec-ring-thin flex size-8 shrink-0 items-center justify-center">
+                  <GameIcon name={BRANCH_ICON[b.id]} size={20} />
+                </span>
+                <div className="min-w-0">
+                  <p className="font-[family-name:var(--font-display)] text-[14px] leading-none" style={{ color: b.color, textShadow: "0 1px 0 #000, 0 0 2px #000" }}>
+                    {b.name}
+                  </p>
+                  <p className="truncate text-[8.5px] text-stone-400">{b.desc}</p>
+                </div>
               </div>
-              <div className="flex flex-1 flex-col justify-between">
-                {talentsOf(b.id).map((t, i) => {
+              <div className="relative flex flex-1 flex-col justify-between">
+                {/* 연결선 */}
+                <span className="pointer-events-none absolute top-[19px] bottom-[19px] left-[17px] w-1 rounded-full bg-black/60" />
+                <span
+                  className="pointer-events-none absolute top-[19px] left-[17px] w-1 rounded-full"
+                  style={{
+                    height: `calc(${(Math.max(0, talentsOf(b.id).filter((t) => (talents[t.id] ?? 0) > 0).length - 1) / 5) * 100}% - ${(Math.max(0, talentsOf(b.id).filter((t) => (talents[t.id] ?? 0) > 0).length - 1) / 5) * 38}px)`,
+                    background: b.color,
+                    boxShadow: `0 0 6px ${b.color}`,
+                  }}
+                />
+                {talentsOf(b.id).map((t) => {
                   const r = talents[t.id] ?? 0;
                   const open = talentAvailable(talents, t.id);
                   const max = r >= t.maxRank;
+                  const on = focus === t.id;
                   return (
-                    <div key={t.id} className="relative flex flex-col items-center">
-                      {i > 0 ? <span className={cx("absolute -top-1.5 h-1.5 w-0.5", open ? "bg-amber-500/70" : "bg-stone-700")} /> : null}
-                      <button
-                        type="button"
-                        onClick={() => tap(t.id)}
-                        className={cx(
-                          "flex h-[36px] w-full items-center gap-1 rounded-md border px-1 text-left",
-                          focus === t.id ? "ring-2 ring-amber-300/70" : "",
-                          !open ? "border-stone-800 bg-stone-950/80 opacity-50" : max ? "border-amber-300/80 bg-amber-900/50" : r > 0 ? "border-amber-600/70 bg-stone-900" : "border-stone-600 bg-stone-900/80",
-                        )}
+                    <button key={t.id} type="button" onClick={() => tap(t.id)} className={cx("relative flex items-center gap-1 rounded-md pr-0.5 text-left", on && "bg-amber-300/15 ring-1 ring-amber-300/70")}>
+                      <span
+                        className={cx("ec-ring ec-ring-thin relative flex size-[38px] shrink-0 items-center justify-center", !open && "grayscale brightness-50", on && "ring-2 ring-[#ffd34d]")}
+                        style={r > 0 ? { boxShadow: `0 0 8px ${b.color}, inset 0 0 0 2px ${b.color}` } : undefined}
                       >
-                        {open ? null : <Lock className="size-3 shrink-0 text-stone-500" />}
-                        <span className="min-w-0 flex-1 truncate text-[10.5px] font-extrabold text-bone">{t.name}</span>
-                        <span className="flex flex-col items-end gap-px">
-                          <span className="font-mono text-[9px] leading-none text-amber-100/80">
-                            {r}/{t.maxRank}
-                          </span>
-                          {max ? null : <span className="font-mono text-[8.5px] leading-none font-bold text-amber-300">★{talentCost(t)}</span>}
-                          <span className={cx("flex gap-px", max ? "" : "hidden")}>
-                            {Array.from({ length: t.maxRank }, (_, k) => (
-                              <span key={k} className="size-1.5 rounded-full" style={{ background: k < r ? b.color : "#3f3f46" }} />
-                            ))}
-                          </span>
+                        <GameIcon name={open ? NODE_ICON[t.id] ?? BRANCH_ICON[b.id] : "lock"} size={22} />
+                        <span className="ec-text absolute -bottom-1 rounded-sm bg-black/85 px-0.5 font-mono text-[8.5px] leading-tight ring-1 ring-black">
+                          {r}/{t.maxRank}
                         </span>
-                      </button>
-                    </div>
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className={cx("block truncate text-[10.5px] font-extrabold", open ? "text-bone" : "text-stone-500")}>{t.name}</span>
+                        <span className="mt-0.5 flex items-center gap-0.5">
+                          {Array.from({ length: t.maxRank }, (_, k) => (
+                            <span key={k} className="size-[7px] rotate-45 border border-black" style={{ background: k < r ? b.color : "#2a2a30" }} />
+                          ))}
+                          {max ? null : (
+                            <span className="ml-auto flex items-center font-mono text-[9px] font-bold text-amber-300">
+                              <GameIcon name="star" size={10} />
+                              {talentCost(t)}
+                            </span>
+                          )}
+                        </span>
+                      </span>
+                    </button>
                   );
                 })}
               </div>
@@ -126,20 +154,27 @@ export function TalentScene() {
           ))}
         </div>
 
-        <div className="panel-stone flex w-[200px] shrink-0 flex-col rounded-xl p-2">
-          <p className="text-[10px] font-bold" style={{ color: TALENT_BRANCHES.find((b) => b.id === f.branch)!.color }}>
-            {TALENT_BRANCHES.find((b) => b.id === f.branch)!.name} 갈래
-          </p>
-          <p className="text-[15px] font-extrabold text-bone">{f.name}</p>
-          <p className="mt-1 text-[11.5px] leading-snug text-bone/80">랭크당 {f.desc}</p>
+        <div className="panel-stone flex w-[196px] shrink-0 flex-col rounded-xl p-2">
+          <div className="flex items-center gap-2">
+            <span className="ec-ring flex size-12 shrink-0 items-center justify-center">
+              <GameIcon name={NODE_ICON[focus] ?? BRANCH_ICON[f.branch]} size={30} />
+            </span>
+            <div className="min-w-0">
+              <p className="text-[10px] font-bold" style={{ color: TALENT_BRANCHES.find((b) => b.id === f.branch)!.color }}>
+                {TALENT_BRANCHES.find((b) => b.id === f.branch)!.name} 갈래
+              </p>
+              <p className="ec-gold text-[17px] leading-tight">{f.name}</p>
+            </div>
+          </div>
+          <p className="mt-1.5 text-[11.5px] leading-snug text-bone/85">랭크당 {f.desc}</p>
           {focus === "lord-skill1" || focus === "lord-skill2" ? (
             <p className="mt-1 text-[10px] text-sky-200/80">현재 군주: {skillNames[focus === "lord-skill1" ? 0 : 1]}</p>
           ) : null}
-          <p className="mt-2 font-mono text-[12px] text-amber-100">
-            랭크 {fr} / {f.maxRank}
-          </p>
-          <p className="mt-0.5 text-[10.5px] text-emerald-200/90">현재 효과 · {fr > 0 ? talentTotalText(f, fr) : "없음"}</p>
-          {fr < f.maxRank ? <p className="text-[10.5px] text-sky-200/80">다음 랭크 · {talentTotalText(f, fr + 1)}</p> : null}
+          <GoldBar className="mt-2 h-3.5" value={fr / f.maxRank} label={`랭크 ${fr} / ${f.maxRank}`} />
+          <div className="mt-1.5 rounded-md bg-black/35 px-1.5 py-1">
+            <p className="text-[10.5px] text-emerald-200/90">현재 · {fr > 0 ? talentTotalText(f, fr) : "없음"}</p>
+            {fr < f.maxRank ? <p className="text-[10.5px] text-sky-200/85">다음 · {talentTotalText(f, fr + 1)}</p> : null}
+          </div>
           {talentLockReason(talents, focus) ? (
             <p className="mt-1 flex items-center gap-1 text-[10px] font-bold text-red-300">
               <Lock className="size-3" /> {talentLockReason(talents, focus)}
@@ -147,7 +182,7 @@ export function TalentScene() {
           ) : null}
           <details className="mt-1.5 text-[9.5px] text-ash">
             <summary className="cursor-pointer font-bold text-amber-200/80">찍은 특성 전체 효과</summary>
-            <div className="game-scroll mt-0.5 max-h-[90px] space-y-px">
+            <div className="game-scroll mt-0.5 max-h-[70px] space-y-px">
               {TALENTS.filter((t) => (talents[t.id] ?? 0) > 0).map((t) => (
                 <p key={t.id}>· {talentTotalText(t, talents[t.id] ?? 0)}</p>
               ))}
@@ -156,7 +191,7 @@ export function TalentScene() {
           </details>
           <GameButton
             variant="primary"
-            className="mt-auto h-10 w-full text-[13px]"
+            className="mt-auto h-11 w-full text-[14px]"
             disabled={fr >= f.maxRank || !talentAvailable(talents, focus) || avail < talentCost(f, fr)}
             onClick={() => {
               setFocus(focus);
@@ -168,7 +203,7 @@ export function TalentScene() {
               "최대 랭크"
             ) : (
               <>
-                <Star className="size-4 fill-current" /> 별 {talentCost(f, fr)}개로 랭크 업
+                <GameIcon name="star" size={18} /> 별 {talentCost(f, fr)}개로 랭크 업
               </>
             )}
           </GameButton>

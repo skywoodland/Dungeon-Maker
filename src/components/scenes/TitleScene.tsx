@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowUp, Download, Play, RotateCcw, Share, SquarePlus, Swords, Trophy } from "lucide-react";
+import { ArrowUp, Download, RotateCcw, Share, SquarePlus } from "lucide-react";
 import { useState, useSyncExternalStore } from "react";
 
 import {
@@ -17,9 +17,10 @@ import {
 import { fameOf, fameTitle } from "@/data/trophies";
 import { useGameStore } from "@/store/useGameStore";
 
-import { Dialog, GameButton, OverlayButtons } from "../ui/GameUI";
-import { GameLogo } from "./DungeonBackdrop";
-import { TitleArt } from "./TitleArt";
+import { Dialog, GameButton, SideIcon, tapFeedback } from "../ui/GameUI";
+import { GameIcon } from "../ui/GameIcons";
+import { TitleEmblem } from "../ui/TitleEmblem";
+import { TitleClashArt } from "./TitleClash";
 
 const noSubscribe = () => () => {};
 
@@ -107,6 +108,7 @@ export function TitleScene() {
   const changeScene = useGameStore((s) => s.changeScene);
   const resetSave = useGameStore((s) => s.resetSave);
   const trophies = useGameStore((s) => s.trophies);
+  const openOverlay = useGameStore((s) => s.openOverlay);
   const fame = fameOf(trophies);
   const [confirming, setConfirming] = useState(false);
   const cancelNewGame = () => setConfirming(false);
@@ -120,52 +122,66 @@ export function TitleScene() {
     else changeScene("WORLD");
   };
 
+  const primary = hasSave ? () => changeScene("WORLD") : onNewGame;
   return (
     <div className="absolute inset-0 flex flex-col items-center">
-      <TitleArt trophies={trophies} />
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[46%] bg-gradient-to-t from-black/70 via-black/30 to-transparent" />
+      <TitleClashArt trophies={trophies} />
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-[30%] bg-gradient-to-t from-black/60 to-transparent" />
 
-      <div className="relative flex w-full items-center justify-between p-3">
+      <div className="relative flex w-full items-start justify-between p-2">
         <InstallButton />
-        <div className="ml-auto">
-          <OverlayButtons />
+        <div className="ml-auto flex gap-1">
+          <SideIcon icon="book" label="도감" onClick={() => openOverlay("CODEX")} />
+          <SideIcon icon="gear" label="환경설정" onClick={() => openOverlay("SETTINGS")} />
         </div>
       </div>
 
-      <div className="relative -mt-4">
-        <GameLogo />
+      <div className="relative -mt-12">
+        <TitleEmblem />
       </div>
-      {fame > 0 ? (
-        <p className="absolute bottom-2 left-3 flex items-center gap-1 rounded-full border border-amber-600/50 bg-black/55 px-2.5 py-0.5 text-[10.5px] font-bold text-amber-200">
-          <Trophy className="size-3" /> {fameTitle(fame).title} · 명성 {fame}
-        </p>
-      ) : null}
 
-      <div className="relative mt-auto mb-[34px] flex w-[248px] flex-col gap-2.5">
+      {/* 사슬에 매달린 나무 간판 버튼 */}
+      <div className="relative mt-1 flex flex-col items-center">
+        <svg width="210" height="20" viewBox="0 0 210 20" aria-hidden className="-mb-1">
+          {[34, 176].map((x) => (
+            <g key={x}>
+              {[0, 1, 2].map((i) => (
+                <ellipse key={i} cx={x} cy={3 + i * 6} rx="3" ry="4" fill="none" stroke="#1a0e05" strokeWidth="3.4" />
+              ))}
+              {[0, 1, 2].map((i) => (
+                <ellipse key={`h${i}`} cx={x} cy={3 + i * 6} rx="3" ry="4" fill="none" stroke="#c9ccd4" strokeWidth="1.6" />
+              ))}
+            </g>
+          ))}
+        </svg>
+        <button
+          type="button"
+          onPointerDown={() => tapFeedback()}
+          onClick={primary}
+          className="ec-btn ec-btn-wood h-[52px] w-[210px] animate-pulse-glow rounded-md text-[22px]"
+        >
+          <span className="absolute top-1.5 left-2 size-2 rounded-full bg-gradient-to-b from-[#fff3c4] to-[#8a5a14] ring-1 ring-black" />
+          <span className="absolute top-1.5 right-2 size-2 rounded-full bg-gradient-to-b from-[#fff3c4] to-[#8a5a14] ring-1 ring-black" />
+          {hasSave ? "이어하기" : "게임 시작"}
+        </button>
         {hasSave ? (
-          <>
-            <GameButton variant="primary" className="h-[52px] w-full text-[17px] animate-pulse-glow" onClick={() => changeScene("WORLD")}>
-              <Play className="size-4 fill-current" /> 이어하기
-            </GameButton>
-            <GameButton className="h-[52px] w-full text-[17px]" onClick={onNewGame}>
-              <Swords className="size-4" /> 새 게임
-            </GameButton>
-          </>
-        ) : (
-          <>
-            {/* 저장 데이터가 없으면 [새 게임]이 주 버튼, [이어하기]는 아래에 비활성 */}
-            <GameButton variant="primary" className="h-[52px] w-full text-[17px] animate-pulse-glow" onClick={onNewGame}>
-              <Swords className="size-4" /> 새 게임
-            </GameButton>
-            <GameButton className="h-[44px] w-full text-[15px]" disabled>
-              <Play className="size-4 fill-current" /> 이어하기
-            </GameButton>
-          </>
-        )}
-        <p className="text-center text-[10px] text-ash/70">{hasSave ? "저장된 던전이 있습니다" : "저장된 던전이 없습니다"}</p>
+          <button type="button" onPointerDown={() => tapFeedback()} onClick={onNewGame} className="ec-btn ec-btn-dark mt-2 h-8 w-[130px] text-[13px]">
+            새 게임
+          </button>
+        ) : null}
       </div>
 
-      <p className="absolute right-3 bottom-2 font-mono text-[9.5px] tracking-widest text-ash/40">v4.0 · LANDSCAPE 16:9</p>
+      {fame > 0 ? (
+        <div className="absolute bottom-2 left-2 flex items-center gap-1 rounded-full border-2 border-[#120b06] bg-gradient-to-b from-[#4a3a2a] to-[#1f1812] py-0.5 pr-2.5 pl-1">
+          <GameIcon name="trophy" size={18} />
+          <span className="ec-text text-[11px]">
+            {fameTitle(fame).title} · 명성 {fame}
+          </span>
+        </div>
+      ) : null}
+      <p className="ec-text absolute bottom-2 left-1/2 -translate-x-1/2 text-[10px] whitespace-nowrap text-stone-200/80">
+        {hasSave ? "저장된 던전이 있습니다" : "던전을 지키는 군주가 되어 보세요"} · v4.0
+      </p>
 
       <IosInstallGuide />
 

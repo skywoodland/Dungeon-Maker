@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 
 import { useGameStore } from "@/store/useGameStore";
 
-import { DungeonBackdrop, GameLogo } from "./DungeonBackdrop";
+import { DungeonBackdrop } from "./DungeonBackdrop";
+import { TitleEmblem } from "../ui/TitleEmblem";
 
 const LOADING_MS = 1600;
 
@@ -60,7 +61,7 @@ export function LoadingScene() {
     <div className="absolute inset-0 flex flex-col items-center">
       <DungeonBackdrop intensity={0.55} />
       <div className="relative mt-[96px]">
-        <GameLogo />
+        <TitleEmblem small />
       </div>
 
       <div className="relative mt-auto mb-[40px] w-[340px]">

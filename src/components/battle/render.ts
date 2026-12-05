@@ -1586,6 +1586,33 @@ export function drawBattle(c: C, s: BattleState, cam: Camera, ui: RenderUi, pixe
   c.setTransform(pixelK, 0, 0, pixelK, 0, 0);
   drawVignette(c);
   for (const m of skullMarkers(s, cam)) drawSkull(c, m, s, t, ui.selectedSkull === m.spawn);
+  // 공격받는 보조 코어 화면 밖 표시 (미니맵 대신)
+  const edge = (wp: Vec2, color: string, label: string) => {
+    const p = worldToScreen(cam, wp);
+    if (p.x > 0 && p.x < VIEW_W && p.y > 0 && p.y < VIEW_H) return;
+    const x = Math.max(18, Math.min(VIEW_W - 18, p.x));
+    const y = Math.max(54, Math.min(VIEW_H - 84, p.y));
+    const a = Math.atan2(p.y - y, p.x - x);
+    const pulse = 0.6 + Math.sin(t * 12) * 0.4;
+    c.save();
+    c.translate(x, y);
+    glow(c, 0, 0, 22, color, pulse);
+    c.rotate(a);
+    c.fillStyle = color;
+    c.beginPath();
+    c.moveTo(12, 0);
+    c.lineTo(0, -8);
+    c.lineTo(0, 8);
+    c.closePath();
+    c.fill();
+    c.rotate(-a);
+    c.fillStyle = "#fff";
+    c.font = "900 9px system-ui";
+    c.textAlign = "center";
+    c.fillText(label, -Math.cos(a) * 14, -Math.sin(a) * 14 + 3);
+    c.restore();
+  };
+  for (const sc of s.subCores) if (sc.state !== "RUIN" && s.time - sc.attackedAt < 1.2) edge(sc.pos, "#38bdf8", "!");
   // 보스 · 영웅 화면 밖 표시
   for (const u of s.units) {
     if (u.side !== "ENEMY" || u.dead || !(u.isBoss || u.isHero)) continue;
@@ -1599,53 +1626,3 @@ export function drawBattle(c: C, s: BattleState, cam: Camera, ui: RenderUi, pixe
     c.fill();
   }
 }
-
-/* ------------------------------------------------------------------ */
-/* 미니맵                                                               */
-/* ------------------------------------------------------------------ */
-
-export function drawMinimap(c: C, s: BattleState, cam: Camera, w: number, h: number, pixelK: number, flash: string | null) {
-  const mw = s.map.def.width;
-  const mh = s.map.def.height;
-  const k = Math.min(w / mw, h / mh);
-  const ox = (w - mw * k) / 2;
-  const oy = (h - mh * k) / 2;
-  c.setTransform(pixelK, 0, 0, pixelK, 0, 0);
-  c.clearRect(0, 0, w, h);
-  c.fillStyle = "rgba(10,8,12,0.92)";
-  c.fillRect(0, 0, w, h);
-  c.setTransform(pixelK * k, 0, 0, pixelK * k, pixelK * ox, pixelK * oy);
-  c.drawImage(getTerrain(s.map).cv, 0, 0, mw, mh);
-  c.fillStyle = "rgba(0,0,0,0.25)";
-  c.fillRect(0, 0, mw, mh);
-  const dot = (p: Vec2, r: number, color: string) => {
-    c.fillStyle = color;
-    c.beginPath();
-    c.arc(p.x, p.y, r / k, 0, Math.PI * 2);
-    c.fill();
-  };
-  for (const sc of s.subCores) dot(sc.pos, 4, sc.state === "RUIN" ? "#57534e" : flash === sc.id && Math.floor(s.time * 6) % 2 ? "#ef4444" : "#38bdf8");
-  dot(s.map.core, 5, "#a78bfa");
-  for (const u of s.units) {
-    if (u.dead) continue;
-    if (u.side === "ENEMY") dot(u.pos, u.isBoss ? 3.5 : u.isHero ? 2.5 : 1.5, u.isBoss ? "#ff3b3b" : "#f87171");
-    else if (u.kind === "LORD") dot(u.pos, 3, "#fbbf24");
-    else dot(u.pos, 1.4, "#86efac");
-  }
-  // 보이는 영역
-  const halfW = VIEW_W / 2 / cam.zoom;
-  const halfH = VIEW_H / 2 / cam.zoom;
-  c.strokeStyle = "#fde68a";
-  c.lineWidth = 1.5 / k;
-  c.strokeRect(cam.x - halfW, cam.y - halfH, halfW * 2, halfH * 2);
-}
-
-export function minimapToWorld(s: BattleState, w: number, h: number, p: Vec2): Vec2 {
-  const mw = s.map.def.width;
-  const mh = s.map.def.height;
-  const k = Math.min(w / mw, h / mh);
-  const ox = (w - mw * k) / 2;
-  const oy = (h - mh * k) / 2;
-  return { x: (p.x - ox) / k, y: (p.y - oy) / k };
-}
-

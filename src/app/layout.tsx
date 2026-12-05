@@ -1,16 +1,14 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Black_Han_Sans } from "next/font/google";
 import "./globals.css";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
+// 게임 제목 · 버튼 · 숫자용 굵은 한글 글씨 (이미지 파일 없이 글꼴만)
+const display = Black_Han_Sans({
+  variable: "--font-display",
+  weight: "400",
   subsets: ["latin"],
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
+  preload: false,
 });
 
 const SITE_URL = "https://dungeon-maker-mu.vercel.app";
@@ -61,7 +59,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
   return (
-    <html lang="ko" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
+    <html lang="ko" className={`${display.variable} h-full antialiased`}>
       <body className="h-full overflow-hidden bg-[#0a0a0c]">{children}</body>
     </html>
   );
