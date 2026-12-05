@@ -9,14 +9,15 @@
  */
 
 import { getAudioContext, onAudioReady, onAudioReset } from "./sound";
+import { asset } from "@/lib/basePath";
 
 export type BgmTrack = "LOBBY" | "BATTLE" | "RESULT" | "BARRACKS";
 
 const SRC: Record<BgmTrack, string> = {
-  LOBBY: "/audio/bgm-lobby.mp3",
-  BATTLE: "/audio/bgm-battle.mp3",
-  RESULT: "/audio/bgm-result.mp3",
-  BARRACKS: "/audio/bgm-barracks.mp3",
+  LOBBY: asset("/audio/bgm-lobby.mp3"),
+  BATTLE: asset("/audio/bgm-battle.mp3"),
+  RESULT: asset("/audio/bgm-result.mp3"),
+  BARRACKS: asset("/audio/bgm-barracks.mp3"),
 };
 
 /** CC0 — 표기 의무는 없지만 감사의 의미로 남긴다 */

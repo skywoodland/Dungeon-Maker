@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import { Black_Han_Sans } from "next/font/google";
 import "./globals.css";
+import { asset, SITE_URL } from "@/lib/basePath";
 
 // 게임 제목 · 버튼 · 숫자용 굵은 한글 글씨 (이미지 파일 없이 글꼴만)
 const display = Black_Han_Sans({
@@ -11,7 +12,6 @@ const display = Black_Han_Sans({
   preload: false,
 });
 
-const SITE_URL = "https://dungeon-maker-mu.vercel.app";
 const DESCRIPTION = "출입금지 팻말을 무시하는 모험가들로부터 던전 코어를 지켜라 — 모바일 가로형 던전 디펜스";
 
 export const metadata: Metadata = {
@@ -24,26 +24,26 @@ export const metadata: Metadata = {
   formatDetection: { telephone: false },
   icons: {
     icon: [
-      { url: "/favicon.ico", sizes: "any" },
-      { url: "/icons/favicon-32.png", sizes: "32x32", type: "image/png" },
-      { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
+      { url: asset("/favicon.ico"), sizes: "any" },
+      { url: asset("/icons/favicon-32.png"), sizes: "32x32", type: "image/png" },
+      { url: asset("/icons/icon-192.png"), sizes: "192x192", type: "image/png" },
     ],
-    apple: [{ url: "/icons/apple-touch-icon.png", sizes: "180x180" }],
+    apple: [{ url: asset("/icons/apple-touch-icon.png"), sizes: "180x180" }],
   },
   openGraph: {
     type: "website",
-    url: "/",
+    url: asset("/"),
     siteName: "모험가 출입금지",
     title: "모험가 출입금지",
     description: DESCRIPTION,
     locale: "ko_KR",
-    images: [{ url: "/og.jpg", width: 1200, height: 630, alt: "모험가 출입금지" }],
+    images: [{ url: asset("/og.jpg"), width: 1200, height: 630, alt: "모험가 출입금지" }],
   },
   twitter: {
     card: "summary_large_image",
     title: "모험가 출입금지",
     description: DESCRIPTION,
-    images: ["/og.jpg"],
+    images: [asset("/og.jpg")],
   },
 };
 

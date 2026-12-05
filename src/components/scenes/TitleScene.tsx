@@ -21,6 +21,7 @@ import { Dialog, GameButton, SideIcon, tapFeedback } from "../ui/GameUI";
 import { GameIcon } from "../ui/GameIcons";
 import { TitleEmblem } from "../ui/TitleEmblem";
 import { TitleClashArt } from "./TitleClash";
+import { asset } from "@/lib/basePath";
 
 const noSubscribe = () => () => {};
 
@@ -87,7 +88,7 @@ function IosInstallGuide() {
           <li className="flex flex-1 flex-col items-center gap-1.5 rounded-lg bg-black/40 p-2 text-center">
             <span className="flex size-9 items-center justify-center overflow-hidden rounded-lg bg-stone-800">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src="/icons/icon-192.png" alt="" className="size-9" />
+              <img src={asset("/icons/icon-192.png")} alt="" className="size-9" />
             </span>
             <span>
               <b className="text-amber-200">3.</b> 홈 화면 <b>아이콘</b>으로 실행
