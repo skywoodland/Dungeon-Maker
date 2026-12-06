@@ -115,7 +115,7 @@ export function SettingsModal() {
 
   return (
     <ModalFrame title="설정" icon={<GameIcon name="gear" size={24} />} onClose={closeOverlay}>
-      <div className="flex flex-col gap-2 p-3">
+      <div className="game-scroll flex min-h-0 flex-1 flex-col gap-2 p-3">
         <Row icon={settings.muted ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />} label="음소거">
           <Toggle
             label="음소거"
