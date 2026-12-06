@@ -84,7 +84,8 @@ import { drawBattle, skullMarkers, type RenderUi } from "./render";
 /* 상수                                                                 */
 /* ------------------------------------------------------------------ */
 
-const DRAG_SLOP = 9;
+// 탭으로 인정할 손가락 흔들림 (가상 px) — 9 는 폰에서 살짝만 떨려도 화면 끌기로 바뀌어 탭이 씹혔다
+const DRAG_SLOP = 15;
 
 const SFX: Record<SoundCue, SfxName | null> = {
   HIT: "HIT",
@@ -460,7 +461,8 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
 
     const fit = () => {
       const rect = cv.getBoundingClientRect();
-      const k = Math.min(3, Math.max(1, (rect.width / VIEW_W) * (window.devicePixelRatio || 1)));
+      // (성능) 고해상도 폰에서 3배까지 그리면 픽셀이 9배라 버벅인다 — 2배면 충분히 선명
+      const k = Math.min(2, Math.max(1, (rect.width / VIEW_W) * (window.devicePixelRatio || 1)));
       pixelK.current = k;
       cv.width = Math.round(VIEW_W * k);
       cv.height = Math.round(VIEW_H * k);

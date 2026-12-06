@@ -1528,23 +1528,39 @@ function drawAmbient(c: C, s: BattleState, cam: Camera, t: number) {
 }
 
 /** 화면 가장자리 어둡게 (화면 공간) */
+let vignetteCv: HTMLCanvasElement | null = null;
+let gradeCv: HTMLCanvasElement | null = null;
+
 function drawVignette(c: C) {
   // (v7) 색보정: 위쪽 따뜻한 횃불빛 · 아래쪽 차가운 마력빛 + 짙은 비네트
+  // (성능) 그라디언트는 한 번만 만들어 둔 그림을 늘려 그린다
+  if (!gradeCv || !vignetteCv) {
+    gradeCv = document.createElement("canvas");
+    gradeCv.width = 8;
+    gradeCv.height = VIEW_H;
+    const a = gradeCv.getContext("2d")!;
+    const cg = a.createLinearGradient(0, 0, 0, VIEW_H);
+    cg.addColorStop(0, "rgba(255,190,110,0.35)");
+    cg.addColorStop(0.55, "rgba(128,128,128,0)");
+    cg.addColorStop(1, "rgba(90,70,200,0.4)");
+    a.fillStyle = cg;
+    a.fillRect(0, 0, 8, VIEW_H);
+    vignetteCv = document.createElement("canvas");
+    vignetteCv.width = VIEW_W;
+    vignetteCv.height = VIEW_H;
+    const b = vignetteCv.getContext("2d")!;
+    const g = b.createRadialGradient(VIEW_W / 2, VIEW_H / 2, VIEW_H * 0.32, VIEW_W / 2, VIEW_H / 2, VIEW_W * 0.64);
+    g.addColorStop(0, "rgba(0,0,0,0)");
+    g.addColorStop(0.7, "rgba(6,2,12,0.22)");
+    g.addColorStop(1, "rgba(6,2,12,0.55)");
+    b.fillStyle = g;
+    b.fillRect(0, 0, VIEW_W, VIEW_H);
+  }
   c.save();
   c.globalCompositeOperation = "soft-light";
-  const cg = c.createLinearGradient(0, 0, 0, VIEW_H);
-  cg.addColorStop(0, "rgba(255,190,110,0.35)");
-  cg.addColorStop(0.55, "rgba(128,128,128,0)");
-  cg.addColorStop(1, "rgba(90,70,200,0.4)");
-  c.fillStyle = cg;
-  c.fillRect(0, 0, VIEW_W, VIEW_H);
+  c.drawImage(gradeCv, 0, 0, VIEW_W, VIEW_H);
   c.restore();
-  const g = c.createRadialGradient(VIEW_W / 2, VIEW_H / 2, VIEW_H * 0.32, VIEW_W / 2, VIEW_H / 2, VIEW_W * 0.64);
-  g.addColorStop(0, "rgba(0,0,0,0)");
-  g.addColorStop(0.7, "rgba(6,2,12,0.22)");
-  g.addColorStop(1, "rgba(6,2,12,0.55)");
-  c.fillStyle = g;
-  c.fillRect(0, 0, VIEW_W, VIEW_H);
+  c.drawImage(vignetteCv, 0, 0, VIEW_W, VIEW_H);
 }
 
 export function drawBattle(c: C, s: BattleState, cam: Camera, ui: RenderUi, pixelK: number) {
@@ -1563,8 +1579,21 @@ export function drawBattle(c: C, s: BattleState, cam: Camera, ui: RenderUi, pixe
   }
   c.setTransform(pixelK * cam.zoom, 0, 0, pixelK * cam.zoom, pixelK * (VIEW_W / 2 - cam.x * cam.zoom + shx), pixelK * (VIEW_H / 2 - cam.y * cam.zoom + shy));
   c.imageSmoothingEnabled = true;
-  c.imageSmoothingQuality = "high";
-  c.drawImage(getTerrain(s.map).cv, 0, 0, s.map.def.width, s.map.def.height);
+  c.imageSmoothingQuality = "medium";
+  {
+    // (성능) 지형 그림 전체 대신 화면에 보이는 부분만 잘라 그린다
+    const tr = getTerrain(s.map);
+    const mw = s.map.def.width;
+    const mh = s.map.def.height;
+    const hw = VIEW_W / 2 / cam.zoom + 24;
+    const hh = VIEW_H / 2 / cam.zoom + 24;
+    const x0 = Math.max(0, cam.x - hw);
+    const y0 = Math.max(0, cam.y - hh);
+    const x1 = Math.min(mw, cam.x + hw);
+    const y1 = Math.min(mh, cam.y + hh);
+    const k = tr.cv.width / mw;
+    if (x1 > x0 && y1 > y0) c.drawImage(tr.cv, x0 * k, y0 * k, (x1 - x0) * k, (y1 - y0) * k, x0, y0, x1 - x0, y1 - y0);
+  }
   drawAmbient(c, s, cam, t);
 
   drawZones(c, s, t);

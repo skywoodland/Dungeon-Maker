@@ -50,9 +50,32 @@ const AURA: Record<string, string> = {
 /** 날아다니는 것은 살짝 더 높이 */
 const FLY = new Set(["bat", "vampire-bat", "gargoyle", "griffin", "dragon", "balrog"]);
 
-/** 단위 공간(반경 ≈ 1, 아래가 +y, 오른쪽을 봄)에 그림을 그린다. 발 ≈ +0.95 */
-export function drawSpriteImage(c: C, id: string, im: HTMLImageElement, t: number) {
+/** 그림 스프라이트의 발 위치 (단위 공간) */
+export const SPRITE_FOOT = 0.95;
+
+/** 둥실(비행) · 숨쉬기 움직임 — 캐시된 그림을 그릴 때 변환으로 따로 입힌다 */
+export function spritePose(id: string, t: number): { bob: number; breathe: number } {
+  const fly = FLY.has(id);
+  return { bob: fly ? Math.sin(t * 5) * 0.07 : 0, breathe: fly ? 0 : Math.sin(t * 4) * 0.025 };
+}
+
+/** 보스 오라 (단위 공간) — 캐시된 그림 밑에 매 프레임 따로 그린다 */
+export function drawSpriteAura(c: C, id: string, t: number) {
   const aura = AURA[id];
+  if (!aura) return;
+  const p = 0.85 + Math.sin(t * 3) * 0.08;
+  const g = c.createRadialGradient(0, 0.1, 0.1, 0, 0.1, 1.25 * p);
+  g.addColorStop(0, `rgba(${aura},0.55)`);
+  g.addColorStop(1, `rgba(${aura},0)`);
+  c.fillStyle = g;
+  c.beginPath();
+  c.arc(0, 0.1, 1.25 * p, 0, Math.PI * 2);
+  c.fill();
+}
+
+/** 단위 공간(반경 ≈ 1, 아래가 +y, 오른쪽을 봄)에 그림을 그린다. 발 ≈ +0.95. still = 오라·움직임 없이 (캐시용) */
+export function drawSpriteImage(c: C, id: string, im: HTMLImageElement, t: number, still = false) {
+  const aura = still ? undefined : AURA[id];
   if (aura) {
     const p = 0.85 + Math.sin(t * 3) * 0.08;
     const g = c.createRadialGradient(0, 0.1, 0.1, 0, 0.1, 1.25 * p);
@@ -63,9 +86,7 @@ export function drawSpriteImage(c: C, id: string, im: HTMLImageElement, t: numbe
     c.arc(0, 0.1, 1.25 * p, 0, Math.PI * 2);
     c.fill();
   }
-  const fly = FLY.has(id);
-  const bob = fly ? Math.sin(t * 5) * 0.07 : 0;
-  const breathe = fly ? 0 : Math.sin(t * 4) * 0.025;
+  const { bob, breathe } = still ? { bob: 0, breathe: 0 } : spritePose(id, t);
   let h = 2.15;
   let w = (h * im.naturalWidth) / im.naturalHeight;
   if (w > 2.7) {
