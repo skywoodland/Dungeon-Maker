@@ -36,6 +36,7 @@ import {
   wavesCleared,
   type BattleState,
 } from "../src/engine/battle";
+import { airShare, cardFit, cardHitsAir, cardScore, stageThreatWeights } from "../src/data/affinity";
 import type { Branch, CardRef, Deck, Difficulty, LordId, MonsterId, TalentRanks, TrapId, Vec2 } from "../src/types/game";
 
 export type Policy = "CALM" | "GREEDY";
@@ -69,17 +70,57 @@ function typicalTalents(S: number, difficulty: Difficulty = "NORMAL"): TalentRan
   return ranks;
 }
 
-function typicalDeck(S: number): Deck {
+/** 덱 고르기: 상성 맞춤 (기본) — 출격 카드의 추천처럼 스테이지 적에 맞춰 바꿔 낀다. FIXED_DECK=1 이면 예전 고정 덱 */
+const FIXED_DECK = process.env.FIXED_DECK === "1";
+
+function typicalDeck(S: number, difficulty: Difficulty = "NORMAL"): Deck {
   const has = (id: MonsterId) => MONSTERS[id].unlock.afterStage < S;
   const hasT = (id: TrapId) => TRAPS[id].unlock.afterStage < S;
-  const pick = (ids: MonsterId[], n: number) => ids.filter(has).slice(0, n);
-  const monsters = [
-    ...pick(["dullahan", "troll", "mud-golem", "goblin"], 2),
-    ...pick(["lich", "skeleton-mage"], 2),
-    ...pick(["gargoyle", "vampire", "bat"], 1),
-  ];
-  const traps = (["arrow-turret", "crusher-wall", "lightning-trap", "flame-turret", "spike-floor", "poison-gas", "mine"] as TrapId[]).filter(hasT).slice(0, 3);
-  const cards: CardRef[] = [...monsters.map((id) => ({ kind: "MONSTER" as const, id })), ...traps.map((id) => ({ kind: "TRAP" as const, id }))];
+  const weights = stageThreatWeights(getStage(difficulty, S));
+  // 목록 앞쪽일수록 기본 성능이 좋다 — 상성 x 성능 순으로 고른다
+  const rank = <T extends string>(ids: T[], kind: "MONSTER" | "TRAP"): T[] =>
+    FIXED_DECK
+      ? ids
+      : ids
+          .map((id, i) => ({ id, v: cardScore({ kind, id } as CardRef, weights) * (1 - 0.07 * i) }))
+          .sort((a, b) => b.v - a.v)
+          .map((x) => x.id);
+  const pick = (ids: MonsterId[], n: number) => rank(ids.filter(has), "MONSTER").slice(0, n);
+  const SIDE_M: MonsterId[] = ["lich", "skeleton-mage", "spider"];
+  const TRAP_ORDER: TrapId[] = ["arrow-turret", "crusher-wall", "lightning-trap", "flame-turret", "spike-floor", "poison-gas", "mine"];
+  const PATH_M: MonsterId[] = ["dullahan", "troll", "mud-golem", "goblin"];
+  const AIR_M: MonsterId[] = ["gargoyle", "vampire", "bat"];
+  const base = (ids: MonsterId[], n: number) => ids.filter(has).slice(0, n);
+  const M = (id: MonsterId): CardRef => ({ kind: "MONSTER", id });
+  const T = (id: TrapId): CardRef => ({ kind: "TRAP", id });
+  // 평소 덱 (예전 고정 덱)
+  const cards: CardRef[] = [...base(PATH_M, 2).map(M), ...base(SIDE_M.slice(0, 2), 2).map(M), ...base(AIR_M, 1).map(M), ...TRAP_ORDER.filter(hasT).slice(0, 3).map(T)];
+  if (!FIXED_DECK) {
+    // 출격 카드의 추천을 보고 상성이 나쁜 카드를 최대 3장 바꿔 낀다 (같은 칸끼리: 길 위 몬스터 ↔ 길 위 몬스터, 공중 ↔ 공중, 나머지 ↔ 길옆 몬스터 · 함정)
+    const group = (c: CardRef) => (c.kind === "MONSTER" ? (PATH_M.includes(c.id) ? "P" : AIR_M.includes(c.id) ? "A" : "S") : "S");
+    const pool: CardRef[] = [...PATH_M.filter(has).map(M), ...AIR_M.filter(has).map(M), ...SIDE_M.filter(has).map(M), ...TRAP_ORDER.filter(hasT).map(T)];
+    const key = (c: CardRef) => `${c.kind}:${c.id}`;
+    const hasAir = airShare(weights) > 0;
+    for (let n = 0; n < 3; n++) {
+      let best: { i: number; c: CardRef; gain: number } | null = null;
+      cards.forEach((c, i) => {
+        // 비싼 핵심 카드(리치 · 듀라한 · 뱀파이어)는 상성이 나빠도 남긴다
+        if (c.kind === "MONSTER" && MONSTERS[c.id].cost >= 150) return;
+        const cur = cardScore(c, weights);
+        for (const alt of pool) {
+          if (group(alt) !== group(c) || cards.some((x) => key(x) === key(alt))) continue;
+          // 비행 적이 나오면 대공 카드는 2장 아래로 줄이지 않는다
+          if (hasAir && cardHitsAir(c) && !cardHitsAir(alt) && cards.filter(cardHitsAir).length <= 2) continue;
+          const gain = cardScore(alt, weights) - cur;
+          if (gain >= 0.2 && (!best || gain > best.gain)) best = { i, c: alt, gain };
+        }
+      });
+      if (!best) break;
+      cards[(best as { i: number }).i] = (best as { c: CardRef }).c;
+    }
+  }
+  void rank;
+  void pick;
   const lords = (Object.keys(LORDS) as LordId[]).filter((l) => LORDS[l].afterChapter * 4 < S);
   return { cards: cards.slice(0, 8), lord: lords[lords.length - 1] };
 }
@@ -126,7 +167,11 @@ function sidePoint(s: BattleState, card: CardRef, near: Vec2, k: number): Vec2 |
 }
 
 function makePlan(s: BattleState): Plan[] {
-  const deck = s.cfg.deck.cards;
+  const w = stageThreatWeights(s.stage);
+  // 상성 좋은 카드부터 짓는다 (고정 덱 모드는 예전 순서)
+  const anyAir = airShare(w) > 0;
+  const order = (c: CardRef) => cardFit(c, w) + (anyAir && cardHitsAir(c) ? 0.3 : 0);
+  const deck = FIXED_DECK ? s.cfg.deck.cards : [...s.cfg.deck.cards].sort((a, b) => order(b) - order(a));
   const blockers = deck.filter((c) => c.kind === "MONSTER" && MONSTERS[c.id].zone === "PATH");
   const ranged = deck.filter((c) => (c.kind === "MONSTER" && MONSTERS[c.id].zone === "SIDE") || (c.kind === "TRAP" && TRAPS[c.id].zone === "SIDE"));
   const air = deck.filter((c) => c.kind === "MONSTER" && MONSTERS[c.id].zone === "AIR");
@@ -234,7 +279,7 @@ export function simulate(
   const stage = getStage(difficulty, S);
   const s = createBattle({
     stage,
-    deck: typicalDeck(S),
+    deck: typicalDeck(S, difficulty),
     talents: typicalTalents(S, difficulty),
     branches: typicalBranches(S),
     features: { lordMove: true, lordSkill: true, earlyCall: true, rally: true, trapDelay: true, rebuild: true },

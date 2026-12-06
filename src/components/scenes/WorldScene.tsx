@@ -28,6 +28,7 @@ import { SceneGuide } from "../ui/GuideCard";
 import { WorldMapArt } from "../ui/WorldMapArt";
 import { MapThumb } from "../ui/MapThumb";
 import { SpriteToken } from "../ui/SpriteToken";
+import { RecommendPanel, ThreatPanel } from "../ui/ThreatInfo";
 
 
 /** 전체 화면 지도 위 스테이지 깃발 위치 (720x405) — 챕터마다 다른 굽은 길 */
@@ -86,6 +87,8 @@ export function WorldScene() {
   const endlessBest = useGameStore((s) => s.endlessBest);
   const [modeDlg, setModeDlg] = useState<"WEEKLY" | "ENDLESS" | null>(null);
   const [infoOpen, setInfoOpen] = useState(false);
+  // v3 대규모 패치: Ⅳ 갈래 환불 안내 (한 번만 — 메모리에만 있고 저장되지 않는다)
+  const branchRefund = useGameStore((s) => (s as { branchRefund?: number }).branchRefund ?? 0);
 
   const progress = highestClearedNormal({ stageRecords });
   const heroicProgress = highestClearedHeroic({ stageRecords });
@@ -117,7 +120,6 @@ export function WorldScene() {
   const challenge = CHALLENGES[S];
   const challengeDone = challengesDone.includes(stageKey(difficulty, S));
   const gimmick = GIMMICK_TEXT[stage.chapter];
-  const advice = useMemo(() => stageAdvice(stage.waves.flatMap((w) => w.groups.flatMap((g) => [g.enemy, ...(g.party ?? [])]))), [stage]);
   const wk = weekKey();
   const weekly = weeklyFor(wk, progress);
   const endlessOpen = progress >= ENDLESS_UNLOCK_S;
@@ -297,6 +299,7 @@ export function WorldScene() {
                   <span className="text-[11.5px] font-bold text-stone-300">최고 기록</span>
                   {record?.cleared ? <Stars count={record.stars} size={13} /> : <span className="text-[12px] text-stone-500">—</span>}
                 </div>
+                <RecommendPanel stage={stage} />
               </div>
               <div className="flex min-w-0 flex-1 flex-col">
                 {stage.newEnemies.length ? (
@@ -310,7 +313,8 @@ export function WorldScene() {
                     <span className="truncate text-[11.5px] font-bold text-amber-50/90">{stage.newEnemies.map((e) => ENEMIES[e].name).join(" · ")}</span>
                   </div>
                 ) : null}
-                <div className="game-scroll scroll-fade max-h-[112px] min-h-0 flex-1 space-y-1 pb-1 text-[12px] leading-snug font-semibold">
+                <ThreatPanel stage={stage} />
+                <div className="game-scroll scroll-fade max-h-[64px] min-h-0 flex-1 space-y-1 pb-1 text-[12px] leading-snug font-semibold">
                   <p className="text-stone-300">
                     ★ 클리어 · ★★ 생명 {STAR_LIVES[difficulty][0]}+ · ★★★ {STAR_LIVES[difficulty][1]}+
                   </p>
@@ -324,7 +328,6 @@ export function WorldScene() {
                       ⚑ {gimmick.name} · {gimmick.desc}
                     </p>
                   ) : null}
-                  {advice.length ? <p className="text-emerald-200/90">추천 · {advice.join(" · ")}</p> : null}
                 </div>
                 <div className="mt-1 flex items-center gap-1.5 rounded-md bg-black/45 px-2 py-1">
                   <GameIcon name="coin" size={18} />
@@ -349,6 +352,22 @@ export function WorldScene() {
             </div>
           </div>
         </div>
+      ) : null}
+
+      {branchRefund > 0 ? (
+        <Dialog onClose={() => useGameStore.setState({ branchRefund: 0 } as never)} className="max-w-[380px]">
+          <p className="text-[15px] font-extrabold text-bone">속성 상성 업데이트</p>
+          <p className="mt-1 text-[12.5px] leading-snug text-ash">
+            카드마다 속성이 생기고, 스테이지마다 주력 적이 달라졌어요. Ⅳ 갈래가 속성을 바꾸게 되어 산 갈래를 초기화하고 골드를 돌려드렸어요.
+          </p>
+          <p className="ec-num mt-2 flex items-center gap-1 text-[16px] text-amber-200">
+            <GameIcon name="coin" size={20} /> +{fmt(branchRefund)} G
+          </p>
+          <p className="mt-1 text-[12px] text-emerald-200">출격 카드에서 위협 · 추천 카드를 보고 덱을 바꿔 보세요.</p>
+          <GameButton className="mt-2 h-10 w-full" onClick={() => useGameStore.setState({ branchRefund: 0 } as never)}>
+            확인
+          </GameButton>
+        </Dialog>
       ) : null}
 
       {modeDlg === "WEEKLY" ? (
@@ -407,19 +426,6 @@ export function WorldScene() {
 }
 
 /** 스테이지에 나오는 적을 보고 덱 추천 한 줄 */
-function stageAdvice(ids: EnemyId[]): string[] {
-  const set = new Set(ids);
-  const out: string[] = [];
-  const has = (f: (e: (typeof ENEMIES)[EnemyId]) => boolean) => [...set].some((id) => f(ENEMIES[id]));
-  if (has((e) => e.flying)) out.push("대공 카드");
-  if (has((e) => e.armor >= 0.3)) out.push("마법 피해 (갑옷 적)");
-  if (has((e) => e.magicResist >= 0.3)) out.push("물리 피해 (마법사)");
-  if (has((e) => !!e.heal)) out.push("사제 먼저");
-  if (has((e) => !!e.thief)) out.push("보조 코어 앞 저지형");
-  if (has((e) => !!e.sapper)) out.push("포탑 앞 저지형");
-  return out.slice(0, 4);
-}
-
 function Info({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="rounded-md bg-black/45 py-0.5">

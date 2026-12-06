@@ -49,7 +49,21 @@ import {
 
 export const SAVE_STORAGE_KEY = "dungeon_maker_v4_save";
 /** v2: 특성 트리가 골드 → 별로 바뀜 (v1 특성은 초기화하고 쓴 골드 환불) */
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
+
+/** v2 → v3: Ⅳ 갈래 효과가 속성 상성으로 바뀌어, 산 갈래 골드를 돌려주고 초기화 */
+export function legacyBranchGold(branches: unknown): number {
+  if (!branches || typeof branches !== "object") return 0;
+  let sum = 0;
+  for (const [k, list] of Object.entries(branches as Record<string, unknown>)) {
+    if (!Array.isArray(list)) continue;
+    const [kind, id] = k.split(":");
+    const cost = kind === "MONSTER" ? MONSTERS[id as MonsterId]?.branchCost : kind === "TRAP" ? TRAPS[id as TrapId]?.branchCost : undefined;
+    if (!cost) continue;
+    sum += cost * new Set(list.filter((b) => b === "A" || b === "B")).size;
+  }
+  return sum;
+}
 export const SCENE_FADE_MS = SCENE_FADE_SEC * 1000;
 
 export const SCENE_TRANSITIONS: Record<Scene, readonly Scene[]> = {
@@ -281,6 +295,14 @@ export function isStageUnlocked(save: ProgressView, difficulty: Difficulty, S: n
   if (difficulty === "HEROIC" && save.stageRecords[stageKey("HEROIC", S)]?.cleared) return true;
   if (difficulty === "HEROIC") return S === 1 ? !!save.stageRecords[stageKey("NORMAL", 1)]?.cleared : !!save.stageRecords[stageKey("HEROIC", S - 1)]?.cleared;
   return S === 1 || !!save.stageRecords[stageKey("NORMAL", S - 1)]?.cleared;
+}
+
+/** 그 난이도에서 아직 못 깬 첫 스테이지 (다 깼으면 마지막) — 군단의 출격 버튼용 */
+export function frontierStage(save: ProgressView, difficulty: Difficulty): number {
+  for (let S = 1; S <= STAGE_COUNT; S++) {
+    if (!save.stageRecords[stageKey(difficulty, S)]?.cleared && isStageUnlocked(save, difficulty, S)) return S;
+  }
+  return STAGE_COUNT;
 }
 
 /** 골드 해금 상점에 열렸는가 (이미 산 것 포함) */
@@ -758,6 +780,13 @@ export const useGameStore = create<GameState>()(
           const refund = legacyTalentGold(p.talents);
           p.gold = (typeof p.gold === "number" && Number.isFinite(p.gold) ? p.gold : 0) + refund;
           p.talents = {};
+        }
+        // v2 → v3: Ⅳ 갈래 골드 환불 후 초기화 (갈래가 속성을 바꾸게 됨)
+        if (version < 3 && p.branches && typeof p.branches === "object") {
+          const refund = legacyBranchGold(p.branches);
+          p.gold = (typeof p.gold === "number" && Number.isFinite(p.gold) ? p.gold : 0) + refund;
+          p.branches = {};
+          if (refund > 0) (p as { branchRefund?: number }).branchRefund = refund;
         }
         return p as GameState;
       },
