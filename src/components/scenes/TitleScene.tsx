@@ -56,15 +56,15 @@ function IosInstallGuide() {
     <div className="absolute inset-0 z-20 bg-black/55" onClick={close}>
       <div className="absolute top-1 right-[150px] flex flex-col items-center text-amber-300">
         <ArrowUp className="size-7 animate-bounce" strokeWidth={3} />
-        <span className="text-[10px] font-bold">Safari 공유 버튼</span>
+        <span className="text-[11.5px] font-bold">Safari 공유 버튼</span>
       </div>
       <div
         className="absolute top-1/2 left-1/2 w-[400px] -translate-x-1/2 -translate-y-1/2 rounded-xl border border-amber-700/60 bg-gradient-to-b from-stone-900 to-black p-4 text-bone shadow-[0_0_40px_rgb(0_0_0/0.8)]"
         onClick={(e) => e.stopPropagation()}
       >
         <p className="text-center text-[15px] font-black text-amber-200">앱처럼 전체 화면으로 즐기기</p>
-        <p className="mt-0.5 text-center text-[10.5px] text-ash">주소창 없이 홈 화면 아이콘으로 바로 실행돼요</p>
-        <ol className="mt-3 flex gap-2 text-[11px] leading-snug">
+        <p className="mt-0.5 text-center text-[12px] text-ash">주소창 없이 홈 화면 아이콘으로 바로 실행돼요</p>
+        <ol className="mt-3 flex gap-2 text-[12px] leading-snug">
           <li className="flex flex-1 flex-col items-center gap-1.5 rounded-lg bg-black/40 p-2 text-center">
             <span className="flex size-9 items-center justify-center rounded-lg bg-stone-800 text-sky-400">
               <Share className="size-5" />
@@ -72,7 +72,7 @@ function IosInstallGuide() {
             <span>
               <b className="text-amber-200">1.</b> Safari <b>공유</b> 버튼
               <br />
-              <span className="text-[10px] text-ash">(안 보이면 ⋯ 메뉴 → 공유)</span>
+              <span className="text-[11.5px] text-ash">(안 보이면 ⋯ 메뉴 → 공유)</span>
             </span>
           </li>
           <li className="flex flex-1 flex-col items-center gap-1.5 rounded-lg bg-black/40 p-2 text-center">
@@ -82,7 +82,7 @@ function IosInstallGuide() {
             <span>
               <b className="text-amber-200">2.</b> <b>홈 화면에 추가</b>
               <br />
-              <span className="text-[10px] text-ash">(목록을 아래로 내려서)</span>
+              <span className="text-[11.5px] text-ash">(목록을 아래로 내려서)</span>
             </span>
           </li>
           <li className="flex flex-1 flex-col items-center gap-1.5 rounded-lg bg-black/40 p-2 text-center">
@@ -175,12 +175,12 @@ export function TitleScene() {
       {fame > 0 ? (
         <div className="absolute bottom-2 left-2 flex items-center gap-1 rounded-full border-2 border-[#120b06] bg-gradient-to-b from-[#4a3a2a] to-[#1f1812] py-0.5 pr-2.5 pl-1">
           <GameIcon name="trophy" size={18} />
-          <span className="ec-text text-[11px]">
+          <span className="ec-text text-[12px]">
             {fameTitle(fame).title} · 명성 {fame}
           </span>
         </div>
       ) : null}
-      <p className="ec-text absolute bottom-2 left-1/2 -translate-x-1/2 text-[10px] whitespace-nowrap text-stone-200/80">
+      <p className="ec-text absolute bottom-2 left-1/2 -translate-x-1/2 text-[11.5px] whitespace-nowrap text-stone-200/80">
         {hasSave ? "저장된 던전이 있습니다" : "던전을 지키는 군주가 되어 보세요"} · v4.0
       </p>
 

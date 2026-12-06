@@ -28,7 +28,7 @@ export function MissionsModal() {
 
   return (
     <ModalFrame title="일일 임무" icon={<GameIcon name="scroll" size={24} />} onClose={closeOverlay} className="max-w-[500px]">
-      <div className="flex items-center justify-center gap-1.5 pt-2.5 text-[11px] text-stone-300">
+      <div className="flex items-center justify-center gap-1.5 pt-2.5 text-[12px] text-stone-300">
         매일 새 임무 3개 · 임무마다 <GameIcon name="coin" size={14} />
         <span className="ec-num text-amber-200">{gold.toLocaleString()}</span>
       </div>
@@ -50,7 +50,7 @@ export function MissionsModal() {
                 </p>
                 <div className="mt-1 flex items-center gap-2">
                   <GoldBar value={have / def.goal} className="flex-1" />
-                  <span className="ec-num w-10 text-right text-[11px] text-amber-100">
+                  <span className="ec-num w-10 text-right text-[12px] text-amber-100">
                     {have}/{def.goal}
                   </span>
                 </div>

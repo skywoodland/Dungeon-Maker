@@ -136,7 +136,7 @@ export function RingButton({
       >
         {children}
       </button>
-      {label ? <div className="pointer-events-none -mt-1 rounded-sm border border-black bg-gradient-to-b from-[#3a4246] to-[#15191b] px-1 font-mono text-[9.5px] leading-tight font-bold whitespace-nowrap text-amber-100 shadow-[0_1px_2px_black]">{label}</div> : null}
+      {label ? <div className="pointer-events-none -mt-1 rounded-sm border border-black bg-gradient-to-b from-[#3a4246] to-[#15191b] px-1 font-mono text-[11px] leading-tight font-bold whitespace-nowrap text-amber-100 shadow-[0_1px_2px_black]">{label}</div> : null}
     </div>
   );
 }
@@ -173,32 +173,32 @@ export function WavePreview({
     <div className="panel-stone absolute z-20 w-[210px] animate-pop-in rounded-lg border border-amber-500/50 p-2" style={{ left, top }} onPointerDown={(e) => e.stopPropagation()}>
       <p className="flex items-center gap-1 text-[12px] font-extrabold text-amber-100">
         <Skull className="size-3.5" /> 웨이브 {index + 1}
-        {wave.tag === "BOSS" ? <span className="rounded bg-red-800 px-1 text-[9px] text-red-100">보스</span> : wave.tag === "FINAL" ? <span className="rounded bg-amber-800 px-1 text-[9px]">최종</span> : wave.tag === "CRISIS" ? <span className="rounded bg-orange-900 px-1 text-[9px]">고비</span> : null}
+        {wave.tag === "BOSS" ? <span className="rounded bg-red-800 px-1 text-[10.5px] text-red-100">보스</span> : wave.tag === "FINAL" ? <span className="rounded bg-amber-800 px-1 text-[10.5px]">최종</span> : wave.tag === "CRISIS" ? <span className="rounded bg-orange-900 px-1 text-[10.5px]">고비</span> : null}
       </p>
       <div className="mt-1 flex flex-wrap gap-1">
         {list.map((e) => (
           <div key={e.enemy} className={cx("relative flex items-center gap-0.5 rounded py-0.5 pr-1.5 pl-0.5", fresh.includes(e.enemy) ? "bg-amber-900/60 ring-1 ring-amber-400/70" : "bg-black/50")}>
             <SpriteToken id={ENEMIES[e.enemy].sprite} size={22} animate={false} />
-            <span className="text-[10px] font-bold text-bone">
+            <span className="text-[11.5px] font-bold text-bone">
               {ENEMIES[e.enemy].name} <span className="font-mono text-amber-200">x{e.count}</span>
               {enemyTags(e.enemy as keyof typeof ENEMIES)
                 .slice(0, 2)
                 .map((t) => (
-                  <span key={t.icon} className="ml-0.5 text-[9px] text-sky-200" title={t.text}>
+                  <span key={t.icon} className="ml-0.5 text-[10.5px] text-sky-200" title={t.text}>
                     {t.icon}
                   </span>
                 ))}
             </span>
-            {fresh.includes(e.enemy) ? <span className="absolute -top-1.5 -right-1 rounded bg-amber-400 px-0.5 text-[7px] font-black text-black">NEW</span> : null}
+            {fresh.includes(e.enemy) ? <span className="absolute -top-1.5 -right-1 rounded bg-amber-400 px-0.5 text-[8.5px] font-black text-black">NEW</span> : null}
           </div>
         ))}
       </div>
       {locked ? (
-        <p className="mt-1.5 flex items-center gap-1 text-[10px] font-bold text-stone-400">
+        <p className="mt-1.5 flex items-center gap-1 text-[11.5px] font-bold text-stone-400">
           <Lock className="size-3" /> 조기 호출은 {FEATURE_TEXT.EARLY_CALL}
         </p>
       ) : (
-        <GameButton variant="primary" className="mt-1.5 h-8 w-full text-[11px]" disabled={!canCall} onClick={onCall}>
+        <GameButton variant="primary" className="mt-1.5 h-8 w-full text-[12px]" disabled={!canCall} onClick={onCall}>
           {canCall ? (
             <>
               <Swords className="size-3.5" /> {index === 0 ? "지금 시작" : "조기 호출"} {bonus > 0 ? `· ◆+${bonus} · 골드 +3%` : ""}
@@ -208,7 +208,7 @@ export function WavePreview({
           )}
         </GameButton>
       )}
-      <p className="mt-1 text-center text-[9px] text-ash">✈ 비행 · ✚ 회복 · ★ 영웅 · ☠ 보스 · 적을 누르면 약점 — 해골을 한 번 더 눌러도 호출</p>
+      <p className="mt-1 text-center text-[10.5px] text-ash">✈비행 ✚회복 ★영웅 ☠보스 · 적을 누르면 약점</p>
     </div>
   );
 }
@@ -310,16 +310,16 @@ export function LordPanel({
         {deadFor !== null ? (
           <span className="absolute inset-0 flex flex-col items-center justify-center font-mono text-[15px] font-black text-white [text-shadow:0_1px_3px_black]">
             {Math.ceil(deadFor)}
-            <span className="text-[8px] font-bold text-stone-300">부활</span>
+            <span className="text-[9.5px] font-bold text-stone-300">부활</span>
           </span>
         ) : null}
         {moveLocked ? (
-          <span className="absolute -top-1 -right-1 flex items-center gap-0.5 rounded bg-black/90 px-1 text-[8px] font-bold text-stone-300">
+          <span className="absolute -top-1 -right-1 flex items-center gap-0.5 rounded bg-black/90 px-1 text-[9.5px] font-bold text-stone-300">
             <Lock className="size-2.5" /> {FEATURE_TEXT.LORD_MOVE}
           </span>
         ) : null}
-        <span className="ec-text absolute -bottom-1.5 left-1/2 -translate-x-1/2 text-[10.5px] whitespace-nowrap">{def.name}</span>
-        <span className={cx("absolute -top-0.5 -left-0.5 z-10 flex size-[20px] items-center justify-center rounded-full border-2 border-black text-[10px] font-black shadow-[0_1px_2px_black]", tier === 4 ? "bg-gradient-to-b from-fuchsia-300 to-fuchsia-800 text-white" : "bg-gradient-to-b from-[#fff3b0] to-[#c8800c] text-[#3a1a02]")}>
+        <span className="ec-text absolute -bottom-1.5 left-1/2 -translate-x-1/2 text-[12px] whitespace-nowrap">{def.name}</span>
+        <span className={cx("absolute -top-0.5 -left-0.5 z-10 flex size-[20px] items-center justify-center rounded-full border-2 border-black text-[11.5px] font-black shadow-[0_1px_2px_black]", tier === 4 ? "bg-gradient-to-b from-fuchsia-300 to-fuchsia-800 text-white" : "bg-gradient-to-b from-[#fff3b0] to-[#c8800c] text-[#3a1a02]")}>
           {TIER_NAME[tier]}
         </span>
       </button>
@@ -334,20 +334,20 @@ export function LordPanel({
         )}
       >
         {upgradeCost === null ? (
-          <span className="text-[9px] font-black text-fuchsia-100">MAX</span>
+          <span className="text-[10.5px] font-black text-fuchsia-100">MAX</span>
         ) : skillLocked ? (
           <>
             <Lock className="size-3.5 text-stone-400" />
-            <span className="mt-0.5 text-[8px] font-bold text-stone-400">강화</span>
+            <span className="mt-0.5 text-[9.5px] font-bold text-stone-400">강화</span>
           </>
         ) : (
           <>
-            <span className="flex items-center text-[10px]">
+            <span className="flex items-center text-[11.5px]">
               <ChevronsUp className="size-3" strokeWidth={3} />
               강화
             </span>
-            <span className="text-[10px]">→{TIER_NAME[(tier + 1) as Tier]}</span>
-            <span className="mt-0.5 rounded-sm bg-black/50 px-0.5 font-mono text-[9px] font-bold text-violet-100">◆{upgradeCost}</span>
+            <span className="text-[11.5px]">→{TIER_NAME[(tier + 1) as Tier]}</span>
+            <span className="mt-0.5 rounded-sm bg-black/50 px-0.5 font-mono text-[10.5px] font-bold text-violet-100">◆{upgradeCost}</span>
           </>
         )}
       </button>
@@ -416,7 +416,7 @@ function SkillButton({
           {!ready && !locked ? <span className="ec-text absolute inset-0 flex items-center justify-center text-[15px]">{Math.ceil(cd)}</span> : null}
         </div>
       </button>
-      <span className="ec-text -mt-0.5 max-w-[60px] truncate text-[9.5px]">{skill.name}</span>
+      <span className="ec-text -mt-0.5 max-w-[60px] truncate text-[11px]">{skill.name}</span>
     </div>
   );
 }
@@ -429,8 +429,8 @@ export function InfoBar({ title, sub, desc }: { title: ReactNode; sub?: ReactNod
   return (
     <div className="glass-panel pointer-events-none absolute bottom-2 left-1/2 z-10 w-[260px] -translate-x-1/2 px-2.5 py-1.5 text-center">
       <p className="ec-gold text-[14px]">{title}</p>
-      {sub ? <p className="font-mono text-[10px] text-bone/80">{sub}</p> : null}
-      {desc ? <p className="text-[10px] leading-snug text-ash">{desc}</p> : null}
+      {sub ? <p className="font-mono text-[11.5px] text-bone/80">{sub}</p> : null}
+      {desc ? <p className="text-[11.5px] leading-snug text-ash">{desc}</p> : null}
     </div>
   );
 }
@@ -561,12 +561,12 @@ export function ResultPanel({
       <div className={cx("panel-stone relative z-10 flex min-h-0 w-[640px] shrink animate-pop-in flex-col overflow-hidden rounded-xl")} style={{ boxShadow: win ? "0 0 30px rgb(251 191 36 / 0.35)" : "0 0 30px rgb(185 28 28 / 0.4)" }}>
         <div className="game-scroll min-h-0 flex-1 px-3 pt-5 pb-1.5">
           <div className="text-center">
-            <p className="text-[10.5px] font-bold text-stone-300">
+            <p className="text-[12px] font-bold text-stone-300">
               {stage.difficulty === "HEROIC" ? "영웅 " : ""}
               {stageLabelS(stage.index)} {stage.name}
               {win ? null : ` · 웨이브 ${outcome.wavesCleared}/${stage.waves.length} 처리`}
             </p>
-            {report ? <p className="text-[11px] leading-snug text-bone/70 italic">{report}</p> : null}
+            {report ? <p className="text-[12px] leading-snug text-bone/70 italic">{report}</p> : null}
           </div>
 
           <div className={cx("mt-2 grid gap-2", hasDetails ? "grid-cols-2" : "mx-auto max-w-[320px] grid-cols-1")}>
@@ -590,7 +590,7 @@ export function ResultPanel({
                   </span>
                 </div>
                 {reward.newStars > 0 ? (
-                  <p className="mt-1 flex items-center justify-center gap-1 rounded bg-amber-950/60 py-0.5 text-[10.5px] font-bold text-amber-200">
+                  <p className="mt-1 flex items-center justify-center gap-1 rounded bg-amber-950/60 py-0.5 text-[12px] font-bold text-amber-200">
                     <Star className="size-3 fill-amber-300 text-amber-300" /> 새 별 {reward.newStars}개 — 특성 트리에 쓸 수 있어요
                   </p>
                 ) : null}
@@ -602,26 +602,26 @@ export function ResultPanel({
                 {result.unlocks.length ? (
                   <div className="rounded-lg border border-emerald-700/60 bg-emerald-950/40 px-2 py-1">
                     {result.unlocks.map((u) => (
-                      <p key={u} className="text-[10.5px] leading-snug font-bold text-emerald-200">
+                      <p key={u} className="text-[12px] leading-snug font-bold text-emerald-200">
                         ✦ {u}
                       </p>
                     ))}
                   </div>
                 ) : null}
                 {result.challenge ? (
-                  <p className={cx("text-[10.5px] leading-snug font-bold", result.challenge.met || result.challenge.already ? "text-emerald-300" : "text-ash")}>
+                  <p className={cx("text-[12px] leading-snug font-bold", result.challenge.met || result.challenge.already ? "text-emerald-300" : "text-ash")}>
                     {result.challenge.met || result.challenge.already ? "✔" : "○"} 도전 과제 · {result.challenge.text}
                     {result.challenge.already ? " (달성함)" : result.challenge.met ? ` (+${fmt(result.challenge.gold)} G)` : ` — 달성 시 ${fmt(result.challenge.gold)} G`}
                   </p>
                 ) : null}
                 {result.endless ? (
-                  <p className="text-[11px] font-bold text-violet-200">
+                  <p className="text-[12px] font-bold text-violet-200">
                     끝없는 심연 {result.endless.waves}웨이브 버팀 · 최고 {result.endless.best}
                     {result.endless.newBest ? " — 새 기록!" : ""}
                   </p>
                 ) : null}
                 {damage && damage.length ? (
-                  <div className="rounded-lg bg-black/35 px-2 py-1.5 text-[10px]">
+                  <div className="rounded-lg bg-black/35 px-2 py-1.5 text-[11.5px]">
                     <p className="mb-1 flex items-center justify-between font-bold text-ash">
                       <span>피해 기여</span>
                       {bestCombo && bestCombo >= 3 ? <span className="text-amber-200">최고 {bestCombo} 연속 처치</span> : null}
@@ -644,11 +644,11 @@ export function ResultPanel({
                   </div>
                 ) : null}
                 {starRule ? (
-                  <p className="text-[9.5px] leading-snug text-ash">
-                    별 조건 · 클리어 ★1 · 생명 {starRule[0]} 이상 ★2 · 생명 {starRule[1]} 이상 ★3
+                  <p className="text-[11px] leading-snug text-ash">
+                    ★ 클리어 · ★★ 생명 {starRule[0]}+ · ★★★ 생명 {starRule[1]}+
                   </p>
                 ) : null}
-                {tipText ? <p className={cx("text-[10.5px] leading-snug", tip ? "text-sky-200" : "text-ash")}>TIP · {tipText}</p> : null}
+                {tipText ? <p className={cx("text-[12px] leading-snug", tip ? "text-sky-200" : "text-ash")}>TIP · {tipText}</p> : null}
               </div>
             ) : null}
           </div>
@@ -678,7 +678,7 @@ export function ResultPanel({
 function Stat({ icon, label, value }: { icon: ReactNode; label: string; value: string }) {
   return (
     <div className="rounded-md border border-black/70 bg-gradient-to-b from-[#1a2023] to-[#262e31] py-1 shadow-[inset_0_1px_2px_rgb(0_0_0/0.6)]">
-      <p className="flex items-center justify-center gap-0.5 text-[9.5px] font-bold text-stone-300">
+      <p className="flex items-center justify-center gap-0.5 text-[11px] font-bold text-stone-300">
         {icon}
         {label}
       </p>
@@ -689,7 +689,7 @@ function Stat({ icon, label, value }: { icon: ReactNode; label: string; value: s
 
 function Row({ label, value, icon }: { label: string; value: number; icon?: ReactNode }) {
   return (
-    <div className="flex items-center justify-between text-[11px]">
+    <div className="flex items-center justify-between text-[12px]">
       <span className="flex items-center gap-1 text-bone/80">
         {icon}
         {label}
@@ -724,7 +724,7 @@ export function DamageMeter({ damageBy, killsBy, takenBy, lordName, onClose }: {
             key={t.id}
             type="button"
             onClick={() => setTab(t.id)}
-            className={cx("rounded px-1.5 py-[2px] text-[9.5px] font-black", tab === t.id ? "bg-amber-400/90 text-black" : "text-ash")}
+            className={cx("rounded px-1.5 py-[2px] text-[11px] font-black", tab === t.id ? "bg-amber-400/90 text-black" : "text-ash")}
           >
             {t.label}
           </button>
@@ -738,7 +738,7 @@ export function DamageMeter({ damageBy, killsBy, takenBy, lordName, onClose }: {
           {rows.map((r, i) => (
             <div key={r.name} className="relative h-[15px] overflow-hidden rounded-[3px] bg-white/5">
               <div className={cx("absolute inset-y-0 left-0 bg-gradient-to-r transition-[width] duration-300", bar, i ? "opacity-75" : "")} style={{ width: `${Math.max(4, (r.value / top) * 100)}%` }} />
-              <span className="absolute inset-0 flex items-center justify-between px-1 text-[9.5px] leading-none font-bold text-bone [text-shadow:0_1px_2px_black]">
+              <span className="absolute inset-0 flex items-center justify-between px-1 text-[11px] leading-none font-bold text-bone [text-shadow:0_1px_2px_black]">
                 <span className="truncate">{r.name}</span>
                 <span className="ml-1 shrink-0 font-mono tabular-nums">
                   {fmt(r.value)} <span className="text-white/55">{r.pct}%</span>
@@ -746,10 +746,10 @@ export function DamageMeter({ damageBy, killsBy, takenBy, lordName, onClose }: {
               </span>
             </div>
           ))}
-          <p className="mt-0.5 text-right font-mono text-[9px] text-ash">합계 {fmt(Math.round(total))}</p>
+          <p className="mt-0.5 text-right font-mono text-[10.5px] text-ash">합계 {fmt(Math.round(total))}</p>
         </div>
       ) : (
-        <p className="text-[9.5px] text-ash">아직 기록이 없어요</p>
+        <p className="text-[11px] text-ash">아직 기록이 없어요</p>
       )}
     </div>
   );

@@ -9,10 +9,10 @@
 import { Check, ChevronLeft, ChevronRight, Coins, Lock, Minus, Plus } from "lucide-react";
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 
-import { DECK_MAX, LORDS, LORD_IDS, LORD_TIER_COST, LORD_TIER_STAT, MONSTERS, MONSTER_IDS, SKILLS, TRAPS, TRAP_IDS } from "@/data/balance";
+import { DECK_MAX, LORDS, LORD_IDS, MONSTERS, MONSTER_IDS, SKILLS, TRAPS, TRAP_IDS } from "@/data/balance";
 import { playSfx } from "@/engine/sound";
 import { DECK_SLOTS, isCardUnlocked, lordShopOpen, shopOpen, useGameStore } from "@/store/useGameStore";
-import { branchHint, cardBrief } from "@/data/describe";
+import { cardBrief } from "@/data/describe";
 import { LORD_BARKS, LORD_SKINS, skinFilter } from "@/data/story";
 import { cardKey, type Branch, type CardRef, type LordId } from "@/types/game";
 
@@ -239,7 +239,7 @@ function DeckPanel({ onPick, onSlot }: { onPick: (s: Sel) => void; onSlot: (slot
               selectDeckSlot(i);
               onSlot(i);
             }}
-            className={cx("ec-btn h-[19px] w-[46px] text-[10.5px]", i === deckSlot ? "ec-btn-gold" : "ec-btn-dark")}
+            className={cx("ec-btn h-[19px] w-[46px] text-[12px]", i === deckSlot ? "ec-btn-gold" : "ec-btn-dark")}
           >
             덱 {i + 1}
           </button>
@@ -250,7 +250,7 @@ function DeckPanel({ onPick, onSlot }: { onPick: (s: Sel) => void; onSlot: (slot
         <span className="ec-ring ec-ring-red flex size-[54px] items-center justify-center overflow-hidden">
           <SpriteToken id={deck.lord} size={50} animate={false} />
         </span>
-        <span className="ec-text absolute -bottom-0.5 rounded bg-red-800 px-1 text-[9px] leading-tight ring-1 ring-black">군주</span>
+        <span className="ec-text absolute -bottom-0.5 rounded bg-red-800 px-1 text-[10.5px] leading-tight ring-1 ring-black">군주</span>
       </button>
       <div className="h-12 w-0.5 shrink-0 bg-gradient-to-b from-transparent via-[#b08a44] to-transparent" />
       {/* 카드 8칸 */}
@@ -276,14 +276,14 @@ function DeckPanel({ onPick, onSlot }: { onPick: (s: Sel) => void; onSlot: (slot
                 <SpriteToken id={cardSprite(c)} size={46} animate={false} />
               </span>
               <span className="ec-badge absolute -top-1 -left-1">{i + 1}</span>
-              <span className="ec-text absolute -bottom-0.5 rounded-sm bg-violet-800 px-1 text-[9px] leading-tight ring-1 ring-black">◆{cost}</span>
+              <span className="ec-text absolute -bottom-0.5 rounded-sm bg-violet-800 px-1 text-[10.5px] leading-tight ring-1 ring-black">◆{cost}</span>
             </button>
           ) : (
             <div
               key={`e${i}`}
               data-deck-slot={i}
               className={cx(
-                "flex size-[50px] items-center justify-center rounded-full border-2 border-dashed text-[9.5px] font-bold",
+                "flex size-[50px] items-center justify-center rounded-full border-2 border-dashed text-[11px] font-bold",
                 drag && drag.over === n - 1 && i >= n ? "border-amber-400/70 text-amber-300/80" : "border-stone-600 bg-black/30 text-stone-500",
               )}
             >
@@ -292,10 +292,6 @@ function DeckPanel({ onPick, onSlot }: { onPick: (s: Sel) => void; onSlot: (slot
           );
         })}
       </div>
-      <p className="w-[52px] shrink-0 text-center text-[9px] leading-tight text-stone-400">끌어서
-        <br />
-        순서 변경
-      </p>
 
       {/* 끌고 있는 카드 */}
       {dragCard && drag ? (
@@ -338,7 +334,7 @@ function ListTile({ sel, active, onClick }: { sel: Sel; active: boolean; onClick
       <div className={cx(!owned && "brightness-[0.3] grayscale")}>
         <SpriteToken id={sprite} size={42} animate={false} />
       </div>
-      <span className="ec-text absolute inset-x-0 bottom-0.5 truncate px-0.5 text-center text-[9.5px] leading-none">{name}</span>
+      <span className="ec-text absolute inset-x-0 bottom-0.5 truncate px-0.5 text-center text-[11px] leading-none">{name}</span>
       {owned ? (
         inDeck ? (
           <span className="absolute top-0.5 right-0.5 flex size-4 items-center justify-center rounded-full border border-black bg-emerald-500 text-black">
@@ -346,7 +342,7 @@ function ListTile({ sel, active, onClick }: { sel: Sel; active: boolean; onClick
           </span>
         ) : null
       ) : open ? (
-        <span className="absolute top-0.5 right-0.5 flex items-center gap-0.5 rounded border border-black bg-gradient-to-b from-amber-300 to-amber-600 px-0.5 font-mono text-[8.5px] font-black text-black">{fmt(price)}</span>
+        <span className="absolute top-0.5 right-0.5 flex items-center gap-0.5 rounded border border-black bg-gradient-to-b from-amber-300 to-amber-600 px-0.5 font-mono text-[10px] font-black text-black">{fmt(price)}</span>
       ) : (
         <span className="absolute top-0.5 right-0.5">
           <GameIcon name="lock" size={14} />
@@ -385,7 +381,7 @@ function DetailScroll({ children }: { children: ReactNode }) {
               type="button"
               aria-label="아래 더 보기"
               onClick={() => ref.current?.scrollBy({ top: ref.current.clientHeight * 0.7, behavior: "smooth" })}
-              className="pointer-events-auto absolute bottom-0 animate-bounce rounded-full border border-black bg-amber-400 px-2 text-[10px] font-black leading-[16px] text-black shadow"
+              className="pointer-events-auto absolute bottom-0 animate-bounce rounded-full border border-black bg-amber-400 px-2 text-[11.5px] font-black leading-[16px] text-black shadow"
             >
               ▼ 아래 더 있어요
             </button>
@@ -406,17 +402,16 @@ function BranchBox({ card, branch, toast }: { card: CardRef; branch: Branch; toa
   return (
     <div className={cx("rounded-md border p-1.5", owned ? "border-violet-400/70 bg-violet-950/50" : "border-stone-700 bg-black/40")}>
       <div className="flex items-center gap-1">
-        <span className="rounded bg-violet-800 px-1 text-[9px] font-black text-violet-100">Ⅳ{branch}</span>
-        <p className="truncate text-[11px] font-extrabold text-bone">{b.name}</p>
+        <span className="rounded bg-violet-800 px-1 text-[10.5px] font-black text-violet-100">Ⅳ{branch}</span>
+        <p className="truncate text-[12px] font-extrabold text-bone">{b.name}</p>
       </div>
-      <p className="mt-0.5 text-[9.5px] leading-snug text-bone/70">{b.desc}</p>
-      <p className="text-[9px] font-bold text-emerald-300/80">이럴 때 · {branchHint(b.mods)}</p>
+      <p className="mt-0.5 text-[11px] leading-snug text-bone/70">{b.desc}</p>
       {owned ? (
-        <p className="mt-1 text-[9.5px] font-bold text-violet-200">해금됨 — 전투에서 Ⅲ → Ⅳ 진화 가능</p>
+        <p className="mt-1 text-[11px] font-bold text-violet-200">✓ 해금됨</p>
       ) : (
         <GameButton
           variant="mana"
-          className="mt-1 h-7 w-full text-[10.5px]"
+          className="mt-1 h-7 w-full text-[12px]"
           disabled={!unlocked || gold < def.branchCost}
           onClick={() => {
             const r = buyBranch(card, branch);
@@ -463,15 +458,15 @@ function CardDetail({ card, toast }: { card: CardRef; toast: (t: ReactNode) => v
         <div className="min-w-0">
           <p className="ec-gold text-[17px] leading-none">{def.name}</p>
           <div className="mt-1 flex flex-wrap gap-1">
-            <span className="rounded bg-stone-800 px-1 text-[9.5px] font-bold text-ash">{m ? ROLE_LABEL[m.role] : TRAP_KIND_LABEL[t!.kind]}</span>
-            <span className="rounded bg-stone-800 px-1 text-[9.5px] font-bold text-ash">{ZONE_LABEL[def.zone]}</span>
-            <span className="rounded bg-violet-950 px-1 text-[9.5px] font-bold text-violet-200">◆{def.cost} · 지휘 {def.command}</span>
+            <span className="rounded bg-stone-800 px-1 text-[11px] font-bold text-ash">{m ? ROLE_LABEL[m.role] : TRAP_KIND_LABEL[t!.kind]}</span>
+            <span className="rounded bg-stone-800 px-1 text-[11px] font-bold text-ash">{ZONE_LABEL[def.zone]}</span>
+            <span className="rounded bg-violet-950 px-1 text-[11px] font-bold text-violet-200">◆{def.cost} · 지휘 {def.command}</span>
           </div>
         </div>
       </div>
-      <p className="mt-1 text-[10.5px] leading-snug text-bone/75">{def.description}</p>
-      <p className="mt-0.5 text-[9.5px] leading-snug text-sky-200/80">
-        {[cardBrief(card).nature, ...cardBrief(card).tags].join(" · ")} — {cardBrief(card).strongVs}
+      <p className="mt-1 text-[12px] leading-snug text-bone/75">{def.description}</p>
+      <p className="mt-0.5 text-[11px] leading-snug text-sky-200/80">
+        {cardBrief(card).strongVs}
       </p>
       <div className="mt-1 grid grid-cols-2 gap-0.5">
         {m ? (
@@ -490,7 +485,7 @@ function CardDetail({ card, toast }: { card: CardRef; toast: (t: ReactNode) => v
           </>
         )}
       </div>
-      <p className="mt-1 text-[9.5px] font-bold text-ash">전투 중 마력 강화 Ⅰ→Ⅱ→Ⅲ (HP·ATK x1.5 · x2.2), Ⅲ에서 Ⅳ로 갈 때 해금한 갈래 중 하나를 골라요:</p>
+      <p className="mt-1 text-[11px] font-bold text-ash">Ⅳ 갈래 · 전투 중 Ⅲ→Ⅳ 때 하나 선택</p>
       <div className="mt-0.5 flex flex-col gap-1 pb-3">
         <BranchBox card={card} branch="A" toast={toast} />
         <BranchBox card={card} branch="B" toast={toast} />
@@ -546,35 +541,35 @@ function LordDetail({ id, toast }: { id: LordId; toast: (t: ReactNode) => void }
       <DetailScroll>
       <div>
         <div className="min-w-0">
-          <p className="text-[9.5px] font-bold text-amber-300">보스 몬스터 · 직접 조작</p>
+          <p className="text-[11px] font-bold text-amber-300">보스 몬스터 · 직접 조작</p>
           <p className="ec-gold text-[17px] leading-none">{l.name}</p>
-          <p className="text-[10px] text-ash">{l.short}</p>
+          <p className="text-[11.5px] text-ash">{l.short}</p>
         </div>
       </div>
-      <p className="mt-1 text-[10.5px] leading-snug text-bone/75">{l.description}</p>
+      <p className="mt-1 text-[12px] leading-snug text-bone/75">{l.description}</p>
       <div className="mt-1 grid grid-cols-2 gap-0.5">
-        <StatRow label="HP" value={`${l.hp}→${Math.round(l.hp * LORD_TIER_STAT[4])}`} />
-        <StatRow label="ATK" value={`${l.atk}→${Math.round(l.atk * LORD_TIER_STAT[4])}`} />
+        <StatRow label="HP" value={l.hp} />
+        <StatRow label="ATK" value={l.atk} />
         <StatRow label="이동" value={l.move} />
         <StatRow label={l.block ? "저지" : "사거리"} value={l.block || l.range} />
       </div>
       <div className="mt-1 flex flex-col gap-1 pb-3">
         {l.skills.map((s) => (
           <div key={s.id} className="rounded-md border border-sky-800/60 bg-sky-950/30 p-1.5">
-            <p className="text-[11px] font-extrabold text-sky-100">
-              {SKILLS[s.id].name} <span className="font-mono text-[9.5px] text-sky-300/70">대기 {s.cd}초</span>
+            <p className="text-[12px] font-extrabold text-sky-100">
+              {SKILLS[s.id].name} <span className="font-mono text-[11px] text-sky-300/70">대기 {s.cd}초</span>
             </p>
-            <p className="text-[9.5px] leading-snug text-sky-100/70">{SKILLS[s.id].desc}</p>
+            <p className="text-[11px] leading-snug text-sky-100/70">{SKILLS[s.id].desc}</p>
           </div>
         ))}
         {owned ? (
           <div className="rounded-md border border-stone-700 bg-black/35 p-1.5">
-            <p className="text-[9.5px] font-bold text-ash">외형 (색만 바뀌어요 · 능력치 없음)</p>
+            <p className="text-[11px] font-bold text-ash">외형 (색만 바뀜)</p>
             <div className="mt-1 flex flex-wrap gap-1">
               <button
                 type="button"
                 onClick={() => st.setSkin(id, undefined)}
-                className={cx("rounded border px-1.5 py-0.5 text-[10px] font-bold", !st.lordSkin[id] ? "border-amber-300 bg-amber-900/60 text-amber-100" : "border-stone-600 text-bone/80")}
+                className={cx("rounded border px-1.5 py-0.5 text-[11.5px] font-bold", !st.lordSkin[id] ? "border-amber-300 bg-amber-900/60 text-amber-100" : "border-stone-600 text-bone/80")}
               >
                 기본
               </button>
@@ -593,7 +588,7 @@ function LordDetail({ id, toast }: { id: LordId; toast: (t: ReactNode) => void }
                         toast(`${l.name} · ${k.name} 외형!`);
                       } else if (r.reason === "GOLD") toast("골드가 부족해요");
                     }}
-                    className={cx("flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-bold", on ? "border-amber-300 bg-amber-900/60 text-amber-100" : "border-stone-600 text-bone/80")}
+                    className={cx("flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11.5px] font-bold", on ? "border-amber-300 bg-amber-900/60 text-amber-100" : "border-stone-600 text-bone/80")}
                   >
                     <span className="size-2.5 rounded-full bg-amber-500" style={{ filter: k.filter }} />
                     {k.name}
@@ -604,7 +599,7 @@ function LordDetail({ id, toast }: { id: LordId; toast: (t: ReactNode) => void }
             </div>
           </div>
         ) : null}
-        <p className="text-[9.5px] leading-snug text-ash">전투 중 마력으로 Ⅰ→Ⅳ 강화 (Ⅱ·Ⅲ·Ⅳ 마력 {(Object.values(LORD_TIER_COST) as number[]).map((c) => Math.round((c * l.tierCostMul) / 5) * 5).join(" · ")}) · 쓰러지면 60초 뒤 부활 (단계 유지) · 싸우지 않으면 체력 회복</p>
+        <p className="text-[11px] leading-snug text-ash">쓰러지면 60초 뒤 부활 · 쉬면 체력 회복</p>
       </div>
       </DetailScroll>
       <div className="mt-1.5 shrink-0">

@@ -62,7 +62,7 @@ export function InAppBrowserGate() {
         >
           <Copy className="size-4" /> {copied ? `복사했어요 — ${browser} 주소창에 붙여 넣으세요` : "링크 복사"}
         </button>
-        <button type="button" onClick={() => setKind(null)} className="mt-1 text-[11.5px] text-stone-500 underline">
+        <button type="button" onClick={() => setKind(null)} className="mt-1 text-[12.5px] text-stone-500 underline">
           그냥 여기서 할게요
         </button>
       </div>

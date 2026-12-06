@@ -187,9 +187,9 @@ export function WorldScene() {
       <div className="absolute top-1.5 left-2 flex items-start gap-1.5">
         <SideIcon icon="castle" label="타이틀" onClick={() => changeScene("TITLE")} />
         <div className="relative mt-0.5 flex h-[46px] w-[40px] flex-col items-center justify-center rounded-b-[14px] border-2 border-[#2a0a04] bg-gradient-to-b from-[#e0452e] to-[#7a1208] shadow-[inset_0_1px_0_rgb(255_200_170/0.6),0_3px_6px_rgb(0_0_0/0.6)]">
-          <span className="ec-text text-[7.5px] leading-none text-amber-100">진행</span>
+          <span className="ec-text text-[8.5px] leading-none text-amber-100">진행</span>
           <span className="ec-text text-[17px] leading-none">{difficulty === "HEROIC" ? heroicProgress : progress}</span>
-          <span className="ec-text text-[7px] leading-none text-amber-100/90">/ 20</span>
+          <span className="ec-text text-[8.5px] leading-none text-amber-100/90">/ 20</span>
         </div>
       </div>
 
@@ -233,7 +233,7 @@ export function WorldScene() {
               disabled={d === "HEROIC" && !heroicOpen(1)}
               onPointerDown={() => tapFeedback()}
               onClick={() => setDifficulty(d)}
-              className={cx("ec-text h-[22px] px-2 text-[11px] leading-none", difficulty === d ? (d === "HEROIC" ? "bg-gradient-to-b from-[#ff6b4f] to-[#8e0f08]" : "bg-gradient-to-b from-[#ffd34d] to-[#b8650a]") : "bg-gradient-to-b from-[#4a3a2a] to-[#2c2219] text-stone-300", d === "HEROIC" && !heroicOpen(1) && "opacity-40")}
+              className={cx("ec-text h-[22px] px-2 text-[12px] leading-none", difficulty === d ? (d === "HEROIC" ? "bg-gradient-to-b from-[#ff6b4f] to-[#8e0f08]" : "bg-gradient-to-b from-[#ffd34d] to-[#b8650a]") : "bg-gradient-to-b from-[#4a3a2a] to-[#2c2219] text-stone-300", d === "HEROIC" && !heroicOpen(1) && "opacity-40")}
             >
               {d === "HEROIC" ? "영웅" : "일반"}
             </button>
@@ -269,7 +269,7 @@ export function WorldScene() {
       >
         <GameIcon name="swords" size={26} />
         <span className="flex flex-col items-start leading-none">
-          <span className="text-[10px] text-amber-100/90">{difficulty === "HEROIC" ? "영웅 " : ""}{stage.label}</span>
+          <span className="text-[11.5px] text-amber-100/90">{difficulty === "HEROIC" ? "영웅 " : ""}{stage.label}</span>
           출격
         </span>
       </button>
@@ -294,25 +294,25 @@ export function WorldScene() {
                   <Info label="생명" value={<span className="inline-flex items-center gap-0.5"><GameIcon name="heart" size={12} />{stage.lives}</span>} />
                 </div>
                 <div className="flex items-center justify-between rounded-md bg-black/45 px-2 py-1">
-                  <span className="text-[10px] font-bold text-stone-300">최고 기록</span>
-                  {record?.cleared ? <Stars count={record.stars} size={13} /> : <span className="text-[11px] text-stone-500">—</span>}
+                  <span className="text-[11.5px] font-bold text-stone-300">최고 기록</span>
+                  {record?.cleared ? <Stars count={record.stars} size={13} /> : <span className="text-[12px] text-stone-500">—</span>}
                 </div>
               </div>
               <div className="flex min-w-0 flex-1 flex-col">
                 {stage.newEnemies.length ? (
                   <div className="ec-plank mb-1.5 flex items-center gap-1 px-1.5 py-1">
-                    <span className="ec-text shrink-0 text-[11px] text-amber-200">새 적</span>
+                    <span className="ec-text shrink-0 text-[12px] text-amber-200">새 적</span>
                     <div className="flex gap-0.5">
                       {stage.newEnemies.slice(0, 4).map((e) => (
                         <SpriteToken key={e} id={ENEMIES[e].sprite} size={24} animate={false} />
                       ))}
                     </div>
-                    <span className="truncate text-[10px] font-bold text-amber-50/90">{stage.newEnemies.map((e) => ENEMIES[e].name).join(" · ")}</span>
+                    <span className="truncate text-[11.5px] font-bold text-amber-50/90">{stage.newEnemies.map((e) => ENEMIES[e].name).join(" · ")}</span>
                   </div>
                 ) : null}
-                <div className="game-scroll scroll-fade max-h-[112px] min-h-0 flex-1 space-y-1 pb-1 text-[10.5px] leading-snug font-semibold">
+                <div className="game-scroll scroll-fade max-h-[112px] min-h-0 flex-1 space-y-1 pb-1 text-[12px] leading-snug font-semibold">
                   <p className="text-stone-300">
-                    ★ 조건 · 클리어 ★1 · 생명 {STAR_LIVES[difficulty][0]}↑ ★2 · {STAR_LIVES[difficulty][1]}↑ ★3
+                    ★ 클리어 · ★★ 생명 {STAR_LIVES[difficulty][0]}+ · ★★★ {STAR_LIVES[difficulty][1]}+
                   </p>
                   {challenge ? (
                     <p className={challengeDone ? "text-emerald-300" : "text-amber-100"}>
@@ -328,7 +328,7 @@ export function WorldScene() {
                 </div>
                 <div className="mt-1 flex items-center gap-1.5 rounded-md bg-black/45 px-2 py-1">
                   <GameIcon name="coin" size={18} />
-                  <span className="text-[10px] font-bold text-stone-300">{firstClear ? "최초 클리어" : "반복 클리어"}</span>
+                  <span className="text-[11.5px] font-bold text-stone-300">{firstClear ? "최초 클리어" : "반복 클리어"}</span>
                   <span className="ec-num ml-auto text-[14px] text-amber-200">+{fmt(reward)} G</span>
                 </div>
                 <GameButton
@@ -361,7 +361,7 @@ export function WorldScene() {
             <p className="text-[14px] font-extrabold text-amber-200">{MUTATORS[weekly.mutator].name}</p>
             <p className="text-[12px] text-bone/85">{MUTATORS[weekly.mutator].desc}</p>
           </div>
-          <p className="mt-2 text-[11.5px] text-ash">
+          <p className="mt-2 text-[12.5px] text-ash">
             이번 주 첫 승리 보상 <span className="font-bold text-amber-200">{fmt(weeklyGold(weekly.S))} G</span>
             {weeklyDone === wk ? " · 이미 받았어요 (연습은 계속 가능)" : ""}. 별 · 클리어 기록에는 영향 없어요.
           </p>
@@ -383,10 +383,10 @@ export function WorldScene() {
           <p className="mt-1 text-[12px] leading-snug text-bone/85">
             웨이브가 끝없이 이어지고 매 웨이브 적 HP가 9%씩 늘어나요. 얼마나 버티는지가 기록이 돼요.
           </p>
-          <p className="mt-1.5 text-[11.5px] text-ash">
+          <p className="mt-1.5 text-[12.5px] text-ash">
             무대 · 일반 {getStage("NORMAL", endlessBase(progress)).label} {getStage("NORMAL", endlessBase(progress)).name} (깬 곳 중 가장 깊은 판) · 생명 10
           </p>
-          <p className="mt-1 text-[11.5px] text-ash">
+          <p className="mt-1 text-[12.5px] text-ash">
             보상 · 버틴 웨이브 × 20 G, 최고 기록을 넘긴 웨이브마다 +60 G
           </p>
           <p className="mt-1.5 text-[13px] font-extrabold text-violet-200">최고 기록 {endlessBest}웨이브</p>
@@ -423,7 +423,7 @@ function stageAdvice(ids: EnemyId[]): string[] {
 function Info({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="rounded-md bg-black/45 py-0.5">
-      <p className="text-[9px] font-bold text-stone-400">{label}</p>
+      <p className="text-[10.5px] font-bold text-stone-400">{label}</p>
       <p className="ec-num text-[13px] text-amber-50">{value}</p>
     </div>
   );

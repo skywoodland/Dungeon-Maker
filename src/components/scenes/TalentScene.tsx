@@ -70,7 +70,7 @@ export function TalentScene() {
             <span className="ec-pill flex items-center gap-1 px-2 py-0.5 text-[13px]">
               <GameIcon name="star" size={16} />
               <span className="ec-num text-amber-100">{avail}</span>
-              <span className="text-[10px] font-bold text-stone-400">
+              <span className="text-[11.5px] font-bold text-stone-400">
                 / 얻은 별 {earned} · 사용 {spent}
               </span>
             </span>
@@ -102,7 +102,6 @@ export function TalentScene() {
                   <p className="font-[family-name:var(--font-display)] text-[14px] leading-none" style={{ color: b.color, textShadow: "0 1px 0 #000, 0 0 2px #000" }}>
                     {b.name}
                   </p>
-                  <p className="truncate text-[8.5px] text-stone-400">{b.desc}</p>
                 </div>
               </div>
               <div className="relative flex flex-1 flex-col justify-between">
@@ -128,18 +127,18 @@ export function TalentScene() {
                         style={r > 0 ? { boxShadow: `0 0 8px ${b.color}, inset 0 0 0 2px ${b.color}` } : undefined}
                       >
                         <GameIcon name={open ? NODE_ICON[t.id] ?? BRANCH_ICON[b.id] : "lock"} size={22} />
-                        <span className="ec-text absolute -bottom-1 rounded-sm bg-black/85 px-0.5 font-mono text-[8.5px] leading-tight ring-1 ring-black">
+                        <span className="ec-text absolute -bottom-1 rounded-sm bg-black/85 px-0.5 font-mono text-[10px] leading-tight ring-1 ring-black">
                           {r}/{t.maxRank}
                         </span>
                       </span>
                       <span className="min-w-0 flex-1">
-                        <span className={cx("block truncate text-[10.5px] font-extrabold", open ? "text-bone" : "text-stone-500")}>{t.name}</span>
+                        <span className={cx("line-clamp-2 block text-[11px] leading-[1.15] font-extrabold break-keep", open ? "text-bone" : "text-stone-500")}>{t.name}</span>
                         <span className="mt-0.5 flex items-center gap-0.5">
                           {Array.from({ length: t.maxRank }, (_, k) => (
                             <span key={k} className="size-[7px] rotate-45 border border-black" style={{ background: k < r ? b.color : "#2a2a30" }} />
                           ))}
                           {max ? null : (
-                            <span className="ml-auto flex items-center font-mono text-[9px] font-bold text-amber-300">
+                            <span className="ml-auto flex items-center font-mono text-[10.5px] font-bold text-amber-300">
                               <GameIcon name="star" size={10} />
                               {talentCost(t)}
                             </span>
@@ -160,27 +159,27 @@ export function TalentScene() {
               <GameIcon name={NODE_ICON[focus] ?? BRANCH_ICON[f.branch]} size={30} />
             </span>
             <div className="min-w-0">
-              <p className="text-[10px] font-bold" style={{ color: TALENT_BRANCHES.find((b) => b.id === f.branch)!.color }}>
+              <p className="text-[11.5px] font-bold" style={{ color: TALENT_BRANCHES.find((b) => b.id === f.branch)!.color }}>
                 {TALENT_BRANCHES.find((b) => b.id === f.branch)!.name} 갈래
               </p>
               <p className="ec-gold text-[17px] leading-tight">{f.name}</p>
             </div>
           </div>
-          <p className="mt-1.5 text-[11.5px] leading-snug text-bone/85">랭크당 {f.desc}</p>
+          <p className="mt-1.5 text-[12.5px] leading-snug text-bone/85">랭크당 {f.desc}</p>
           {focus === "lord-skill1" || focus === "lord-skill2" ? (
-            <p className="mt-1 text-[10px] text-sky-200/80">현재 군주: {skillNames[focus === "lord-skill1" ? 0 : 1]}</p>
+            <p className="mt-1 text-[11.5px] text-sky-200/80">현재 군주: {skillNames[focus === "lord-skill1" ? 0 : 1]}</p>
           ) : null}
           <GoldBar className="mt-2 h-3.5" value={fr / f.maxRank} label={`랭크 ${fr} / ${f.maxRank}`} />
           <div className="mt-1.5 rounded-md bg-black/35 px-1.5 py-1">
-            <p className="text-[10.5px] text-emerald-200/90">현재 · {fr > 0 ? talentTotalText(f, fr) : "없음"}</p>
-            {fr < f.maxRank ? <p className="text-[10.5px] text-sky-200/85">다음 · {talentTotalText(f, fr + 1)}</p> : null}
+            <p className="text-[12px] text-emerald-200/90">현재 · {fr > 0 ? talentTotalText(f, fr) : "없음"}</p>
+            {fr < f.maxRank ? <p className="text-[12px] text-sky-200/85">다음 · {talentTotalText(f, fr + 1)}</p> : null}
           </div>
           {talentLockReason(talents, focus) ? (
-            <p className="mt-1 flex items-center gap-1 text-[10px] font-bold text-red-300">
+            <p className="mt-1 flex items-center gap-1 text-[11.5px] font-bold text-red-300">
               <Lock className="size-3" /> {talentLockReason(talents, focus)}
             </p>
           ) : null}
-          <details className="mt-1.5 text-[9.5px] text-ash">
+          <details className="mt-1.5 text-[11px] text-ash">
             <summary className="cursor-pointer font-bold text-amber-200/80">찍은 특성 전체 효과</summary>
             <div className="game-scroll mt-0.5 max-h-[70px] space-y-px">
               {TALENTS.filter((t) => (talents[t.id] ?? 0) > 0).map((t) => (

@@ -63,7 +63,7 @@ export function StoryCardModal({ card, isBoss, label, onDone }: { card: StoryCar
         >
           <Icon className="size-7" />
         </div>
-        <p className={cx("text-[11px] font-bold tracking-[0.3em]", red ? "text-red-400" : "text-amber-400")}>
+        <p className={cx("text-[12px] font-bold tracking-[0.3em]", red ? "text-red-400" : "text-amber-400")}>
           {KICKER[kind]}
           {kind === "ENDING" || kind === "JOIN" ? "" : ` · ${label}`}
         </p>
@@ -88,7 +88,7 @@ export function StoryCardModal({ card, isBoss, label, onDone }: { card: StoryCar
             >
               <SpriteToken id={BUTLER.sprite} size={30} animate={false} />
               <p className="text-[12.5px] leading-snug text-emerald-50">
-                <span className="mr-1 text-[10.5px] font-black text-emerald-300">{BUTLER.name}</span>
+                <span className="mr-1 text-[12px] font-black text-emerald-300">{BUTLER.name}</span>
                 {card.morg}
               </p>
             </div>
@@ -96,7 +96,7 @@ export function StoryCardModal({ card, isBoss, label, onDone }: { card: StoryCar
         </div>
       </div>
 
-      <p className="relative pb-8 text-center text-[11px] text-ash animate-pulse">
+      <p className="relative pb-8 text-center text-[12px] text-ash animate-pulse">
         {shown < total ? "탭하여 넘기기" : "탭하여 진행"}
       </p>
     </div>

@@ -80,11 +80,11 @@ function AppRow() {
         </GameButton>
       </div>
       {!standalone && !canInstall && (
-        <p className="mt-1.5 text-[10.5px] leading-snug text-stone-400">
+        <p className="mt-1.5 text-[12px] leading-snug text-stone-400">
           {ios ? "Safari 공유 버튼 → '홈 화면에 추가' 후 홈 화면 아이콘으로 실행하면 주소창 없이 전체 화면으로 즐길 수 있어요." : "브라우저 메뉴의 '앱 설치' 또는 '홈 화면에 추가'로 설치하면 주소창 없이 전체 화면으로 실행돼요."}
         </p>
       )}
-      {note && <p className="mt-1.5 break-all text-[10.5px] text-amber-200/80">{note}</p>}
+      {note && <p className="mt-1.5 break-all text-[12px] text-amber-200/80">{note}</p>}
     </div>
   );
 }
@@ -96,11 +96,11 @@ function GuidesRow() {
   return (
     <Row icon={<BookOpen className="size-4" />} label="튜토리얼">
       {seen > 0 ? (
-        <GameButton className="h-8 px-2.5 text-[11px]" onClick={resetGuides}>
+        <GameButton className="h-8 px-2.5 text-[12px]" onClick={resetGuides}>
           다시 보기
         </GameButton>
       ) : (
-        <span className="text-[11px] font-bold text-stone-400">처음 마주칠 때 표시</span>
+        <span className="text-[12px] font-bold text-stone-400">처음 마주칠 때 표시</span>
       )}
     </Row>
   );
@@ -159,7 +159,7 @@ export function SettingsModal() {
 
         <div className="rounded-lg border border-red-900/60 bg-red-950/30 p-3">
           <p className="text-[12px] font-bold text-red-200">세이브 초기화</p>
-          <p className="mt-0.5 text-[11px] leading-snug text-red-200/60">
+          <p className="mt-0.5 text-[12px] leading-snug text-red-200/60">
             모든 진행(스테이지, 골드, 해금, 특성)이 삭제되고 타이틀로 돌아갑니다.
           </p>
           {confirmReset ? (
@@ -178,8 +178,8 @@ export function SettingsModal() {
           )}
         </div>
         <div className="rounded-lg border border-stone-800 bg-black/30 px-2.5 py-1.5">
-          <p className="text-[10px] font-bold text-ash">배경음 (CC0 · OpenGameArt.org)</p>
-          <ul className="mt-0.5 space-y-px text-[10px] leading-snug text-stone-400">
+          <p className="text-[11.5px] font-bold text-ash">배경음 (CC0 · OpenGameArt.org)</p>
+          <ul className="mt-0.5 space-y-px text-[11.5px] leading-snug text-stone-400">
             {BGM_CREDITS.map((c) => (
               <li key={c.track}>
                 <span className="text-stone-300">{c.track}</span> — {c.title} / {c.author}
@@ -187,7 +187,7 @@ export function SettingsModal() {
             ))}
           </ul>
         </div>
-        <p className="pt-1 text-center font-mono text-[10px] text-ash/60">모험가 출입금지 · 자동 저장</p>
+        <p className="pt-1 text-center font-mono text-[11.5px] text-ash/60">모험가 출입금지 · 자동 저장</p>
       </div>
     </ModalFrame>
   );

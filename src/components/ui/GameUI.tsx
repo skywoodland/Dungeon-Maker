@@ -153,7 +153,7 @@ export function CurrencyPill({ kind, value, compact, onPlus }: { kind: "gold" | 
       <span className="-ml-2.5 flex shrink-0 items-center">
         <GameIcon name={gold ? "coin" : "crystal"} size={compact ? 22 : 26} />
       </span>
-      <span className={cx("ec-num min-w-[38px] pr-1 text-right text-amber-50 [text-shadow:0_1px_0_black]", compact ? "text-[11px]" : "text-[13px]")}>{fmt(value)}</span>
+      <span className={cx("ec-num min-w-[38px] pr-1 text-right text-amber-50 [text-shadow:0_1px_0_black]", compact ? "text-[12px]" : "text-[13px]")}>{fmt(value)}</span>
       {onPlus ? (
         <button type="button" aria-label="더 보기" onClick={onPlus} onPointerDown={tapFeedback} className="ec-plus touch-hit">
           +
@@ -256,7 +256,7 @@ export function RingButton({
       <span className={cx("ec-ring flex items-center justify-center", red && "ec-ring-red")} style={{ width: size, height: size }}>
         <GameIcon name={disabled ? "lock" : icon} size={size * 0.66} />
       </span>
-      {tag ? <span className="ec-text absolute top-0 left-1/2 -translate-x-1/2 rounded bg-gradient-to-b from-[#ffe08a] to-[#c9790f] px-1 text-[8.5px] leading-[13px]">{tag}</span> : null}
+      {tag ? <span className="ec-text absolute top-0 left-1/2 -translate-x-1/2 rounded bg-gradient-to-b from-[#ffe08a] to-[#c9790f] px-1 text-[10px] leading-[13px]">{tag}</span> : null}
       <span className={cx("ec-text relative mt-0.5 text-[12px] leading-none whitespace-nowrap", red && "text-[#ffd0b0]")}>{label}</span>
       {badge ? <span className="ec-badge top-[-2px] right-[4px]">{typeof badge === "number" ? badge : "!"}</span> : null}
     </button>
@@ -268,7 +268,7 @@ export function SideIcon({ icon, label, onClick, badge }: { icon: IconName; labe
   return (
     <button type="button" aria-label={label} onPointerDown={tapFeedback} onClick={onClick} className="touch-hit relative flex w-[52px] flex-col items-center active:scale-95">
       <GameIcon name={icon} size={34} />
-      <span className="ec-text mt-0.5 text-[10.5px] leading-none whitespace-nowrap">{label}</span>
+      <span className="ec-text mt-0.5 text-[12px] leading-none whitespace-nowrap">{label}</span>
       {badge ? <span className="ec-badge top-[-4px] right-[6px]">{typeof badge === "number" ? badge : "!"}</span> : null}
     </button>
   );
@@ -311,7 +311,7 @@ export function GoldBar({ value, className, label }: { value: number; className?
   return (
     <div className={cx("ec-bar", className)}>
       <i style={{ width: `${Math.max(0, Math.min(1, value)) * 100}%` }} />
-      {label !== undefined ? <span className="ec-text absolute inset-0 flex items-center justify-center text-[9.5px] leading-none">{label}</span> : null}
+      {label !== undefined ? <span className="ec-text absolute inset-0 flex items-center justify-center text-[11px] leading-none">{label}</span> : null}
     </div>
   );
 }
@@ -514,7 +514,7 @@ export function StatRow({ label, value, next, icon }: { label: string; value: Re
   return (
     <div className="flex items-center gap-1.5 rounded-md border border-black/70 bg-gradient-to-b from-[#1a2023] to-[#262e31] px-1.5 py-[3px] shadow-[inset_0_1px_2px_rgb(0_0_0/0.6),0_1px_0_rgb(255_255_255/0.06)]">
       {ic ? <GameIcon name={ic} size={16} /> : null}
-      <span className="text-[10.5px] font-bold text-stone-300">{label}</span>
+      <span className="text-[12px] font-bold text-stone-300">{label}</span>
       <span className="ec-num ml-auto text-[12px] text-amber-100">
         {value}
         {next !== undefined ? <span className="ml-1 text-emerald-300">→ {next}</span> : null}

@@ -1065,14 +1065,14 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
               const ok = s.mana >= cost && cmdUsed + def.command <= cmdCap;
               const label = (
                 <span className="flex flex-col items-center leading-[1.05]">
-                  <span className="font-sans text-[9px] text-bone">{def.name}</span>
+                  <span className="font-sans text-[10.5px] text-bone">{def.name}</span>
                   <span className={s.mana < cost ? "text-red-300" : undefined}>{s.mana < cost ? `◆${cost} · ${manaWait(cost)}초` : cmdUsed + def.command > cmdCap ? "지휘 가득" : `◆${cost}`}</span>
                 </span>
               );
               return (
                 <RingButton key={`${card.kind}${card.id}`} x={sl.x} y={sl.y} active={ring.selected === i} disabled={!ok} tone={card.kind === "MONSTER" ? "violet" : "orange"} onClick={() => onBuildPick(i)} label={label}>
                   <SpriteToken id={cardSprite(card)} size={36} animate={false} />
-                  {ring.selected === i ? <span className="absolute -top-1 -right-1 rounded-full bg-emerald-500 px-1 text-[8px] font-black text-black">✓</span> : null}
+                  {ring.selected === i ? <span className="absolute -top-1 -right-1 rounded-full bg-emerald-500 px-1 text-[9.5px] font-black text-black">✓</span> : null}
                 </RingButton>
               );
             })}
@@ -1271,7 +1271,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
           <button type="button" onClick={() => toast.show("마력: 소환 · 강화 · 군주 강화 · 재건에 써요. 초당 자동으로 차고, 적을 처치하면 더 얻어요")} className="ec-pill pointer-events-auto flex h-[20px] items-center gap-1 pr-2 pl-0.5">
             <GameIcon name="crystal" size={18} />
             <span className="ec-num text-[13px] text-violet-100">{Math.floor(s.mana)}</span>
-            <span className="font-mono text-[9px] font-bold text-violet-300/80">+{manaRegen(s).toFixed(1)}/s</span>
+            <span className="font-mono text-[10.5px] font-bold text-violet-300/80">+{manaRegen(s).toFixed(1)}/s</span>
           </button>
           <button
             type="button"
@@ -1279,7 +1279,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
             className={cx("ec-pill pointer-events-auto flex h-[20px] items-center gap-1 pr-2 pl-0.5", cmdUsed >= cmdCap && "ring-2 ring-amber-400")}
           >
             <GameIcon name="helmet" size={18} />
-            <span className="text-[9px] font-bold text-amber-200/80">지휘</span>
+            <span className="text-[10.5px] font-bold text-amber-200/80">지휘</span>
             <span className="ec-num text-[12px] text-amber-100">
               {cmdUsed}/{cmdCap}
             </span>
@@ -1296,7 +1296,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
               </span>
               <span className="relative -ml-2 h-[16px] w-[118px] overflow-hidden rounded-r-full border-2 border-black bg-[#1a0e08] shadow-[inset_0_2px_3px_rgb(0_0_0/0.8)]">
                 <i className="absolute inset-y-0 left-0 rounded-r-full bg-gradient-to-b from-[#c8ff7a] via-[#4cc02a] to-[#1e7a10] transition-[width] duration-300" style={{ width: `${(s.lives / Math.max(1, s.maxLives)) * 100}%` }} />
-                <span className="ec-text absolute inset-0 flex items-center justify-center gap-1 pl-2 text-[11px] leading-none">
+                <span className="ec-text absolute inset-0 flex items-center justify-center gap-1 pl-2 text-[12px] leading-none">
                   {s.lives}
                   <span className="flex">
                     {[0, 1, 2].map((i) => (
@@ -1309,20 +1309,20 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
             {/* 웨이브 메달 */}
             <div className="relative z-20 -mx-1.5 flex h-[40px] min-w-[66px] flex-col items-center justify-center rounded-[10px] border-2 border-black bg-[radial-gradient(circle_at_50%_30%,#fff3b0,#f2b230_55%,#9a5806)] px-1.5 shadow-[inset_0_-3px_0_rgb(0_0_0/0.25),0_2px_4px_rgb(0_0_0/0.6)]">
               <span className="font-[family-name:var(--font-display)] text-[15px] leading-none text-[#3a1a02]">{prep ? "준비" : `${s.waveIdx}/${s.stage.waves.length}`}</span>
-              <span className="mt-0.5 font-mono text-[9.5px] leading-none font-black text-[#5a2a04]">{next !== null ? `다음 ${Math.ceil(next)}s` : "마지막"}</span>
+              <span className="mt-0.5 font-mono text-[11px] leading-none font-black text-[#5a2a04]">{next !== null ? `다음 ${Math.ceil(next)}s` : "마지막"}</span>
             </div>
             {/* 웨이브 진행 (빨강) */}
             <div className="relative flex items-center">
               <span className="relative -mr-2 h-[16px] w-[118px] overflow-hidden rounded-l-full border-2 border-black bg-[#1a0e08] shadow-[inset_0_2px_3px_rgb(0_0_0/0.8)]">
                 <i className="absolute inset-y-0 right-0 rounded-l-full bg-gradient-to-b from-[#ff9a7a] via-[#d42a1a] to-[#7a0a06] transition-[width] duration-300" style={{ width: `${(1 - s.waveIdx / Math.max(1, s.stage.waves.length)) * 100}%` }} />
-                <span className="ec-text absolute inset-0 flex items-center justify-center pr-2 text-[10.5px] leading-none">{prep ? `모험가 ${stageHeadcount(stage)}` : `남은 적 ${remaining}`}</span>
+                <span className="ec-text absolute inset-0 flex items-center justify-center pr-2 text-[12px] leading-none">{prep ? `모험가 ${stageHeadcount(stage)}` : `남은 적 ${remaining}`}</span>
               </span>
               <span className="ec-ring ec-ring-thin ec-ring-red relative z-10 flex size-[34px] items-center justify-center">
                 <GameIcon name="skull" size={20} />
               </span>
             </div>
           </div>
-          <span className="ec-text -mt-0.5 text-[9.5px]">
+          <span className="ec-text -mt-0.5 text-[11px]">
             {stage.difficulty === "HEROIC" ? "영웅 " : ""}
             {stage.label} {stage.name}
           </span>
@@ -1358,7 +1358,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
           <span className="text-[12px] font-extrabold text-sky-100">
             {aimSlot !== null ? `${SKILLS[LORDS[s.lordId].skills[aimSlot].id].name} — 맵을 눌러 시전 (시간 느리게)` : rallyUid !== null ? "깃발을 꽂을 곳을 누르세요" : "군주가 갈 곳을 누르세요 · 두 번 누르면 군주 보기"}
           </span>
-          <button type="button" onClick={closeAll} className="rounded border border-stone-500 bg-stone-800 px-2 py-0.5 text-[11px] font-bold text-bone">
+          <button type="button" onClick={closeAll} className="rounded border border-stone-500 bg-stone-800 px-2 py-0.5 text-[12px] font-bold text-bone">
             취소
           </button>
         </div>
@@ -1370,7 +1370,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
           <Ribbon color={banner.tone === "boss" || banner.tone === "danger" ? "red" : banner.tone === "hero" ? "gold" : "violet"} className="h-[44px] min-w-[280px] px-12">
             <span className="text-[20px] whitespace-nowrap">{banner.title}</span>
           </Ribbon>
-          {banner.sub ? <p className="ec-text mt-0.5 text-[11px] whitespace-nowrap">{banner.sub}</p> : null}
+          {banner.sub ? <p className="ec-text mt-0.5 text-[12px] whitespace-nowrap">{banner.sub}</p> : null}
         </div>
       ) : null}
 
