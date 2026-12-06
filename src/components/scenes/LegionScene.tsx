@@ -353,23 +353,26 @@ function ListTile({ sel, active, onClick }: { sel: Sel; active: boolean; onClick
 }
 
 /** 상세 패널 본문 — 넘치면 손가락으로 위아래 스크롤. 아래에 더 있으면 깜빡이는 화살표 표시 (해금 버튼이 숨어 안 보이던 문제) */
-function DetailScroll({ children }: { children: ReactNode }) {
+function DetailScroll({ children, resetKey }: { children: ReactNode; resetKey: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const [more, setMore] = useState(false);
   const check = () => {
     const el = ref.current;
     if (el) setMore(el.scrollHeight - el.scrollTop - el.clientHeight > 6);
   };
+  // 다른 카드를 골랐을 때만 맨 위로 — 매 렌더마다 올리면 스크롤하자마자 다시 튀어 올라갔다
   useEffect(() => {
+    if (ref.current) ref.current.scrollTop = 0;
     check();
+  }, [resetKey]);
+  useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    el.scrollTop = 0;
     const ro = new ResizeObserver(check);
     ro.observe(el);
     if (el.firstElementChild) ro.observe(el.firstElementChild);
     return () => ro.disconnect();
-  });
+  }, []);
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       <div ref={ref} onScroll={check} className={cx("game-scroll min-h-0 flex-1 touch-pan-y", more && "scroll-fade")}>
@@ -453,7 +456,7 @@ function CardDetail({ card, toast }: { card: CardRef; toast: (t: ReactNode) => v
 
   return (
     <>
-      <DetailScroll>
+      <DetailScroll resetKey={cardKey(card)}>
       <div>
         <div className="min-w-0">
           <p className="ec-gold text-[17px] leading-none">{def.name}</p>
@@ -538,7 +541,7 @@ function LordDetail({ id, toast }: { id: LordId; toast: (t: ReactNode) => void }
   const active = st.deck.lord === id;
   return (
     <>
-      <DetailScroll>
+      <DetailScroll resetKey={id}>
       <div>
         <div className="min-w-0">
           <p className="text-[11px] font-bold text-amber-300">보스 몬스터 · 직접 조작</p>

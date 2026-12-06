@@ -18,7 +18,7 @@ import { GameButton, Ribbon, cx, fmt } from "../ui/GameUI";
 import { SpriteToken } from "../ui/SpriteToken";
 import { stageLabelS } from "../ui/labels";
 
-/** 길게 누르기 (모바일 툴팁) — 짧게 누르면 onClick, 0.45초 이상 누르면 onLong (클릭은 무시) */
+/** 길게 누르기 (모바일 툴팁) — 짧게 누르면 onClick, 0.6초 이상 누르면 onLong (클릭은 무시) */
 export function usePress(onClick: () => void, onLong?: () => void) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fired = useRef(false);
@@ -34,7 +34,7 @@ export function usePress(onClick: () => void, onLong?: () => void) {
       timer.current = setTimeout(() => {
         fired.current = true;
         onLong();
-      }, 450);
+      }, 600);
     },
     onPointerUp: clear,
     onPointerLeave: clear,

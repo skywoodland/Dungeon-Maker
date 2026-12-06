@@ -19,10 +19,12 @@ export interface SpriteOpts {
   baseRotation?: number;
   /** 매복(은신) 상태 */
   hidden?: boolean;
+  /** 움직임 없는 기본 자세 (캐시 굽기용) */
+  still?: boolean;
 }
 
 import { drawHQ } from "./spritesHQ";
-import { drawSpriteImage, spriteImage } from "./spriteImages";
+import { SPRITE_FOOT, drawSpriteAura, drawSpriteImage, spriteImage, spritePose } from "./spriteImages";
 
 type C = CanvasRenderingContext2D;
 
@@ -1179,7 +1181,7 @@ export function drawSprite(ctx: C, id: SpriteId, r: number, o: SpriteOpts) {
   ctx.lineWidth = Math.max(Math.min(0.06, 2.2 / r), 1.0 / r);
   const im = spriteImage(id);
   if (im) {
-    drawSpriteImage(ctx, id, im, t);
+    drawSpriteImage(ctx, id, im, t, o.still);
     ctx.restore();
     return;
   }
@@ -1411,13 +1413,84 @@ const OUTLINE_INK = "#1a0e05";
 let scratchSil: HTMLCanvasElement | null = null;
 let scratchOut: HTMLCanvasElement | null = null;
 
+/*
+ * (성능) 그림 스프라이트는 모양이 변하지 않으므로 조명 · 림 라이트 · 외곽선까지 입힌 결과를
+ * 크기 단계별로 한 번만 구워 두고 재사용한다. 예전엔 유닛마다 매 프레임 20번 가까이
+ * 큰 캔버스를 겹쳐 그려 폰에서 전투가 버벅였다. 숨쉬기 · 둥실 · 오라 · 피격 번쩍임은 그릴 때 따로 입힌다.
+ */
+type LitBake = { cv: HTMLCanvasElement; side: number; white?: HTMLCanvasElement };
+const LIT_CACHE = new Map<string, LitBake>();
+const LIT_MAX = 180;
+const LIT_STEP = Math.log(1.12);
+
+function litBucket(side: number, cap: number): number {
+  return Math.min(cap, Math.ceil(Math.exp(Math.ceil(Math.log(side) / LIT_STEP) * LIT_STEP)));
+}
+
+function drawCachedLit(ctx: C, id: SpriteId, im: HTMLImageElement, r: number, o: SpriteOpts, side: number, cap: number, flash: number, recolor?: string) {
+  const bs = litBucket(side, cap);
+  const key = `${id}|${recolor ?? ""}|${o.flip ? 1 : 0}|${bs}`;
+  const half = r * EXT;
+  let e = LIT_CACHE.get(key);
+  if (e) {
+    LIT_CACHE.delete(key);
+    LIT_CACHE.set(key, e);
+  } else {
+    const cv = document.createElement("canvas");
+    cv.width = cv.height = bs;
+    const b = cv.getContext("2d")!;
+    b.setTransform(bs / (2 * half), 0, 0, bs / (2 * half), bs / 2, bs / 2);
+    drawSpriteLit(b, id, r, { t: 0, flip: o.flip, still: true }, 0, undefined, recolor);
+    e = { cv, side: bs };
+    LIT_CACHE.set(key, e);
+    if (LIT_CACHE.size > LIT_MAX) {
+      const old = LIT_CACHE.keys().next().value;
+      if (old !== undefined) LIT_CACHE.delete(old);
+    }
+  }
+  ctx.save();
+  ctx.scale(r, r);
+  drawSpriteAura(ctx, id, o.t);
+  ctx.restore();
+  const { bob, breathe } = spritePose(id, o.t);
+  ctx.save();
+  ctx.translate(0, (SPRITE_FOOT + bob) * r);
+  ctx.scale(1 - breathe * 0.5, 1 + breathe);
+  ctx.translate(0, -SPRITE_FOOT * r);
+  ctx.drawImage(e.cv, 0, 0, e.side, e.side, -half, -half, half * 2, half * 2);
+  if (flash > 0) {
+    if (!e.white) {
+      const w = document.createElement("canvas");
+      w.width = w.height = e.side;
+      const wc = w.getContext("2d")!;
+      wc.drawImage(e.cv, 0, 0);
+      wc.globalCompositeOperation = "source-in";
+      wc.fillStyle = "rgb(255,236,230)";
+      wc.fillRect(0, 0, e.side, e.side);
+      e.white = w;
+    }
+    ctx.globalAlpha *= Math.min(1, flash);
+    ctx.drawImage(e.white, 0, 0, e.side, e.side, -half, -half, half * 2, half * 2);
+  }
+  ctx.restore();
+  void im;
+}
+
 export function drawSpriteLit(ctx: C, id: SpriteId, r: number, o: SpriteOpts, flash = 0, tint?: string, recolor?: string) {
   const m = ctx.getTransform();
   const px = Math.hypot(m.a, m.b);
-  const side = Math.min(tint !== undefined || r > 40 ? 640 : 384, Math.ceil(r * EXT * 2 * px));
+  const cap = tint !== undefined || r > 40 ? 640 : 384;
+  const side = Math.min(cap, Math.ceil(r * EXT * 2 * px));
   if (side < 14 || typeof document === "undefined") {
     drawSprite(ctx, id, r, o);
     return;
+  }
+  if (!o.still && tint === undefined) {
+    const im = spriteImage(id);
+    if (im) {
+      drawCachedLit(ctx, id, im, r, o, side, cap, flash, recolor);
+      return;
+    }
   }
   if (!scratch) scratch = document.createElement("canvas");
   // 캔버스 기본 크기는 300x150 — 높이까지 확인하지 않으면 아래쪽(다리)이 잘린다
