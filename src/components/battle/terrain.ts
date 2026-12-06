@@ -7,6 +7,7 @@
  */
 
 import { mulberry32 } from "@/data/maps";
+import { drawDecorArt, terrainArtSettled, terrainPattern, type DecorArt } from "./terrainArt";
 import type { Decor, MapTheme, ResolvedMap, Vec2 } from "@/types/game";
 
 type C = CanvasRenderingContext2D;
@@ -55,14 +56,16 @@ function bakeScale(w: number, h: number): number {
 }
 
 export function getTerrain(map: ResolvedMap): Baked {
-  if (cacheKey === map.def.id && cacheVal) return cacheVal;
+  // 일러스트(바닥 · 길 · 장식)가 다 받아지면 한 번 더 굽는다 — 받는 중엔 코드 그림
+  const key = `${map.def.id}|${terrainArtSettled(map.def.theme) ? "art" : "plain"}`;
+  if (cacheKey === key && cacheVal) return cacheVal;
   const { width: w, height: h } = map.def;
   const k = bakeScale(w, h);
   const cv = document.createElement("canvas");
   cv.width = Math.round(w * k);
   cv.height = Math.round(h * k);
   paintTerrain(cv.getContext("2d")!, map, k);
-  cacheKey = map.def.id;
+  cacheKey = key;
   cacheVal = { cv, k };
   return cacheVal;
 }
@@ -74,9 +77,11 @@ export function paintTerrain(c: C, map: ResolvedMap, k: number, opts: { spawns?:
   c.scale(k, k);
   const pal = THEMES[theme];
   const rnd = mulberry32(w * 31 + h * 7 + theme.length);
-  drawGround(c, map, pal, rnd);
-  drawThemeFloor(c, map, pal, theme, rnd);
-  drawGrain(c, w, h, pal, rnd);
+  if (!drawGroundArt(c, map, pal, rnd)) {
+    drawGround(c, map, pal, rnd);
+    drawThemeFloor(c, map, pal, theme, rnd);
+    drawGrain(c, w, h, pal, rnd);
+  }
   drawFlora(c, w, h, theme, rnd);
   drawCaveDarkness(c, map, pal, k);
   drawPath(c, map, pal, rnd, k);
@@ -127,6 +132,30 @@ export function chapterArtMap(theme: MapTheme, w: number, h: number, nodes: Vec2
 /* ------------------------------------------------------------------ */
 /* 바닥                                                                 */
 /* ------------------------------------------------------------------ */
+
+/** (v9) 일러스트 바닥 — 반복이 티 나지 않게 큰 명암 얼룩을 옅게 덮는다 */
+function drawGroundArt(c: C, map: ResolvedMap, pal: Palette, rnd: () => number): boolean {
+  const { width: w, height: h, theme } = map.def;
+  const pat = terrainPattern(c, theme, "ground", 420);
+  if (!pat) return false;
+  c.fillStyle = pat;
+  c.fillRect(0, 0, w, h);
+  const n = Math.round((w * h) / 40000);
+  for (let i = 0; i < n; i++) {
+    const x = rnd() * w;
+    const y = rnd() * h;
+    const r = 90 + rnd() * 240;
+    const g = c.createRadialGradient(x, y, 0, x, y, r);
+    const light = rnd() < 0.5;
+    g.addColorStop(0, light ? hexA(pal.ground2, 0.22) : "rgba(0,0,0,0.2)");
+    g.addColorStop(1, light ? hexA(pal.ground2, 0) : "rgba(0,0,0,0)");
+    c.fillStyle = g;
+    c.beginPath();
+    c.ellipse(x, y, r, r * (0.55 + rnd() * 0.4), rnd() * Math.PI, 0, Math.PI * 2);
+    c.fill();
+  }
+  return true;
+}
 
 function drawGround(c: C, map: ResolvedMap, pal: Palette, rnd: () => number) {
   const { width: w, height: h } = map.def;
@@ -375,7 +404,7 @@ function drawCaveDarkness(c: C, map: ResolvedMap, pal: Palette, k: number) {
 /* 통로 — 그림자 · 연석 · 자갈                                             */
 /* ------------------------------------------------------------------ */
 
-function strokeRoutes(c: C, map: ResolvedMap, width: number, color: string, dash?: number[]) {
+function strokeRoutes(c: C, map: ResolvedMap, width: number, color: string | CanvasPattern, dash?: number[]) {
   c.save();
   c.lineCap = "round";
   c.lineJoin = "round";
@@ -424,9 +453,15 @@ function drawPath(c: C, map: ResolvedMap, pal: Palette, rnd: () => number, k: nu
   layer.height = Math.round(h * k);
   const l = layer.getContext("2d")!;
   l.scale(k, k);
-  strokeRoutes(l, map, pw, lighten(pal.path, -0.4));
+  const pathPat = terrainPattern(l, map.def.theme, "path", 230);
+  strokeRoutes(l, map, pw, pathPat ?? lighten(pal.path, -0.4));
   l.globalCompositeOperation = "source-atop";
-  const samples = samplePath(map, 9);
+  // 길 가장자리를 살짝 어둡게 — 길이 오목하게 보이게
+  if (pathPat) {
+    strokeRoutes(l, map, pw, "rgba(0,0,0,0.28)");
+    strokeRoutes(l, map, pw - 14, pathPat);
+  }
+  const samples = pathPat ? [] : samplePath(map, 9);
   for (const s of samples) {
     const nx = -s.dy;
     const ny = s.dx;
@@ -596,6 +631,13 @@ function drawDecor(c: C, decor: Decor[], pal: Palette, theme: MapTheme) {
     const { x, y } = d.pos;
     const r = d.r;
     c.save();
+    // (v9) 일러스트 장식이 있으면 그것으로 (웅덩이 · 횃불은 빛 연출 때문에 코드 그림 유지)
+    const art: DecorArt | null =
+      d.kind === "crystal" ? (theme === "lava" ? "crystalred" : "crystal") : d.kind === "pillar" ? "pillar" : null;
+    if (art && drawDecorArt(c, art, x, y, r, d.seed % 2 === 1, d.kind === "pillar" ? 2.4 : 3)) {
+      c.restore();
+      continue;
+    }
     switch (d.kind) {
       case "rock":
         rock(c, x, y, r, pal, rnd);

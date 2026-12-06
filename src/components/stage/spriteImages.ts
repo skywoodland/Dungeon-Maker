@@ -3,6 +3,7 @@
  * 그림이 아직 안 불러졌거나 없는 id 는 null → drawSprite 가 기존 벡터 그림으로 그린다.
  */
 import { asset } from "@/lib/basePath";
+import { preloadTerrainArt } from "../battle/terrainArt";
 
 type C = CanvasRenderingContext2D;
 
@@ -36,6 +37,7 @@ export function preloadSpriteImages() {
   if (preloaded || typeof Image === "undefined") return;
   preloaded = true;
   for (const id of IMG_SPRITES) load(id);
+  preloadTerrainArt();
 }
 
 export function spriteImage(id: string): HTMLImageElement | null {
