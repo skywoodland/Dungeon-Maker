@@ -7,11 +7,11 @@
  */
 
 import { Check, ChevronLeft, ChevronRight, Coins, Lock, Minus, Plus } from "lucide-react";
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 
 import { DECK_MAX, LORDS, LORD_IDS, MONSTERS, MONSTER_IDS, SKILLS, TRAPS, TRAP_IDS } from "@/data/balance";
 import { playSfx } from "@/engine/sound";
-import { DECK_SLOTS, isCardUnlocked, lordShopOpen, shopOpen, useGameStore } from "@/store/useGameStore";
+import { DECK_SLOTS, frontierStage, isCardUnlocked, lordShopOpen, shopOpen, useGameStore } from "@/store/useGameStore";
 import { cardBrief } from "@/data/describe";
 import { LORD_BARKS, LORD_SKINS, skinFilter } from "@/data/story";
 import { cardKey, type Branch, type CardRef, type LordId } from "@/types/game";
@@ -21,6 +21,8 @@ import { CurrencyHud, GameButton, Ribbon, SceneTopBar, StatRow, cx, fmt, useToas
 import { SceneGuide } from "../ui/GuideCard";
 import { ROLE_LABEL, TRAP_KIND_LABEL, ZONE_LABEL, stageLabelS } from "../ui/labels";
 import { SpriteToken } from "../ui/SpriteToken";
+import { CardElementLine, FitBadge, ThreatStrip, useStageFit, type StageFit } from "../ui/ThreatInfo";
+import { getStage } from "@/data/stages";
 
 type Tab = "MONSTER" | "TRAP" | "LORD";
 type Sel = CardRef | { kind: "LORD"; id: LordId };
@@ -38,6 +40,14 @@ export function LegionScene() {
   const deck = useGameStore((s) => s.deck);
   const deckSlot = useGameStore((s) => s.deckSlot);
   const selectedStage = useGameStore((s) => s.selectedStage);
+  const stageRecords = useGameStore((s) => s.stageRecords);
+  const startStage = useGameStore((s) => s.startStage);
+  // 출격: 직전에 한 난이도(일반/영웅)에서 아직 못 깬 스테이지로 (주간 변형 · 심연 뒤엔 일반)
+  const sortieDiff = selectedStage && (!selectedStage.mode || selectedStage.mode === "STORY") ? selectedStage.difficulty : "NORMAL";
+  const sortieS = frontierStage({ stageRecords }, sortieDiff);
+  const sortieStage = useMemo(() => getStage(sortieDiff, sortieS), [sortieDiff, sortieS]);
+  const fit = useStageFit(sortieStage);
+  const sortieLabel = `${sortieDiff === "HEROIC" ? "영웅 " : ""}${stageLabelS(sortieS)}`;
   const [tab, setTab] = useState<Tab>("MONSTER");
   const [sel, setSel] = useState<Sel>({ kind: "MONSTER", id: "goblin" });
   const toast = useToast();
@@ -70,11 +80,10 @@ export function LegionScene() {
             <GameButton className="h-9 px-2.5 text-[12px]" onClick={() => changeScene("TALENT")}>
               <GameIcon name="tree" size={18} /> 특성
             </GameButton>
-            {selectedStage ? (
-              <GameButton variant="danger" className="h-9 px-3 text-[12.5px]" onClick={() => changeScene("BATTLE")}>
-                <GameIcon name="swords" size={18} /> 출격
-              </GameButton>
-            ) : null}
+            <GameButton variant="danger" className="h-9 px-3 text-[12.5px]" onClick={() => startStage({ difficulty: sortieDiff, index: sortieS })}>
+              <GameIcon name="swords" size={18} /> 출격 {sortieDiff === "HEROIC" ? "영웅 " : ""}
+              {stageLabelS(sortieS)}
+            </GameButton>
             <CurrencyHud />
           </div>
         }
@@ -86,7 +95,7 @@ export function LegionScene() {
 
         {/* 상세 */}
         <div className="panel-stone flex w-[238px] shrink-0 flex-col rounded-xl p-2">
-          {sel.kind === "LORD" ? <LordDetail id={sel.id} toast={toast.show} /> : <CardDetail card={sel} toast={toast.show} />}
+          {sel.kind === "LORD" ? <LordDetail id={sel.id} toast={toast.show} /> : <CardDetail card={sel} toast={toast.show} fit={fit} />}
         </div>
 
         {/* 보관함 */}
@@ -105,9 +114,10 @@ export function LegionScene() {
               </button>
             ))}
           </div>
+          {tab !== "LORD" ? <ThreatStrip stage={sortieStage} label={sortieLabel} /> : null}
           <div className="game-scroll mt-1.5 grid flex-1 grid-cols-4 content-start gap-1">
             {list.map((c) => (
-              <ListTile key={`${c.kind}:${c.id}`} sel={c} active={sel.kind === c.kind && sel.id === c.id} onClick={() => setSel(c)} />
+              <ListTile key={`${c.kind}:${c.id}`} sel={c} active={sel.kind === c.kind && sel.id === c.id} onClick={() => setSel(c)} fit={fit} />
             ))}
           </div>
         </div>
@@ -115,6 +125,7 @@ export function LegionScene() {
 
       {/* 덱 — 하단 초상화 줄 */}
       <DeckPanel
+        fit={fit}
         onPick={(s) => setSel(s)}
         onSlot={(n) => {
           setSel((cur) => (cur.kind === "LORD" ? { kind: "LORD", id: useGameStore.getState().deck.lord } : cur));
@@ -166,7 +177,7 @@ const DRAG_SLOP_PX = 8;
  * 카드를 누르면 상세, 끌어서 다른 칸에 놓으면 순서가 바뀐다 (전투 원형 메뉴도 이 순서).
  * 터치 탭 보정(rescueTaps)과 겹치지 않도록 data-raw-pointer 로 포인터를 직접 처리한다.
  */
-function DeckPanel({ onPick, onSlot }: { onPick: (s: Sel) => void; onSlot: (slot: number) => void }) {
+function DeckPanel({ onPick, onSlot, fit }: { onPick: (s: Sel) => void; onSlot: (slot: number) => void; fit: StageFit }) {
   const deck = useGameStore((s) => s.deck);
   const deckSlot = useGameStore((s) => s.deckSlot);
   const selectDeckSlot = useGameStore((s) => s.selectDeckSlot);
@@ -276,6 +287,7 @@ function DeckPanel({ onPick, onSlot }: { onPick: (s: Sel) => void; onSlot: (slot
                 <SpriteToken id={cardSprite(c)} size={46} animate={false} />
               </span>
               <span className="ec-badge absolute -top-1 -left-1">{i + 1}</span>
+              <FitBadge card={c} f={fit} className="absolute -top-1 -right-2" />
               <span className="ec-text absolute -bottom-0.5 rounded-sm bg-violet-800 px-1 text-[10.5px] leading-tight ring-1 ring-black">◆{cost}</span>
             </button>
           ) : (
@@ -305,7 +317,7 @@ function DeckPanel({ onPick, onSlot }: { onPick: (s: Sel) => void; onSlot: (slot
   );
 }
 
-function ListTile({ sel, active, onClick }: { sel: Sel; active: boolean; onClick: () => void }) {
+function ListTile({ sel, active, onClick, fit }: { sel: Sel; active: boolean; onClick: () => void; fit: StageFit }) {
   const st = useGameStore();
   let owned: boolean;
   let open: boolean;
@@ -335,6 +347,7 @@ function ListTile({ sel, active, onClick }: { sel: Sel; active: boolean; onClick
         <SpriteToken id={sprite} size={42} animate={false} />
       </div>
       <span className="ec-text absolute inset-x-0 bottom-0.5 truncate px-0.5 text-center text-[11px] leading-none">{name}</span>
+      {sel.kind !== "LORD" && owned ? <FitBadge card={sel} f={fit} className="absolute top-0.5 left-0.5" /> : null}
       {owned ? (
         inDeck ? (
           <span className="absolute top-0.5 right-0.5 flex size-4 items-center justify-center rounded-full border border-black bg-emerald-500 text-black">
@@ -431,7 +444,7 @@ function BranchBox({ card, branch, toast }: { card: CardRef; branch: Branch; toa
   );
 }
 
-function CardDetail({ card, toast }: { card: CardRef; toast: (t: ReactNode) => void }) {
+function CardDetail({ card, toast, fit }: { card: CardRef; toast: (t: ReactNode) => void; fit: StageFit }) {
   const st = useGameStore();
   const owned = isCardUnlocked(st, card);
   const deckIdx = st.deck.cards.findIndex((c) => cardKey(c) === cardKey(card));
@@ -468,6 +481,9 @@ function CardDetail({ card, toast }: { card: CardRef; toast: (t: ReactNode) => v
         </div>
       </div>
       <p className="mt-1 text-[12px] leading-snug text-bone/75">{def.description}</p>
+      <div className="mt-0.5">
+        <CardElementLine card={card} f={fit} />
+      </div>
       <p className="mt-0.5 text-[11px] leading-snug text-sky-200/80">
         {cardBrief(card).strongVs}
       </p>

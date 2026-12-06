@@ -6,6 +6,7 @@
  * - 난수는 상태 안의 시드 PRNG 로만 뽑는다 (같은 입력 = 같은 결과).
  */
 
+import { CARD_ELEMENT, STATUS_ELEMENT, affinityMul } from "../data/affinity";
 import {
   BLEED_BOSS_RATIO,
   BLEED_MAX_STACKS,
@@ -61,6 +62,7 @@ import { CORE_RADIUS, SIDE_MAX, SIDE_MIN, SPAWN_RADIUS, SUBCORE_RADIUS, distToPa
 import { talentEffects, type TalentEffects } from "../data/talents";
 import { distance } from "../lib/geometry";
 import type {
+  Element,
   AttackShape,
   Branch,
   BossSkill,
@@ -138,6 +140,8 @@ export interface Unit {
   /** 마지막 피격 방향(-1 왼쪽에서 맞음 → 오른쪽으로 밀림 반대) — 렌더 반동용 */
   hurtDir: number;
   lastHurt: number;
+  /** "면역" 글자 간격 */
+  immuneTextT: number;
   hits: number;
   mods: Mods;
   atkBuff: number;
@@ -408,6 +412,8 @@ export interface BattleState {
   stats: BattleStats;
   /** 출처 없는 피해(함정 · 장판 · 상태이상)의 기여 키 */
   dmgTag: string | null;
+  /** 출처 없는 피해의 속성 (v6 상성) */
+  dmgElem: Element | null;
   shake: number;
   /** 연속 처치 (0.7초 안에 이어지면 증가) — 연출 전용 */
   combo: number;
@@ -530,6 +536,7 @@ function blankUnit(s: BattleState, side: Side, kind: UnitKind, defId: string, na
     hurtT: -9,
     hurtDir: 0,
     lastHurt: -99,
+    immuneTextT: -99,
     hits: 0,
     mods: {},
     atkBuff: 1,
@@ -617,6 +624,7 @@ export function createBattle(cfg: BattleConfig): BattleState {
     outcome: null,
     stats: { kills: 0, leaks: 0, earlyCalls: 0, skills: 0, upgrades: 0, summons: 0, subcoresLost: 0, manaEarned: 0, lordDeaths: 0, lordKills: 0, damageBy: {}, killsBy: {}, takenBy: {}, bestCombo: 0, leaksBy: {}, carts: 0, trapsPlaced: 0, monstersPlaced: 0 },
     dmgTag: null,
+    dmgElem: null,
     shake: 0,
     combo: 0,
     comboT: -9,
@@ -1429,6 +1437,16 @@ function vulnerability(s: BattleState, u: Unit): number {
   return v;
 }
 
+/** 이 피해의 속성 (군주 · 기믹은 없음) */
+function hitElement(s: BattleState, source: Unit | null): Element | null {
+  if (!source) return s.dmgElem;
+  if (source.kind === "LORD") return null;
+  let u: Unit | undefined = source;
+  if (!u.card && u.owner >= 0) u = unitById(s, u.owner);
+  if (!u?.card) return null;
+  return u.mods.element ?? CARD_ELEMENT[`${u.card.kind}:${u.card.id}`] ?? null;
+}
+
 /** 피해 적용. 반환: 실제 피해량 */
 function damageKey(s: BattleState, source: Unit | null): string | null {
   if (source) {
@@ -1469,6 +1487,18 @@ export function dealDamage(s: BattleState, target: Unit, raw: number, nature: Da
   if (target.party >= 0) dmg *= partyDR(s, target);
   if (target.kind === "LORD" && source?.side === "ENEMY") dmg *= ENEMIES[source.defId as EnemyId]?.lordDamageMul ?? 1;
   if (target.side === "ENEMY") dmg *= vulnerability(s, target);
+  let aff = 1;
+  if (target.side === "ENEMY") {
+    aff = affinityMul(target.defId as EnemyId, hitElement(s, source));
+    if (aff === 0) {
+      if (!opts.dot && !opts.silent && s.time - target.immuneTextT > 1.2) {
+        target.immuneTextT = s.time;
+        floatText(s, target.pos, "면역", "#94a3b8", 0.85);
+      }
+      return 0;
+    }
+    dmg *= aff;
+  }
   if (target.shield > 0) {
     const absorbed = Math.min(target.shield, dmg);
     target.shield -= absorbed;
@@ -1504,7 +1534,7 @@ export function dealDamage(s: BattleState, target: Unit, raw: number, nature: Da
   target.lastHurt = s.time;
   if (source && source.mods.lifesteal && !opts.dot) heal(s, source, dmg * source.mods.lifesteal, false);
   if (!opts.silent && (!opts.dot || dmg >= 4)) {
-    const color = opts.dot ? "#fca5a5" : target.side === "ALLY" ? "#f87171" : opts.crit ? "#fb7185" : "#fef3c7";
+    const color = opts.dot ? "#fca5a5" : target.side === "ALLY" ? "#f87171" : opts.crit ? "#fb7185" : aff > 1 ? "#fdba74" : aff < 1 ? "#94a3b8" : "#fef3c7";
     floatText(s, target.pos, opts.crit ? `${Math.round(dmg)}!` : `${Math.round(dmg)}`, color, opts.crit ? 1.35 : opts.dot ? 0.75 : 0.9, opts.dot ? undefined : opts.crit ? "crit" : "dmg");
   }
   if (target.hp <= 0) kill(s, target, source);
@@ -1788,6 +1818,7 @@ function updateStatuses(s: BattleState, u: Unit, dt: number) {
   s.dmgTag = "STATUS";
   for (const st of u.statuses) {
     st.t -= dt;
+    s.dmgElem = STATUS_ELEMENT[st.id] ?? null;
     if (st.id === "BLEED") {
       const ratio = u.isBoss ? BLEED_BOSS_RATIO : BLEED_RATIO;
       dealDamage(s, u, u.maxHp * ratio * st.stacks * dt, "PHYSICAL", null, { dot: true, silent: true });
@@ -1798,10 +1829,12 @@ function updateStatuses(s: BattleState, u: Unit, dt: number) {
     }
     if (u.dead) {
       s.dmgTag = null;
+  s.dmgElem = null;
       return;
     }
   }
   s.dmgTag = null;
+  s.dmgElem = null;
   u.statuses = u.statuses.filter((st) => st.t > 0);
 }
 
@@ -2618,6 +2651,7 @@ function updateGimmick(s: BattleState, dt: number) {
         dealDamage(s, u, u.maxHp * ratio, "MAGIC", null, { silent: true });
       }
       s.dmgTag = null;
+  s.dmgElem = null;
       addFx(s, "BOOM", pos, 0.7, 60, "#f97316");
       s.shake = Math.max(s.shake, 0.2);
       sound(s, "BOOM");
@@ -2665,6 +2699,7 @@ function updateTraps(s: BattleState, dt: number) {
   for (const t of s.traps) {
     const def = TRAPS[t.defId as keyof typeof TRAPS];
     s.dmgTag = `TRAP:${t.defId}`;
+    s.dmgElem = t.mods.element ?? CARD_ELEMENT[`TRAP:${t.defId}`] ?? null;
     if (def.kind === "FLOOR") {
       const p = trapPower(s, t);
       for (const e of enemiesNear(s, t.pos, p.aoe, false)) {
@@ -2742,6 +2777,7 @@ function updateZones(s: BattleState, dt: number) {
   for (const z of s.zones) {
     z.t += dt;
     s.dmgTag = z.tag ?? null;
+    s.dmgElem = z.side === "ALLY" && z.tag?.startsWith("TRAP:") ? (z.kind === "POISON" ? "VENOM" : z.kind === "FIRE" ? "FIRE" : null) : null;
     if (z.kind === "POISON" || z.kind === "FIRE") {
       for (const e of enemiesNear(s, z.pos, z.radius, false)) {
         if (z.kind === "POISON") {
@@ -2768,6 +2804,7 @@ function updateZones(s: BattleState, dt: number) {
     }
   }
   s.dmgTag = null;
+  s.dmgElem = null;
   s.zones = s.zones.filter((z) => z.t < z.dur);
 }
 
@@ -2954,6 +2991,7 @@ export function stepBattle(s: BattleState, dt: number) {
   for (const u of s.units) if (u.side === "ENEMY" && !u.dead) updateEnemy(s, u, dt);
   updateTraps(s, dt);
   s.dmgTag = null;
+  s.dmgElem = null;
   updateGimmick(s, dt);
   updateProjectiles(s, dt);
   updateZones(s, dt);

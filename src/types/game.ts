@@ -45,6 +45,16 @@ export type Zone = "PATH" | "SIDE" | "AIR";
 
 export type DamageNature = "PHYSICAL" | "MAGIC";
 
+/** 공격 속성 (v6 상성) — 적마다 약점 · 저항 · 면역이 다르다 */
+export type Element = "SLASH" | "PIERCE" | "CRUSH" | "FIRE" | "VENOM" | "SHOCK" | "DARK" | "BLAST";
+
+/** 적의 속성 상성 */
+export interface Affinity {
+  weak?: Element[];
+  resist?: Element[];
+  immune?: Element[];
+}
+
 export type AttackShape = "SINGLE" | "CIRCLE" | "CONE" | "LINE";
 
 export type StatusId = "BLEED" | "POISON" | "BURN" | "SLOW" | "STUN" | "ROOT" | "FEAR";
@@ -95,6 +105,8 @@ export interface Mods {
   killHeal?: number;
   /** 급습 시 주변 적 출혈 */
   diveBleed?: boolean;
+  /** 공격 속성 바꾸기 (Ⅳ 갈래) */
+  element?: Element;
   /* 함정 전용 */
   burstCount?: number;
   fireZone?: boolean;

@@ -55,6 +55,33 @@ function intervalOf(id: EnemyId): number {
   return 1.5;
 }
 
+/**
+ * 스테이지 주력 적 (v6 상성) — 판마다 1~2종을 많이 보내서 덱을 바꿔 끼우게 한다.
+ * 출격 카드의 "주요 위협 · 추천 카드"가 이 구성에서 계산된다.
+ */
+export const STAGE_FEATURE: Record<number, EnemyId[]> = {
+  1: ["recruit"],
+  2: ["thief"],
+  3: ["knight"],
+  4: ["knight"],
+  5: ["griffin"],
+  6: ["sapper"],
+  7: ["mage", "archer"],
+  8: ["thief", "recruit"],
+  9: ["berserker"],
+  10: ["hunter", "thief"],
+  11: ["knight", "shieldbearer"],
+  12: ["priest", "archer"],
+  13: ["sapper", "recruit"],
+  14: ["priest", "berserker"],
+  15: ["griffin", "archer"],
+  16: ["shieldbearer", "priest"],
+  17: ["hunter", "knight"],
+  18: ["sapper", "mage"],
+  19: ["griffin", "berserker"],
+  20: ["knight", "shieldbearer"],
+};
+
 /** 적 종류별 출현 가중치 */
 function weightOf(id: EnemyId, S: number, isNew: boolean): number {
   const base: Partial<Record<EnemyId, number>> = {
@@ -70,7 +97,8 @@ function weightOf(id: EnemyId, S: number, isNew: boolean): number {
     berserker: 2,
     hunter: 0.8,
   };
-  return (base[id] ?? 1) * (isNew ? (id === "hunter" ? 1.4 : 2.2) : 1);
+  const feat = STAGE_FEATURE[S]?.includes(id) ? (id === "hunter" ? 2 : 3.2) : 1;
+  return (base[id] ?? 1) * (isNew ? (id === "hunter" ? 1.4 : 2.2) : 1) * feat;
 }
 
 /**
@@ -85,7 +113,7 @@ export const STAGE_TUNE: Record<number, number> = {
   5: 0.9,
   6: 1.05,
   7: 1.5,
-  8: 1.05,
+  8: 0.6,
   9: 0.7,
   10: 0.6,
   11: 0.9,
@@ -93,7 +121,7 @@ export const STAGE_TUNE: Record<number, number> = {
   13: 0.45,
   14: 0.4,
   15: 0.43,
-  16: 0.6,
+  16: 0.45,
   17: 1.0,
   18: 0.52,
   19: 0.25,
@@ -198,6 +226,10 @@ function buildWaves(S: number): WaveDef[] {
     const chosen: EnemyId[] = [];
     // 고비 웨이브와 새 적 등장 스테이지의 2 · 4웨이브에는 새 적을 반드시 넣는다
     if (fresh.length && (i === 2 || i === 4 || i === 7 || i === 9)) chosen.push(fresh[Math.floor(rnd() * fresh.length)]);
+    // 주력 적은 2웨이브부터 짝수 웨이브마다 반드시 (마지막 웨이브 포함)
+    const feat = (STAGE_FEATURE[S] ?? []).filter((id) => pool.includes(id) && !chosen.includes(id));
+    if (feat.length && i >= 2 && chosen.length < kinds) chosen.push(feat[i % feat.length]);
+    if (feat.length > 1 && i >= 6 && i % 3 === 0 && chosen.length < kinds) chosen.push(feat[(i + 1) % feat.length]);
     while (chosen.length < kinds) {
       // 보스 웨이브에는 현상금 사냥꾼이 오지 않는다 (보스전이 군주 저격 한 번에 갈리지 않게)
       const cand = pool.filter((id) => !chosen.includes(id) && !(tag === "BOSS" && id === "hunter"));
@@ -216,7 +248,7 @@ function buildWaves(S: number): WaveDef[] {
     }
 
     // 예산 분배
-    const shares = chosen.map((id) => (id === chosen[0] && fresh.includes(id) ? 1.4 : 1) * (0.6 + rnd() * 0.8));
+    const shares = chosen.map((id) => (id === chosen[0] && fresh.includes(id) ? 1.4 : 1) * (STAGE_FEATURE[S]?.includes(id) ? 2.4 : 1) * (0.6 + rnd() * 0.8));
     const shareSum = shares.reduce((a, b) => a + b, 0);
     let start = 0;
     chosen.forEach((id, k) => {

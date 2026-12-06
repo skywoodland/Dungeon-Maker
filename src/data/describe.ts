@@ -3,8 +3,10 @@
  * 화면 곳곳의 정보 바 · 툴팁 · 도감이 같은 문장을 쓰도록 한 곳에 모은다.
  */
 
+import { CARD_ELEMENT, ELEMENT_INFO, ENEMY_AFFINITY, affinityText } from "./affinity";
 import { ENEMIES, MONSTERS, TRAPS } from "./balance";
-import type { CardRef, EnemyId, Mods, MonsterRole, TrapKind } from "../types/game";
+import type { CardRef, Element, EnemyId, Mods, MonsterRole, TrapKind } from "../types/game";
+import { cardKey } from "../types/game";
 
 /* ------------------------------------------------------------------ */
 /* 카드                                                                 */
@@ -50,7 +52,7 @@ export function cardBrief(card: CardRef): CardBrief {
       zone: ZONE_TEXT[d.zone],
       nature: d.nature === "MAGIC" ? "마법 피해" : "물리 피해",
       tags,
-      strongVs: strongVsText(d.nature, d.canHitAir, d.role),
+      strongVs: strongVsText(CARD_ELEMENT[cardKey(card)], d.canHitAir, d.role),
     };
   }
   const d = TRAPS[card.id];
@@ -63,13 +65,24 @@ export function cardBrief(card: CardRef): CardBrief {
     zone: ZONE_TEXT[d.zone],
     nature: d.nature === "MAGIC" ? "마법 피해" : "물리 피해",
     tags,
-    strongVs: strongVsText(d.nature, d.canHitAir, d.kind === "TURRET" ? "RANGED" : "BLOCKER"),
+    strongVs: strongVsText(CARD_ELEMENT[cardKey(card)], d.canHitAir, d.kind === "TURRET" ? "RANGED" : "BLOCKER"),
   };
 }
 
-function strongVsText(nature: "PHYSICAL" | "MAGIC", air: boolean, role: MonsterRole): string {
+/** 이 속성이 약점인 적 · 막히는 적 (보스 제외) */
+function elementTargets(el: Element) {
+  const ids = (Object.keys(ENEMY_AFFINITY) as EnemyId[]).filter((id) => ENEMIES[id].cls !== "BOSS" && !ENEMIES[id].cart);
+  return {
+    weak: ids.filter((id) => ENEMY_AFFINITY[id].weak?.includes(el)).map((id) => ENEMIES[id].name),
+    blocked: ids.filter((id) => ENEMY_AFFINITY[id].resist?.includes(el) || ENEMY_AFFINITY[id].immune?.includes(el)).map((id) => ENEMIES[id].name),
+  };
+}
+
+function strongVsText(el: Element, air: boolean, role: MonsterRole): string {
   const parts: string[] = [];
-  parts.push(nature === "MAGIC" ? "갑옷 두른 기사 · 방패병에 강함" : "마법사 · 사제 같은 경갑에 강함");
+  const t = elementTargets(el);
+  parts.push(`${ELEMENT_INFO[el].name} — ${t.weak.slice(0, 3).join(" · ")}에 강함`);
+  if (t.blocked.length) parts.push(`${t.blocked.slice(0, 2).join(" · ")}에 약함`);
   if (air) parts.push("그리폰도 맞힘");
   else if (role !== "FLYER") parts.push("비행 적은 못 맞힘");
   return parts.join(" · ");
@@ -104,10 +117,16 @@ export function enemyTags(id: EnemyId): EnemyTag[] {
   return out;
 }
 
-/** 약점 한 줄 */
+/** 약점 한 줄 — 속성 상성 + 상대 요령 */
 export function enemyWeakness(id: EnemyId): string {
   const e = ENEMIES[id];
   if (e.cart) return "저지되지 않으니 포탑 · 함정 · 군주로 잡기";
+  const tip = enemyTip(id);
+  return tip ? `${affinityText(id)} · ${tip}` : affinityText(id);
+}
+
+function enemyTip(id: EnemyId): string {
+  const e = ENEMIES[id];
   if (e.flying) return "대공 카드(해골 술사 · 박쥐 · 화살탑 등)로 상대";
   if (e.heal) return "먼저 처치하거나 독가스로 회복 반감";
   if (e.armor >= 0.3 && e.magicResist < 0.3) return "마법 피해에 약함";
@@ -116,7 +135,7 @@ export function enemyWeakness(id: EnemyId): string {
   if (e.sapper) return "포탑 앞에 저지형을 두어 붙잡기";
   if (e.lordHunter) return "군주를 저지형 뒤에 두면 길목에서 붙잡힘";
   if (e.cls === "BOSS") return "군주 스킬 · Ⅳ 단계 집중";
-  return "어떤 피해든 잘 받음";
+  return "";
 }
 
 /* ------------------------------------------------------------------ */
@@ -127,7 +146,8 @@ export const GLOSSARY: { term: string; text: string }[] = [
   { term: "마력 ◆", text: "전투 중 쓰는 자원. 시간이 지나면 차고, 적을 처치하면 더 얻어요. 소환 · 강화 · 군주 강화 · 재건에 써요." },
   { term: "지휘", text: "동시에 둘 수 있는 개체 수의 한도. 카드마다 지휘 칸을 차지해요. 보조 코어를 지키면 한도가 늘어나요." },
   { term: "저지", text: "길 위 몬스터가 붙잡아 둘 수 있는 적의 수. 붙잡힌 적은 멈춰서 싸워요. 비행 적은 저지할 수 없어요." },
-  { term: "물리 / 마법 피해", text: "물리는 갑옷(물리 방어)에, 마법은 마법 방어에 깎여요. 기사 · 방패병은 마법으로, 마법사 · 사제는 물리로." },
+  { term: "속성 상성", text: "카드마다 속성(베기 · 관통 · 타격 · 화염 · 독 · 번개 · 암흑 · 폭발)이 하나 있어요. 약점이면 피해 1.75배, 저항이면 절반, 면역이면 거의 안 들어가요. 출격 카드의 위협 · 추천을 보고 덱을 바꿔 끼우세요. 군주는 속성 없이 언제나 그대로." },
+  { term: "물리 / 마법 피해", text: "물리는 갑옷(물리 방어)에, 마법은 마법 방어에 깎여요. 속성 상성과 함께 곱해져요." },
   { term: "대공", text: "비행 적(그리폰)을 공격할 수 있는 능력. 해골 술사 · 박쥐 · 가고일 · 화살탑 등이 가졌어요." },
   { term: "단계 Ⅰ~Ⅳ", text: "전투 중 마력으로 올리는 강화 단계. Ⅳ는 골드로 미리 해금한 두 갈래(A/B) 중 하나로 진화해요." },
   { term: "군주", text: "판마다 한 명 데려가는 엘리트. 직접 이동시키고, 마력으로 Ⅳ까지 강화하고, 스킬 두 개를 써요." },

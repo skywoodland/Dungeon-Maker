@@ -204,7 +204,7 @@ export const MONSTERS: Record<MonsterId, MonsterDef> = {
     mods: {},
     branches: {
       A: { name: "고블린 광전사", desc: "공격력 x1.4 · 공격 속도 +25%", mods: { atkMul: 1.4, aspdMul: 1.25 } },
-      B: { name: "고블린 독칼잡이", desc: "적중 시 독", mods: { onHit: [{ status: "POISON" }] } },
+      B: { name: "고블린 독칼잡이", desc: "독 속성 · 적중 시 독", mods: { element: "VENOM", onHit: [{ status: "POISON" }] } },
     },
     branchCost: 600,
     unlock: { gold: 0, afterStage: 0 },
@@ -265,7 +265,7 @@ export const MONSTERS: Record<MonsterId, MonsterDef> = {
     flying: false,
     mods: {},
     branches: {
-      A: { name: "화염 술사", desc: "광역 40 + 화상", mods: { aoe: 40, onHit: [{ status: "BURN" }] } },
+      A: { name: "화염 술사", desc: "화염 속성 · 광역 40 + 화상", mods: { element: "FIRE", aoe: 40, onHit: [{ status: "BURN" }] } },
       B: { name: "서리 술사", desc: "둔화 40% · 사거리 +25%", mods: { rangeMul: 1.25, onHit: [{ status: "SLOW", power: 0.4 }] } },
     },
     branchCost: 700,
@@ -297,7 +297,7 @@ export const MONSTERS: Record<MonsterId, MonsterDef> = {
     mods: { onHit: [{ status: "BLEED" }] },
     branches: {
       A: { name: "흡혈 박쥐", desc: "공격력 x1.3 · 흡혈 35%", mods: { atkMul: 1.3, lifesteal: 0.35 } },
-      B: { name: "그림자 박쥐", desc: "HP x1.6 · 출혈 2중첩", mods: { hpMul: 1.6, bleedStacks: 2 } },
+      B: { name: "그림자 박쥐", desc: "암흑 속성 · HP x1.6 · 출혈 2중첩", mods: { element: "DARK", hpMul: 1.6, bleedStacks: 2 } },
     },
     branchCost: 600,
     unlock: { gold: 0, afterStage: 0 },
@@ -390,7 +390,7 @@ export const MONSTERS: Record<MonsterId, MonsterDef> = {
     mods: {},
     branches: {
       A: { name: "죽음의 군주", desc: "소환 +1 · 소환수 강화", mods: { summonAdd: 1, summonPower: 1.4 } },
-      B: { name: "역병 리치", desc: "공격이 광역 독", mods: { aoe: 50, onHit: [{ status: "POISON" }] } },
+      B: { name: "역병 리치", desc: "독 속성 · 공격이 광역 독", mods: { element: "VENOM", aoe: 50, onHit: [{ status: "POISON" }] } },
     },
     branchCost: 1200,
     unlock: { gold: 2200, afterStage: 6 },
@@ -421,7 +421,7 @@ export const MONSTERS: Record<MonsterId, MonsterDef> = {
     mods: { armor: 0.3, antiAirMul: 2 },
     branches: {
       A: { name: "석상 가고일", desc: "물리 방어 55% · 3타마다 0.8초 기절", mods: { armor: 0.55, nthStun: { every: 3, dur: 0.8 } } },
-      B: { name: "폭풍 가고일", desc: "공격 속도 x1.4 · 연쇄 번개 3", mods: { aspdMul: 1.4, chain: 3 } },
+      B: { name: "폭풍 가고일", desc: "번개 속성 · 공격 속도 x1.4 · 연쇄 번개 3", mods: { element: "SHOCK", aspdMul: 1.4, chain: 3 } },
     },
     branchCost: 1000,
     unlock: { gold: 1800, afterStage: 4 },
@@ -452,7 +452,7 @@ export const MONSTERS: Record<MonsterId, MonsterDef> = {
     mods: { undyingSec: 3 },
     branches: {
       A: { name: "처형자", desc: "공격력 x1.5 · HP 30% 이하 적에게 2배", mods: { atkMul: 1.5, execute: { below: 0.3, mul: 2 } } },
-      B: { name: "망령 기사", desc: "불사 5초 · 베기 범위 +30%", mods: { undyingSec: 5, aoeMul: 1.3 } },
+      B: { name: "망령 기사", desc: "암흑 속성 · 불사 5초 · 베기 범위 +30%", mods: { element: "DARK", undyingSec: 5, aoeMul: 1.3 } },
     },
     branchCost: 1500,
     unlock: { gold: 3600, afterStage: 9 },
@@ -553,7 +553,7 @@ export const TRAPS: Record<TrapId, TrapDef> = {
     mods: {},
     branches: {
       A: { name: "집속 지뢰", desc: "3연속 폭발", mods: { burstCount: 3 } },
-      B: { name: "화염 지뢰", desc: "폭발 자리에 4초 화염 장판", mods: { fireZone: true } },
+      B: { name: "화염 지뢰", desc: "화염 속성 · 폭발 자리에 4초 화염 장판", mods: { element: "FIRE", fireZone: true } },
     },
     branchCost: 600,
     unlock: { gold: 0, afterStage: 0 },
@@ -580,7 +580,7 @@ export const TRAPS: Record<TrapId, TrapDef> = {
     size: 14,
     mods: { slow: 0.35 },
     branches: {
-      A: { name: "피의 가시", desc: "출혈 부여", mods: { onHit: [{ status: "BLEED" }] } },
+      A: { name: "피의 가시", desc: "베기 속성 · 출혈 부여", mods: { element: "SLASH", onHit: [{ status: "BLEED" }] } },
       B: { name: "끈적 가시", desc: "둔화 70%", mods: { slow: 0.7 } },
     },
     branchCost: 700,
