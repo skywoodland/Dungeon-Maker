@@ -7,7 +7,7 @@
  */
 
 import { Check, ChevronLeft, ChevronRight, Coins, Lock, Minus, Plus } from "lucide-react";
-import { useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 
 import { DECK_MAX, LORDS, LORD_IDS, LORD_TIER_COST, LORD_TIER_STAT, MONSTERS, MONSTER_IDS, SKILLS, TRAPS, TRAP_IDS } from "@/data/balance";
 import { playSfx } from "@/engine/sound";
@@ -356,6 +356,43 @@ function ListTile({ sel, active, onClick }: { sel: Sel; active: boolean; onClick
   );
 }
 
+/** 상세 패널 본문 — 넘치면 손가락으로 위아래 스크롤. 아래에 더 있으면 깜빡이는 화살표 표시 (해금 버튼이 숨어 안 보이던 문제) */
+function DetailScroll({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState(false);
+  const check = () => {
+    const el = ref.current;
+    if (el) setMore(el.scrollHeight - el.scrollTop - el.clientHeight > 6);
+  };
+  useEffect(() => {
+    check();
+    const el = ref.current;
+    if (!el) return;
+    el.scrollTop = 0;
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    if (el.firstElementChild) ro.observe(el.firstElementChild);
+    return () => ro.disconnect();
+  });
+  return (
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <div ref={ref} onScroll={check} className={cx("game-scroll min-h-0 flex-1 touch-pan-y", more && "scroll-fade")}>
+        <div>{children}</div>
+      </div>
+      {more ? (
+        <button
+          type="button"
+          aria-label="아래 더 보기"
+          onClick={() => ref.current?.scrollBy({ top: ref.current.clientHeight * 0.7, behavior: "smooth" })}
+          className="animate-bounce absolute bottom-0 left-1/2 z-10 -translate-x-1/2 rounded-full border border-black bg-amber-400 px-2 text-[10px] font-black leading-[16px] text-black shadow"
+        >
+          ▼ 아래 더 있어요
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 function BranchBox({ card, branch, toast }: { card: CardRef; branch: Branch; toast: (t: ReactNode) => void }) {
   const owned = useGameStore((s) => (s.branches[cardKey(card)] ?? []).includes(branch));
   const unlocked = useGameStore((s) => isCardUnlocked(s, card));
@@ -418,6 +455,7 @@ function CardDetail({ card, toast }: { card: CardRef; toast: (t: ReactNode) => v
 
   return (
     <>
+      <DetailScroll>
       <div>
         <div className="min-w-0">
           <p className="ec-gold text-[17px] leading-none">{def.name}</p>
@@ -450,11 +488,12 @@ function CardDetail({ card, toast }: { card: CardRef; toast: (t: ReactNode) => v
         )}
       </div>
       <p className="mt-1 text-[9.5px] font-bold text-ash">전투 중 마력 강화 Ⅰ→Ⅱ→Ⅲ (HP·ATK x1.5 · x2.2), Ⅲ에서 Ⅳ로 갈 때 해금한 갈래 중 하나를 골라요:</p>
-      <div className="game-scroll mt-0.5 flex min-h-0 flex-1 flex-col gap-1">
+      <div className="mt-0.5 flex flex-col gap-1 pb-3">
         <BranchBox card={card} branch="A" toast={toast} />
         <BranchBox card={card} branch="B" toast={toast} />
       </div>
-      <div className="mt-1.5">
+      </DetailScroll>
+      <div className="mt-1.5 shrink-0">
         {owned ? (
           <div className="flex gap-1">
             {inDeck ? (
@@ -501,6 +540,7 @@ function LordDetail({ id, toast }: { id: LordId; toast: (t: ReactNode) => void }
   const active = st.deck.lord === id;
   return (
     <>
+      <DetailScroll>
       <div>
         <div className="min-w-0">
           <p className="text-[9.5px] font-bold text-amber-300">보스 몬스터 · 직접 조작</p>
@@ -515,7 +555,7 @@ function LordDetail({ id, toast }: { id: LordId; toast: (t: ReactNode) => void }
         <StatRow label="이동" value={l.move} />
         <StatRow label={l.block ? "저지" : "사거리"} value={l.block || l.range} />
       </div>
-      <div className="game-scroll mt-1 flex min-h-0 flex-1 flex-col gap-1">
+      <div className="mt-1 flex flex-col gap-1 pb-3">
         {l.skills.map((s) => (
           <div key={s.id} className="rounded-md border border-sky-800/60 bg-sky-950/30 p-1.5">
             <p className="text-[11px] font-extrabold text-sky-100">
@@ -563,7 +603,8 @@ function LordDetail({ id, toast }: { id: LordId; toast: (t: ReactNode) => void }
         ) : null}
         <p className="text-[9.5px] leading-snug text-ash">전투 중 마력으로 Ⅰ→Ⅳ 강화 (Ⅱ·Ⅲ·Ⅳ 마력 {(Object.values(LORD_TIER_COST) as number[]).map((c) => Math.round((c * l.tierCostMul) / 5) * 5).join(" · ")}) · 쓰러지면 60초 뒤 부활 (단계 유지) · 싸우지 않으면 체력 회복</p>
       </div>
-      <div className="mt-1.5">
+      </DetailScroll>
+      <div className="mt-1.5 shrink-0">
         {owned ? (
           <GameButton variant={active ? "secondary" : "primary"} className="h-9 w-full text-[12.5px]" disabled={active} onClick={() => {
               if (st.setLord(id)) toast(`${l.name} 「${LORD_BARKS[id].pick}」`);
