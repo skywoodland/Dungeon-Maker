@@ -817,7 +817,7 @@ function layerOf(card: CardRef): "GROUND" | "TRAP" | "AIR" {
   return MONSTERS[card.id].flying ? "AIR" : "GROUND";
 }
 
-function zoneOf(card: CardRef): ZoneKind {
+export function zoneOf(card: CardRef): ZoneKind {
   return cardDef(card).zone;
 }
 

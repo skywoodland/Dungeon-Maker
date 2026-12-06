@@ -136,6 +136,12 @@ export interface RenderUi {
   ringPos: Vec2 | null;
   /** 선택한 카드 + 놓일 좌표 */
   preview: { card: CardRef; pos: Vec2 } | null;
+  /** 카드를 끌거나 고른 중 — 놓일 자리 미리보기 (ok=false 면 빨간 X) */
+  ghost?: { card: CardRef; pos: Vec2; ok: boolean } | null;
+  /** 카드를 끌거나 고른 중 — 놓을 수 있는 구역 강조 */
+  zoneHint?: "PATH" | "SIDE" | "AIR" | null;
+  /** 군주를 끌어 이동시키는 중 — 손가락 위치 */
+  lordDrag?: Vec2 | null;
   /** 스킬 조준 반경 + 커서 */
   aim: { radius: number; pos: Vec2 | null } | null;
   rally: { uid: number; pos: Vec2 | null } | null;
@@ -1275,6 +1281,79 @@ function drawFloats(c: C, s: BattleState, zoom: number) {
 
 /** 미리보기 · 조준 · 집결 표시 (월드 공간) */
 function drawOverlays(c: C, s: BattleState, ui: RenderUi, t: number) {
+  // 놓을 수 있는 구역 강조 (카드를 끌거나 고른 동안)
+  if (ui.zoneHint && ui.zoneHint !== "AIR") {
+    const half = s.map.def.pathWidth / 2;
+    const pulse = 0.75 + Math.sin(t * 5) * 0.25;
+    c.save();
+    c.lineCap = "round";
+    c.lineJoin = "round";
+    const strokeEdges = (w: number, col: string, dash?: number[]) => {
+      c.lineWidth = w;
+      c.strokeStyle = col;
+      c.setLineDash(dash ?? []);
+      c.beginPath();
+      for (const e of s.map.edges) {
+        c.moveTo(e.a.x, e.a.y);
+        c.lineTo(e.b.x, e.b.y);
+      }
+      c.stroke();
+    };
+    if (ui.zoneHint === "PATH") {
+      strokeEdges((half - 10) * 2, `rgba(74,222,128,${0.2 * pulse})`);
+    } else {
+      strokeEdges((half + 110) * 2, `rgba(74,222,128,${0.14 * pulse})`);
+      strokeEdges((half + 6) * 2, "rgba(20,12,8,0.45)");
+    }
+    c.restore();
+  }
+  if (ui.ghost) {
+    const { card, pos, ok } = ui.ghost;
+    if (ok) {
+      const def = card.kind === "MONSTER" ? MONSTERS[card.id] : TRAPS[card.id];
+      const reach = card.kind === "MONSTER" ? Math.max(MONSTERS[card.id].range, MONSTERS[card.id].detect) : Math.max(TRAPS[card.id].range, TRAPS[card.id].aoe, TRAPS[card.id].trigger);
+      if (reach > 0) ring(c, pos, reach, "rgba(134,239,172,0.9)", "rgba(134,239,172,0.12)", 2, [8, 6]);
+      ring(c, pos, def.size * 1.1, "#86efac", "rgba(134,239,172,0.25)", 2.5);
+      c.save();
+      c.globalAlpha = 0.7;
+      c.translate(pos.x, pos.y);
+      drawSprite(c, card.kind === "MONSTER" ? MONSTERS[card.id].sprites[0] : card.id, def.size * 1.05, { t });
+      c.restore();
+    } else {
+      ring(c, pos, 18, "#f87171", "rgba(248,113,113,0.25)", 3);
+      c.save();
+      c.strokeStyle = "#fca5a5";
+      c.lineWidth = 4;
+      c.lineCap = "round";
+      c.beginPath();
+      c.moveTo(pos.x - 8, pos.y - 8);
+      c.lineTo(pos.x + 8, pos.y + 8);
+      c.moveTo(pos.x + 8, pos.y - 8);
+      c.lineTo(pos.x - 8, pos.y + 8);
+      c.stroke();
+      c.restore();
+    }
+  }
+  // 군주 이동: 끄는 중이면 손가락까지, 걷는 중이면 목적지까지 점선 + 깃발 고리
+  {
+    const lord = lordUnit(s);
+    const dest = ui.lordDrag ?? (lord && !lord.dead ? lord.moveTo : null);
+    if (lord && !lord.dead && dest) {
+      c.save();
+      c.strokeStyle = "rgba(253,224,71,0.9)";
+      c.lineWidth = 3;
+      c.setLineDash([10, 8]);
+      c.lineDashOffset = -t * 40;
+      c.beginPath();
+      c.moveTo(lord.pos.x, lord.pos.y);
+      c.lineTo(dest.x, dest.y);
+      c.stroke();
+      c.restore();
+      const pr = 14 + Math.sin(t * 8) * 3;
+      ring(c, dest, pr, "#fde047", "rgba(253,224,71,0.22)", 3);
+      ring(c, dest, 5, "#fde047", "#fde047", 1);
+    }
+  }
   if (ui.ringPos && !ui.preview) {
     ring(c, ui.ringPos, 10, "#fde68a", "rgba(253,230,138,0.25)", 2);
   }

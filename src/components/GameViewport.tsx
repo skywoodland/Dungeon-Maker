@@ -132,6 +132,40 @@ export function GameViewport({ children }: { children: ReactNode }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const safeRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState<number | null>(null);
+  // 실제 보이는 화면 크기 (px). 폰에서 앱을 나갔다 오면 100dvh 가 옛 값(전체 화면 때 높이)에 머물러
+  // 게임 화면이 아래로 밀리고 아래가 잘렸다 → 보이는 크기를 직접 재서 쓰고, 돌아올 때마다 다시 잰다.
+  const [vp, setVp] = useState<{ w: number; h: number } | null>(null);
+  useEffect(() => {
+    const measure = () => {
+      const v = window.visualViewport;
+      const w = Math.round(v?.width ?? window.innerWidth);
+      const h = Math.round(Math.min(v?.height ?? window.innerHeight, window.innerHeight));
+      setVp((p) => (p && p.w === w && p.h === h ? p : { w, h }));
+      if (window.scrollX || window.scrollY) window.scrollTo(0, 0);
+    };
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    const remeasure = () => {
+      measure();
+      // 주소창 · 전체 화면 전환은 몇 백 ms 뒤에 크기가 확정되는 브라우저가 많다
+      for (const ms of [120, 350, 800, 1500]) timers.push(setTimeout(measure, ms));
+    };
+    remeasure();
+    const onVis = () => {
+      if (!document.hidden) remeasure();
+    };
+    const evs = ["resize", "orientationchange", "pageshow", "focus"] as const;
+    evs.forEach((e) => window.addEventListener(e, remeasure));
+    window.visualViewport?.addEventListener("resize", remeasure);
+    document.addEventListener("visibilitychange", onVis);
+    document.addEventListener("fullscreenchange", remeasure);
+    return () => {
+      evs.forEach((e) => window.removeEventListener(e, remeasure));
+      window.visualViewport?.removeEventListener("resize", remeasure);
+      document.removeEventListener("visibilitychange", onVis);
+      document.removeEventListener("fullscreenchange", remeasure);
+      timers.forEach(clearTimeout);
+    };
+  }, []);
 
   const transitioning = useGameStore((s) => s.transitioning);
   const overlay = useGameStore((s) => s.overlay);
@@ -178,8 +212,8 @@ export function GameViewport({ children }: { children: ReactNode }) {
   return (
     <div
       ref={rootRef}
-      className="relative h-dvh w-screen overflow-hidden select-none bg-[#0a0a0c]"
-      style={{ backgroundColor: LETTERBOX_COLOR, overscrollBehavior: "none" }}
+      className={vp ? "fixed top-0 left-0 overflow-hidden select-none bg-[#0a0a0c]" : "relative h-dvh w-screen overflow-hidden select-none bg-[#0a0a0c]"}
+      style={{ backgroundColor: LETTERBOX_COLOR, overscrollBehavior: "none", ...(vp ? { width: vp.w, height: vp.h } : null) }}
       onContextMenu={(e) => e.preventDefault()}
     >
       {/* 노치·홈 인디케이터를 피한 안전 영역 — 게임 화면은 이 안에 맞춰 확대 */}
