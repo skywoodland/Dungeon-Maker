@@ -76,7 +76,7 @@ function Shop() {
   const shelf = weeklyShelf();
   return (
     <>
-      <p className="mb-2 text-[11px] text-ash">
+      <p className="mb-2 text-[12px] text-ash">
         매주 월요일에 진열이 바뀌어요 · 다음 진열까지 <b className="text-amber-200">{daysToNextShelf()}일</b> · 외형은 능력치에 영향이 없어요
       </p>
       <div className="grid grid-cols-3 gap-2">
@@ -84,12 +84,12 @@ function Shop() {
           const have = owned.includes(c.id);
           return (
             <div key={c.id} className={cx("flex flex-col items-center rounded-lg border p-2 text-center", have ? "border-emerald-700/60 bg-emerald-950/30" : "border-amber-800/50 bg-black/40")}>
-              <span className="self-start rounded bg-black/50 px-1 text-[9px] font-bold text-amber-300/90">{KIND_LABEL[c.kind]}</span>
+              <span className="self-start rounded bg-black/50 px-1 text-[10.5px] font-bold text-amber-300/90">{KIND_LABEL[c.kind]}</span>
               <CosmeticPreview kind="cosmetic" def={c} size={70} />
               <p className="text-[12.5px] font-extrabold text-bone">{c.name}</p>
-              <p className="line-clamp-2 min-h-[26px] text-[9.5px] leading-tight text-ash">{c.kind === "MONSTER" || c.kind === "TRAP" ? `${slotName(c.slot)} · ` : ""}{c.desc}</p>
+              <p className="line-clamp-2 min-h-[26px] text-[11px] leading-tight text-ash">{c.kind === "MONSTER" || c.kind === "TRAP" ? `${slotName(c.slot)} · ` : ""}{c.desc}</p>
               {have ? (
-                <p className="mt-1.5 flex h-8 items-center gap-1 text-[11px] font-bold text-emerald-300">
+                <p className="mt-1.5 flex h-8 items-center gap-1 text-[12px] font-bold text-emerald-300">
                   <Check className="size-3.5" /> 보유 중
                 </p>
               ) : (
@@ -112,7 +112,7 @@ function Shop() {
           );
         })}
       </div>
-      <p className="mt-2 text-center text-[10px] text-ash/80">
+      <p className="mt-2 text-center text-[11.5px] text-ash/80">
         전체 외형 {COSMETICS.length}종 중 {owned.length}종 보유
       </p>
       {toast.node}
@@ -133,7 +133,7 @@ function Mine() {
         const cur = equipped[slot];
         return (
           <div key={slot} className="flex items-center gap-2 rounded-lg border border-stone-700 bg-black/40 p-1.5">
-            <p className="w-[78px] shrink-0 text-[11.5px] font-extrabold text-bone">{slotName(slot)}</p>
+            <p className="w-[78px] shrink-0 text-[12.5px] font-extrabold text-bone">{slotName(slot)}</p>
             <div className="flex flex-wrap gap-1.5">
               <button
                 type="button"
@@ -141,7 +141,7 @@ function Mine() {
                 className={cx("flex flex-col items-center rounded-md border p-1", !cur ? "border-amber-400 bg-amber-950/50" : "border-stone-700 bg-stone-950/60")}
               >
                 <CosmeticPreview kind="default" slot={slot} size={44} />
-                <span className="text-[9.5px] text-ash">기본</span>
+                <span className="text-[11px] text-ash">기본</span>
               </button>
               {mine.map((c) => (
                 <button
@@ -151,7 +151,7 @@ function Mine() {
                   className={cx("flex flex-col items-center rounded-md border p-1", cur === c.id ? "border-amber-400 bg-amber-950/50" : "border-stone-700 bg-stone-950/60")}
                 >
                   <CosmeticPreview kind="cosmetic" def={c} size={44} />
-                  <span className="max-w-[64px] truncate text-[9.5px] text-bone/90">{c.name}</span>
+                  <span className="max-w-[64px] truncate text-[11px] text-bone/90">{c.name}</span>
                 </button>
               ))}
             </div>
@@ -180,13 +180,13 @@ function Hall() {
             <div className="h-full rounded-full bg-gradient-to-r from-amber-600 to-amber-300" style={{ width: `${(fame / FAME_MAX) * 100}%` }} />
           </div>
         </div>
-        <p className="text-right text-[10.5px] leading-tight text-ash">
+        <p className="text-right text-[12px] leading-tight text-ash">
           던전 명성 <b className="text-amber-200">{fame}</b> / {FAME_MAX}
           <br />
           {next ? `다음 칭호「${next.title}」까지 ${next.min - fame}` : "최고 칭호!"}
         </p>
       </div>
-      <p className="mb-2 text-[10.5px] text-ash">물리친 적의 전리품을 진열해요. 진열품은 타이틀 화면의 대전당에도 걸려요. 전투 능력에는 영향이 없어요.</p>
+      <p className="mb-2 text-[12px] text-ash">물리친 적의 전리품을 진열해요. 진열품은 타이틀 화면의 대전당에도 걸려요. 전투 능력에는 영향이 없어요.</p>
       <div className="grid grid-cols-5 gap-1.5">
         {TROPHIES.map((t) => {
           const e = ENEMIES[t.id];
@@ -202,17 +202,17 @@ function Hall() {
               )}
             >
               <CosmeticPreview kind="trophy" sprite={e.sprite} owned={have} boss={boss} size={52} />
-              <p className={cx("w-full truncate text-[10px] font-extrabold", have ? "text-amber-100" : "text-bone/70")}>{open || have ? t.name : "???"}</p>
-              <p className="text-[8.5px] text-ash">
+              <p className={cx("w-full truncate text-[11.5px] font-extrabold", have ? "text-amber-100" : "text-bone/70")}>{open || have ? t.name : "???"}</p>
+              <p className="text-[10px] text-ash">
                 {e.name} · 명성 +{t.fame}
               </p>
               {have ? (
-                <p className="mt-0.5 flex h-7 items-center text-[10px] font-bold text-emerald-300">
+                <p className="mt-0.5 flex h-7 items-center text-[11.5px] font-bold text-emerald-300">
                   <Check className="size-3" /> 진열됨
                 </p>
               ) : open ? (
                 <GameButton
-                  className="mt-0.5 h-7 w-full px-1 text-[10.5px]"
+                  className="mt-0.5 h-7 w-full px-1 text-[12px]"
                   disabled={gold < t.price}
                   onClick={() => {
                     const r = buy(t.id);
@@ -225,7 +225,7 @@ function Hall() {
                   <Coins className="size-3" /> {fmt(t.price)}
                 </GameButton>
               ) : (
-                <p className="mt-0.5 flex h-7 items-center gap-0.5 text-[9px] text-stone-500">
+                <p className="mt-0.5 flex h-7 items-center gap-0.5 text-[10.5px] text-stone-500">
                   <Lock className="size-3" /> {getStage("NORMAL", t.afterStage).label} 클리어
                 </p>
               )}

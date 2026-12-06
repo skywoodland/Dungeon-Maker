@@ -22,16 +22,16 @@ export function GuideCard({ guide, onClose, onSkipAll, battle = false }: { guide
             <SpriteToken id={BUTLER.sprite} size={32} animate={false} />
           </span>
           <div className="min-w-0">
-            <p className="flex items-center gap-1 text-[9.5px] font-bold text-emerald-300/90">
+            <p className="flex items-center gap-1 text-[11px] font-bold text-emerald-300/90">
               <BookOpen className="size-3" /> {BUTLER.name}의 안내
             </p>
             <p className="text-[15px] leading-tight font-extrabold text-bone">{guide.title}</p>
           </div>
-          {battle ? <span className="ml-auto rounded border border-amber-400/60 bg-amber-950/70 px-1.5 py-px text-[9.5px] font-black text-amber-200">일시정지 중</span> : null}
+          {battle ? <span className="ml-auto rounded border border-amber-400/60 bg-amber-950/70 px-1.5 py-px text-[11px] font-black text-amber-200">일시정지 중</span> : null}
         </div>
         <ul className="mt-2 space-y-1">
           {guide.lines.map((l, i) => (
-            <li key={i} className="flex gap-1.5 text-[11.5px] leading-snug text-stone-200">
+            <li key={i} className="flex gap-1.5 text-[12.5px] leading-snug text-stone-200">
               <span className="mt-[5px] size-1.5 shrink-0 rounded-full bg-sky-400" />
               <span>{l}</span>
             </li>
@@ -39,7 +39,7 @@ export function GuideCard({ guide, onClose, onSkipAll, battle = false }: { guide
         </ul>
         <div className="mt-3 flex items-center gap-2">
           {onSkipAll ? (
-            <button type="button" onClick={onSkipAll} className="text-[10px] font-bold text-stone-500 underline underline-offset-2 active:text-stone-300">
+            <button type="button" onClick={onSkipAll} className="text-[11.5px] font-bold text-stone-500 underline underline-offset-2 active:text-stone-300">
               튜토리얼 모두 건너뛰기
             </button>
           ) : null}

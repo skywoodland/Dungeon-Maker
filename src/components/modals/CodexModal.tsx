@@ -15,7 +15,7 @@ import { SpriteToken } from "../ui/SpriteToken";
 type Tab = "MONSTER" | "TRAP" | "LORD" | "ENEMY" | "TERMS";
 
 function Chip({ children, className }: { children: ReactNode; className?: string }) {
-  return <span className={cx("rounded px-1.5 py-px text-[10px] font-bold text-white shadow-[0_1px_0_rgb(0_0_0/0.3)]", className ?? "bg-[#6b4a2a]")}>{children}</span>;
+  return <span className={cx("rounded px-1.5 py-px text-[11.5px] font-bold text-white shadow-[0_1px_0_rgb(0_0_0/0.3)]", className ?? "bg-[#6b4a2a]")}>{children}</span>;
 }
 
 type Item = { key: string; sprite: string; name: string; dim?: boolean; chips: ReactNode; stats: string; desc: string; extra?: ReactNode; lore?: string; ring?: "red" | "gold" };
@@ -25,10 +25,10 @@ function Branches({ a, b }: { a: { name: string; desc: string }; b: { name: stri
     <div className="mt-2 grid grid-cols-2 gap-1.5">
       {[a, b].map((x, i) => (
         <div key={i} className="rounded border border-[#8a6a3a] bg-[#fff6dc]/60 px-1.5 py-1">
-          <p className="text-[10.5px] font-extrabold text-[#5a2a8a]">
+          <p className="text-[12px] font-extrabold text-[#5a2a8a]">
             Ⅳ{i ? "B" : "A"} {x.name}
           </p>
-          <p className="text-[10px] leading-snug text-[#4a3018]">{x.desc}</p>
+          <p className="text-[11.5px] leading-snug text-[#4a3018]">{x.desc}</p>
         </div>
       ))}
     </div>
@@ -115,7 +115,7 @@ export function CodexModal() {
                 extra: (
                   <div className="mt-2 space-y-1">
                     {l.skills.map((sk) => (
-                      <p key={sk.id} className="text-[10.5px] leading-snug text-[#3a2410]">
+                      <p key={sk.id} className="text-[12px] leading-snug text-[#3a2410]">
                         <span className="font-extrabold text-[#1f4a8a]">{SKILLS[sk.id].name}</span> ({sk.cd}초) — {SKILLS[sk.id].desc}
                       </p>
                     ))}
@@ -143,8 +143,8 @@ export function CodexModal() {
                   lore: LORE_ENEMY[id],
                   extra: (
                     <div className="mt-2 space-y-0.5">
-                      <p className="text-[10.5px] leading-snug text-[#3a2410]">{enemyTags(id).map((t) => `${t.icon} ${t.text}`).join("  ")}</p>
-                      <p className="text-[10.5px] font-bold text-emerald-800">약점 · {enemyWeakness(id)}</p>
+                      <p className="text-[12px] leading-snug text-[#3a2410]">{enemyTags(id).map((t) => `${t.icon} ${t.text}`).join("  ")}</p>
+                      <p className="text-[12px] font-bold text-emerald-800">약점 · {enemyWeakness(id)}</p>
                     </div>
                   ),
                 };
@@ -172,7 +172,7 @@ export function CodexModal() {
                 )}
               >
                 <GameIcon name={t.icon} size={24} />
-                <span className={cx("mt-0.5 text-[10.5px] font-extrabold", on ? "text-[#3a1e04]" : "ec-text")}>{t.label}</span>
+                <span className={cx("mt-0.5 text-[12px] font-extrabold", on ? "text-[#3a1e04]" : "ec-text")}>{t.label}</span>
               </button>
             );
           })}
@@ -186,7 +186,7 @@ export function CodexModal() {
               {GLOSSARY.map((g) => (
                 <div key={g.term} className="border-b border-dashed border-[#a07a44] pb-1.5">
                   <p className="text-[13px] font-extrabold text-[#7a2a0a]">{g.term}</p>
-                  <p className="mt-0.5 text-[11px] leading-snug text-[#3a2410]">{g.text}</p>
+                  <p className="mt-0.5 text-[12px] leading-snug text-[#3a2410]">{g.text}</p>
                 </div>
               ))}
             </div>
@@ -195,7 +195,7 @@ export function CodexModal() {
               {/* 왼쪽 페이지 — 초상화 목록 */}
               <div className="flex w-1/2 flex-col py-2 pr-4 pl-3">
                 <p className="text-center font-[family-name:var(--font-display)] text-[17px] text-[#5a2e0a]">{TABS.find((t) => t.value === tab)?.label} 도감</p>
-                <p className="text-center text-[9.5px] text-[#7a5a34]">수치는 Ⅰ단계 · 1챕터 기준</p>
+                <p className="text-center text-[11px] text-[#7a5a34]">수치는 Ⅰ단계 · 1챕터 기준</p>
                 <div className="game-scroll mt-1.5 grid flex-1 grid-cols-4 content-start gap-x-1 gap-y-1.5">
                   {items.map((it, i) => {
                     const on = sel?.key === it.key;
@@ -204,7 +204,7 @@ export function CodexModal() {
                         <span className={cx("ec-ring ec-ring-thin relative flex size-[50px] items-center justify-center overflow-hidden", it.ring === "red" && "ec-ring-red", on && "ring-[3px] ring-[#ffd34d] ring-offset-1 ring-offset-[#e8d2a4]", it.dim && "grayscale brightness-50")}>
                           <SpriteToken id={it.sprite} size={46} animate={false} />
                         </span>
-                        <span className={cx("mt-0.5 w-full truncate text-center text-[10px] font-bold", on ? "text-[#7a2a0a]" : "text-[#4a3018]")}>{it.dim ? "???" : it.name}</span>
+                        <span className={cx("mt-0.5 w-full truncate text-center text-[11.5px] font-bold", on ? "text-[#7a2a0a]" : "text-[#4a3018]")}>{it.dim ? "???" : it.name}</span>
                       </button>
                     );
                   })}
@@ -222,11 +222,11 @@ export function CodexModal() {
                       <div className="mt-1 flex flex-wrap gap-1">{sel.chips}</div>
                     </div>
                   </div>
-                  <p className="mt-2 rounded bg-[#5a3a1c]/10 px-1.5 py-1 font-mono text-[10.5px] text-[#5a2e0a] tabular-nums">{sel.stats}</p>
-                  <p className="mt-1.5 text-[11.5px] leading-snug text-[#3a2410]">{sel.desc}</p>
+                  <p className="mt-2 rounded bg-[#5a3a1c]/10 px-1.5 py-1 font-mono text-[12px] text-[#5a2e0a] tabular-nums">{sel.stats}</p>
+                  <p className="mt-1.5 text-[12.5px] leading-snug text-[#3a2410]">{sel.desc}</p>
                   {sel.extra}
-                  {sel.lore ? <p className="mt-2 border-l-2 border-[#a07a44] pl-2 text-[10.5px] leading-snug text-[#6a4a2a] italic">{sel.lore}</p> : null}
-                  {sel.dim ? <p className="mt-2 text-center text-[10.5px] font-bold text-[#8a2a1a]">아직 해금되지 않았습니다</p> : null}
+                  {sel.lore ? <p className="mt-2 border-l-2 border-[#a07a44] pl-2 text-[12px] leading-snug text-[#6a4a2a] italic">{sel.lore}</p> : null}
+                  {sel.dim ? <p className="mt-2 text-center text-[12px] font-bold text-[#8a2a1a]">아직 해금되지 않았습니다</p> : null}
                 </div>
               ) : null}
             </>

@@ -65,7 +65,7 @@ export function LoadingScene() {
       </div>
 
       <div className="relative mt-auto mb-[40px] w-[340px]">
-        <div className="mb-1.5 flex justify-between font-mono text-[10px] text-amber-200/70">
+        <div className="mb-1.5 flex justify-between font-mono text-[11.5px] text-amber-200/70">
           <span>{pct < 40 ? "던전 문을 여는 중" : pct < 80 ? "몬스터 소집 중" : "횃불 점화 중"}...</span>
           <span className="tabular-nums">{pct}%</span>
         </div>
@@ -78,8 +78,8 @@ export function LoadingScene() {
           </div>
         </div>
         <div className="panel-stone mt-4 rounded-lg px-3 py-2 text-center">
-          <span className="mr-1.5 text-[10px] font-extrabold text-amber-400">TIP</span>
-          <span className="text-[11px] text-bone/80">{tip}</span>
+          <span className="mr-1.5 text-[11.5px] font-extrabold text-amber-400">TIP</span>
+          <span className="text-[12px] text-bone/80">{tip}</span>
         </div>
       </div>
     </div>

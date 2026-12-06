@@ -102,7 +102,7 @@ export function DungeonBackdrop({ intensity = 1 }: { intensity?: number }) {
 export function GameLogo({ small }: { small?: boolean }) {
   return (
     <div className="flex flex-col items-center">
-      <p className={small ? "text-[10px] font-bold tracking-[0.5em] text-amber-500/80" : "text-[11px] font-bold tracking-[0.55em] text-amber-500/80"}>
+      <p className={small ? "text-[11.5px] font-bold tracking-[0.5em] text-amber-500/80" : "text-[12px] font-bold tracking-[0.55em] text-amber-500/80"}>
         KEEP OUT, ADVENTURERS
       </p>
       <h1
@@ -115,7 +115,7 @@ export function GameLogo({ small }: { small?: boolean }) {
       </h1>
       <div className="mt-1.5 flex items-center gap-2">
         <span className="h-px w-10 bg-gradient-to-r from-transparent to-amber-600" />
-        <span className="text-[10px] font-bold tracking-[0.3em] text-amber-200/70">여긴 우리 집이다</span>
+        <span className="text-[11.5px] font-bold tracking-[0.3em] text-amber-200/70">여긴 우리 집이다</span>
         <span className="h-px w-10 bg-gradient-to-l from-transparent to-amber-600" />
       </div>
     </div>
