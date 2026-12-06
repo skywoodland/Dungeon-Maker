@@ -378,17 +378,20 @@ function DetailScroll({ children }: { children: ReactNode }) {
     <div className="relative flex min-h-0 flex-1 flex-col">
       <div ref={ref} onScroll={check} className={cx("game-scroll min-h-0 flex-1 touch-pan-y", more && "scroll-fade")}>
         <div>{children}</div>
+        {/* 스크롤 영역 안(sticky)에 두어야 이 표시 위에서 손가락을 밀어도 스크롤된다 */}
+        {more ? (
+          <div className="pointer-events-none sticky bottom-0 z-10 flex h-0 justify-center">
+            <button
+              type="button"
+              aria-label="아래 더 보기"
+              onClick={() => ref.current?.scrollBy({ top: ref.current.clientHeight * 0.7, behavior: "smooth" })}
+              className="pointer-events-auto absolute bottom-0 animate-bounce rounded-full border border-black bg-amber-400 px-2 text-[10px] font-black leading-[16px] text-black shadow"
+            >
+              ▼ 아래 더 있어요
+            </button>
+          </div>
+        ) : null}
       </div>
-      {more ? (
-        <button
-          type="button"
-          aria-label="아래 더 보기"
-          onClick={() => ref.current?.scrollBy({ top: ref.current.clientHeight * 0.7, behavior: "smooth" })}
-          className="animate-bounce absolute bottom-0 left-1/2 z-10 -translate-x-1/2 rounded-full border border-black bg-amber-400 px-2 text-[10px] font-black leading-[16px] text-black shadow"
-        >
-          ▼ 아래 더 있어요
-        </button>
-      ) : null}
     </div>
   );
 }
