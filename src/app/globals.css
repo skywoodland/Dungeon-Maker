@@ -88,6 +88,9 @@ body {
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
+  /* 페이지 자체는 절대 스크롤되지 않게 (앱 복귀 뒤 화면이 밀리는 것 방지) */
+  overflow: hidden;
+  height: 100%;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
 }

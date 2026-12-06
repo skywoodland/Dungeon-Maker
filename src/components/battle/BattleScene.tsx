@@ -62,6 +62,7 @@ import {
   upgradeCost,
   upgradeLord,
   wavesCleared,
+  zoneOf,
   zonesAt,
   type BattleEvent,
   type BattleState,
@@ -198,6 +199,9 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
     aim: null,
     rally: null,
     lordSelected: false,
+    ghost: null,
+    zoneHint: null,
+    lordDrag: null,
     selectedSkull: null,
     flashSubCore: null,
     screenFx,
@@ -216,6 +220,9 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
   const [rallyUid, setRallyUid] = useState<number | null>(null);
   const [lordSelected, setLordSelected] = useState(false);
   const [skullSel, setSkullSel] = useState<string | null>(null);
+  /** 아래 카드 줄에서 눌러 고른 카드 (덱 순번) — 맵을 누르면 그 자리에 소환 */
+  const [armed, setArmed] = useState<number | null>(null);
+  const armedRef = useRef<number | null>(null);
   /** 눌러 본 적 (정보 바) */
   const [enemyUid, setEnemyUid] = useState<number | null>(null);
   const meter = useGameStore((st) => st.settings.damageMeter);
@@ -556,18 +563,23 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
     setRallyUid(null);
     setLordSelected(false);
     setSkullSel(null);
+    setArmed(null);
+    armedRef.current = null;
     uiRef.current.selectedUid = null;
     uiRef.current.ringPos = null;
     uiRef.current.preview = null;
     uiRef.current.aim = null;
     uiRef.current.rally = null;
+    uiRef.current.ghost = null;
+    uiRef.current.zoneHint = null;
+    uiRef.current.lordDrag = null;
   }, []);
 
   // 키보드: Esc = 취소 / 일시정지
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        if (aimRef.current !== null || ring || rallyUid !== null || lordSelected) closeAll();
+        if (aimRef.current !== null || ring || rallyUid !== null || lordSelected || armedRef.current !== null) closeAll();
         else if (!ended.current) setPaused((p) => !p);
       }
     };
@@ -586,8 +598,43 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
   /* ---------------- 입력 ---------------- */
 
   const pointers = useRef(new Map<number, Vec2>());
+  /** 문서 전체에서 지금 눌려 있는 포인터 — 버튼 · 메뉴 위에서 손을 떼도 놓치지 않게 */
+  const livePointers = useRef(new Set<number>());
+  useEffect(() => {
+    const down = (e: PointerEvent) => livePointers.current.add(e.pointerId);
+    const up = (e: PointerEvent) => {
+      livePointers.current.delete(e.pointerId);
+      // 캔버스 밖(버튼 · 메뉴 · 화면 밖)에서 떼어진 손가락도 제스처에서 뺀다
+      if (pointers.current.has(e.pointerId) && e.target !== wrapRef.current && !wrapRef.current?.contains(e.target as Node)) {
+        pointers.current.delete(e.pointerId);
+        if (pointers.current.size === 0) gesture.current = null;
+      }
+    };
+    const reset = () => {
+      livePointers.current.clear();
+      pointers.current.clear();
+      gesture.current = null;
+      uiRef.current.lordDrag = null;
+    };
+    const onVis = () => {
+      if (document.hidden) reset();
+    };
+    window.addEventListener("pointerdown", down, true);
+    window.addEventListener("pointerup", up, true);
+    window.addEventListener("pointercancel", up, true);
+    window.addEventListener("blur", reset);
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      window.removeEventListener("pointerdown", down, true);
+      window.removeEventListener("pointerup", up, true);
+      window.removeEventListener("pointercancel", up, true);
+      window.removeEventListener("blur", reset);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, []);
   const gesture = useRef<
     | { mode: "tap"; start: Vec2; cam0: Camera; moved: boolean; id: number }
+    | { mode: "lord"; start: Vec2; moved: boolean; id: number }
     | { mode: "pinch"; d0: number; mid0: Vec2; cam0: Camera }
     | null
   >(null);
@@ -604,11 +651,29 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
 
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (result) return;
+    // 첫 손가락(isPrimary)이면 화면에 다른 손가락이 없다는 뜻 — 떼는 신호를 놓쳐 남아 있던 '유령 손가락'을 비운다.
+    // (유령이 남으면 한 손가락이 핀치로 처리돼 혼자 확대 · 축소되고 탭이 전혀 안 먹었다)
+    if (e.isPrimary || e.pointerType === "mouse") {
+      pointers.current.clear();
+      gesture.current = null;
+      uiRef.current.lordDrag = null;
+    }
+    // 실제로 닿아 있지 않은 포인터도 정리 (터치 수보다 많이 기억하고 있으면)
+    for (const id of [...pointers.current.keys()]) {
+      if (id !== e.pointerId && !livePointers.current.has(id)) pointers.current.delete(id);
+    }
     (e.target as Element).setPointerCapture?.(e.pointerId);
     const p = toVirtual(e);
     pointers.current.set(e.pointerId, p);
-    if (pointers.current.size === 1) gesture.current = { mode: "tap", start: p, cam0: { ...camRef.current }, moved: false, id: e.pointerId };
-    else if (pointers.current.size === 2) {
+    if (pointers.current.size === 1) {
+      // 군주를 누르고 끌면 → 손가락을 뗀 곳으로 이동 (조준 · 깃발 · 카드 고르기 중에는 제외)
+      const s = sRef.current;
+      const lord = lordUnit(s);
+      const w = screenToWorld(camRef.current, p);
+      const onLord = !!lord && !lord.dead && s.cfg.features.lordMove && aimSlot === null && rallyUid === null && armedRef.current === null && Math.hypot(lord.pos.x - w.x, lord.pos.y - w.y) < lord.size + 22 / camRef.current.zoom;
+      gesture.current = onLord ? { mode: "lord", start: p, moved: false, id: e.pointerId } : { mode: "tap", start: p, cam0: { ...camRef.current }, moved: false, id: e.pointerId };
+    } else if (pointers.current.size === 2) {
+      uiRef.current.lordDrag = null;
       const { d, mid } = pinchInfo();
       gesture.current = { mode: "pinch", d0: d, mid0: mid, cam0: { ...camRef.current } };
       if (ring) closeRing();
@@ -629,6 +694,14 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
       const z = limitZoom((g.cam0.zoom * d) / g.d0);
       const c = zoomAt(g.cam0, g.mid0, z);
       setCam({ zoom: c.zoom, x: c.x - (mid.x - g.mid0.x) / c.zoom, y: c.y - (mid.y - g.mid0.y) / c.zoom });
+    } else if (g.mode === "lord" && g.id === e.pointerId) {
+      if (!g.moved && Math.hypot(p.x - g.start.x, p.y - g.start.y) > DRAG_SLOP) {
+        g.moved = true;
+        if (ring) closeRing();
+        setSkullSel(null);
+        setLordSelected(true);
+      }
+      if (g.moved) uiRef.current.lordDrag = screenToWorld(camRef.current, p);
     } else if (g.mode === "tap" && g.id === e.pointerId) {
       const dx = p.x - g.start.x;
       const dy = p.y - g.start.y;
@@ -645,12 +718,28 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
     const p = toVirtual(e);
     const g = gesture.current;
     pointers.current.delete(e.pointerId);
+    if (g?.mode === "lord" && g.id === e.pointerId) {
+      const dest = uiRef.current.lordDrag;
+      uiRef.current.lordDrag = null;
+      if (!g.moved) handleTap(p);
+      else if (dest) {
+        commandLord(sRef.current, dest);
+        setLordSelected(false);
+      }
+    }
     if (g?.mode === "tap" && g.id === e.pointerId && !g.moved) handleTap(p);
     if (pointers.current.size === 0) gesture.current = null;
     else if (pointers.current.size === 1) {
       const [id, q] = [...pointers.current.entries()][0];
       gesture.current = { mode: "tap", start: q, cam0: { ...camRef.current }, moved: true, id };
     }
+  };
+
+  /** 브라우저가 터치를 가져가면(시스템 제스처 등) 아무 동작 없이 정리 — 유령 탭 방지 */
+  const onPointerCancel = (e: ReactPointerEvent<HTMLDivElement>) => {
+    pointers.current.delete(e.pointerId);
+    uiRef.current.lordDrag = null;
+    if (pointers.current.size === 0) gesture.current = null;
   };
 
   const onWheel = (e: ReactWheelEvent<HTMLDivElement>) => {
@@ -714,6 +803,12 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
       uiRef.current.aim = null;
       return;
     }
+    // 2-1) 아래 카드 줄에서 고른 카드 → 누른 곳에 소환
+    if (armed !== null) {
+      const card = s.cfg.deck.cards[armed];
+      if (card && tryPlace(card, w)) arm(null);
+      return;
+    }
     // 3) 집결 깃발
     if (rallyUid !== null) {
       setRally(s, rallyUid, w);
@@ -724,7 +819,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
     }
     // 4) 군주 이동 — 선택된 상태에서 맵을 누르면 그곳으로 걸어간다
     const lord = lordUnit(s);
-    const onLordBody = !!lord && !lord.dead && Math.hypot(lord.pos.x - w.x, lord.pos.y - w.y) < lord.size + tol;
+    const onLordBody = !!lord && !lord.dead && Math.hypot(lord.pos.x - w.x, lord.pos.y - w.y) < lord.size + tol * 1.6;
     if (lordSelected) {
       if (onLordBody) {
         // 군주를 두 번 누르면 군주 중심으로 이동 (선택 유지), 천천히 다시 누르면 선택 해제
@@ -815,23 +910,88 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
 
   const onBuildPick = (i: number) => {
     if (!ring || ring.kind !== "BUILD") return;
-    const s = sRef.current;
     const card = ring.cards[i];
-    if (ring.selected !== i) {
-      const pos = resolvePlacement(s, card, ring.world) ?? ring.world;
-      uiRef.current.preview = { card, pos };
-      setRing({ ...ring, selected: i });
-      return;
-    }
-    const r = placeCard(s, card, ring.world);
-    if ("fail" in r) {
-      if (r.fail === "MANA") toast.show(`마력 부족 — ${manaWait(cardCost(s, card))}초 뒤`);
-      else if (r.fail === "COMMAND") toast.show("지휘 가득 — 회수하거나 보조 코어를 지키세요");
-      else toast.show("자리가 없어요");
-      return;
-    }
-    closeRing();
+    // 한 번 누르면 바로 소환 (예전: 한 번 = 미리보기, 두 번 = 소환 → 헷갈림)
+    if (tryPlace(card, ring.world)) closeRing();
   };
+
+  /** 카드 소환 시도 — 실패하면 이유를 알려 준다 */
+  const tryPlace = (card: CardRef, w: Vec2): boolean => {
+    const s = sRef.current;
+    const r = placeCard(s, card, w);
+    if (!("fail" in r)) return true;
+    if (r.fail === "MANA") toast.show(`마력 부족 — ${manaWait(cardCost(s, card))}초 뒤`);
+    else if (r.fail === "COMMAND") toast.show("지휘 가득 — 회수하거나 보조 코어를 지키세요");
+    else if (r.fail === "ZONE") toast.show(zoneOf(card) === "PATH" ? "길 위에 놓아 주세요 (초록색 길)" : zoneOf(card) === "SIDE" ? "길 옆 땅에 놓아 주세요 (초록색 테두리)" : "여기에는 둘 수 없어요");
+    else toast.show("자리가 없어요");
+    return false;
+  };
+
+  /** 아래 카드 고르기 / 풀기 */
+  const arm = (i: number | null) => {
+    armedRef.current = i;
+    setArmed(i);
+    const card = i === null ? undefined : sRef.current.cfg.deck.cards[i];
+    uiRef.current.zoneHint = card ? zoneOf(card) : null;
+    if (card) {
+      setRing(null);
+      setEnemyUid(null);
+      setLordSelected(false);
+      setSkullSel(null);
+      uiRef.current.selectedUid = null;
+      uiRef.current.ringPos = null;
+      uiRef.current.preview = null;
+    }
+  };
+
+  /** 카드 끌어 놓기 — 손가락보다 조금 위에 놓일 자리를 보여 준다 (손가락에 가려지지 않게) */
+  const DRAG_LIFT = 30;
+  const onCardDown = (e: ReactPointerEvent<HTMLButtonElement>, i: number) => {
+    if (result || (e.pointerType === "mouse" && e.button !== 0)) return;
+    e.stopPropagation();
+    const card = sRef.current.cfg.deck.cards[i];
+    if (!card) return;
+    const st = { id: e.pointerId, x0: e.clientX, y0: e.clientY, moved: false };
+    const lifted = (ev: PointerEvent) => {
+      const p = toVirtual(ev);
+      return screenToWorld(camRef.current, { x: p.x, y: p.y - DRAG_LIFT });
+    };
+    const move = (ev: PointerEvent) => {
+      if (ev.pointerId !== st.id) return;
+      if (!st.moved && Math.hypot(ev.clientX - st.x0, ev.clientY - st.y0) > 10) {
+        st.moved = true;
+        arm(null);
+        closeRing();
+        setSkullSel(null);
+        uiRef.current.zoneHint = zoneOf(card);
+      }
+      if (!st.moved) return;
+      const w = lifted(ev);
+      const pos = resolvePlacement(sRef.current, card, w);
+      uiRef.current.ghost = { card, pos: pos ?? w, ok: !!pos };
+    };
+    const end = (ev: PointerEvent) => {
+      if (ev.pointerId !== st.id) return;
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+      uiRef.current.ghost = null;
+      if (!st.moved) {
+        arm(armedRef.current === i ? null : i);
+        return;
+      }
+      uiRef.current.zoneHint = null;
+      if (ev.type === "pointercancel") return;
+      // 카드 줄 위로 도로 가져가 놓으면 취소
+      const tray = trayRef.current?.getBoundingClientRect();
+      if (tray && ev.clientX >= tray.left - 6 && ev.clientY >= tray.top - 6) return;
+      tryPlace(card, lifted(ev));
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+  };
+  const trayRef = useRef<HTMLDivElement>(null);
 
   const onUpgrade = (uid: number, branch?: Branch) => {
     const s = sRef.current;
@@ -1014,9 +1174,9 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
     const hasTurret = s.units.some((u) => u.side === "ALLY" && u.kind === "TURRET");
     const upgraded = s.units.some((u) => u.side === "ALLY" && u.card && u.tier >= 2) || s.traps.some((t) => t.tier >= 2);
     tutorialStep = !hasMonster
-      ? "① 길 위를 눌러 고블린을 소환하세요"
+      ? "① 아래 고블린 카드를 길 위로 끌어다 놓으세요"
       : !hasTurret
-        ? "② 길옆(통로 바깥)을 눌러 화살탑을 세우세요"
+        ? "② 화살탑 카드를 길 옆 땅으로 끌어다 놓으세요"
         : !upgraded
           ? "③ 배치한 개체를 눌러 강화하세요"
           : "④ 입구의 해골을 두 번 눌러 웨이브를 시작하세요";
@@ -1261,7 +1421,8 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
-        onPointerCancel={onPointerUp}
+        onPointerCancel={onPointerCancel}
+        onLostPointerCapture={onPointerCancel}
         onWheel={onWheel}
       >
         <canvas ref={canvasRef} className="absolute inset-0 block" style={{ width: VIEW_W, height: VIEW_H }} />
@@ -1350,15 +1511,21 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
 
       {meter && !result ? <DamageMeter damageBy={s.stats.damageBy} killsBy={s.stats.killsBy} takenBy={s.stats.takenBy} lordName={LORDS[s.lordId]?.name ?? ""} onClose={() => toggleMeter(false)} /> : null}
 
-      {tutorialStep && !guide && !story ? (
+      {tutorialStep && !guide && !story && armed === null && !lordSelected && aimSlot === null ? (
         <div className="pointer-events-none absolute top-[52px] left-1/2 z-10 -translate-x-1/2 animate-pulse rounded-lg border border-amber-400/70 bg-black/85 px-3 py-1 text-[12px] font-extrabold whitespace-nowrap text-amber-100">{tutorialStep}</div>
       ) : null}
 
       {/* 조준 · 집결 · 군주 이동 안내 */}
-      {aimSlot !== null || rallyUid !== null || lordSelected ? (
+      {aimSlot !== null || rallyUid !== null || lordSelected || armed !== null ? (
         <div className="absolute top-[52px] left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-lg border border-sky-400/70 bg-black/85 px-3 py-1" onPointerDown={(e) => e.stopPropagation()}>
           <span className="text-[12px] font-extrabold text-sky-100">
-            {aimSlot !== null ? `${SKILLS[LORDS[s.lordId].skills[aimSlot].id].name} — 맵을 눌러 시전 (시간 느리게)` : rallyUid !== null ? "깃발을 꽂을 곳을 누르세요" : "군주가 갈 곳을 누르세요 · 두 번 누르면 군주 보기"}
+            {aimSlot !== null
+              ? `${SKILLS[LORDS[s.lordId].skills[aimSlot].id].name} — 맵을 눌러 시전 (시간 느리게)`
+              : rallyUid !== null
+                ? "깃발을 꽂을 곳을 누르세요"
+                : armed !== null && s.cfg.deck.cards[armed]
+                  ? `${cardDef(s.cfg.deck.cards[armed]).name} — 초록색 자리를 누르면 소환`
+                  : "군주가 갈 곳을 누르세요 (군주를 끌어도 돼요)"}
           </span>
           <button type="button" onClick={closeAll} className="rounded border border-stone-500 bg-stone-800 px-2 py-0.5 text-[12px] font-bold text-bone">
             취소
@@ -1403,6 +1570,39 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
       ) : null}
 
       {infoNode}
+
+      {/* 카드 줄 — 끌어서 맵에 놓거나, 누른 뒤 맵을 누르면 소환 */}
+      {!infoNode && !s.outcome ? (
+        <div ref={trayRef} data-raw-pointer className="pointer-events-none absolute right-1.5 bottom-1 z-10 flex items-end gap-1 *:pointer-events-auto" onPointerDown={(e) => e.stopPropagation()}>
+          {s.cfg.deck.cards.map((card, i) => {
+            const cost = cardCost(s, card);
+            const def = cardDef(card);
+            const lack = s.mana < cost;
+            const full = cmdUsed + def.command > cmdCap;
+            return (
+              <button
+                key={`${card.kind}:${card.id}`}
+                type="button"
+                aria-label={`${def.name} 소환`}
+                onPointerDown={(e) => onCardDown(e, i)}
+                className={cx(
+                  "relative flex h-[52px] w-[40px] touch-none flex-col items-center justify-start overflow-hidden rounded-[8px] border-2 shadow-[0_2px_4px_rgb(0_0_0/0.7)] transition-transform",
+                  card.kind === "MONSTER" ? "border-[#2a1050] bg-gradient-to-b from-[#7c4ad8] to-[#2a1050]" : "border-[#4a1a04] bg-gradient-to-b from-[#d8822a] to-[#4a1a04]",
+                  armed === i && "-translate-y-1.5 ring-[3px] ring-yellow-300",
+                )}
+              >
+                <span className={cx("mt-0.5", (lack || full) && "brightness-50 grayscale")}>
+                  <SpriteToken id={cardSprite(card)} size={34} animate={false} />
+                </span>
+                {lack ? <i className="absolute inset-x-0 top-0 bg-black/55" style={{ height: `${(1 - s.mana / cost) * 100}%` }} /> : null}
+                <span className={cx("absolute inset-x-0 bottom-0 bg-black/70 text-center font-mono text-[10.5px] leading-[13px] font-black", lack ? "text-red-300" : full ? "text-amber-300" : "text-violet-100")}>
+                  {full && !lack ? "지휘" : `◆${cost}`}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
 
       {result ? null : toast.node}
 
