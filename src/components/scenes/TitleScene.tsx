@@ -159,7 +159,7 @@ export function TitleScene() {
           type="button"
           onPointerDown={() => tapFeedback()}
           onClick={primary}
-          className="ec-btn ec-btn-wood h-[52px] w-[210px] animate-pulse-glow rounded-md text-[22px]"
+          className="ec-btn ec-btn-gold h-[64px] w-[260px] animate-pulse-glow rounded-[32px] text-[26px]"
         >
           <span className="absolute top-1.5 left-2 size-2 rounded-full bg-gradient-to-b from-[#fff3c4] to-[#8a5a14] ring-1 ring-black" />
           <span className="absolute top-1.5 right-2 size-2 rounded-full bg-gradient-to-b from-[#fff3c4] to-[#8a5a14] ring-1 ring-black" />

@@ -1,3 +1,4 @@
+import { BackBridge } from "@/components/BackBridge";
 import { GameViewport } from "@/components/GameViewport";
 import { SceneRouter } from "@/components/SceneRouter";
 
@@ -9,6 +10,7 @@ export default function Home() {
   return (
     <GameViewport>
       <SceneRouter />
+      <BackBridge />
     </GameViewport>
   );
 }

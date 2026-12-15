@@ -134,12 +134,34 @@ export function toggleFullscreen() {
  * 모바일 브라우저(설치 안 된 상태)에서는 첫 터치 때 자동으로 전체 화면에 들어간다.
  * 사용자가 직접 빠져나오면 다시 강제하지 않는다 (다음 접속 때만 다시 시도).
  */
+/** 가로 전용 게임: 앱(LPNative)·전체 화면+screen.orientation.lock 으로 실제 가로로 돌린다. 안 되면 조용히 실패(세로 안내 화면이 계속 보임). */
+export async function tryLandscapeLock(): Promise<boolean> {
+  if (typeof window === "undefined") return false;
+  try {
+    const native = (window as unknown as { LPNative?: { orient?: (m: string) => unknown } }).LPNative;
+    if (native?.orient) native.orient("landscape");
+  } catch {
+    /* 네이티브 브리지 없음 */
+  }
+  try {
+    if (!document.fullscreenElement && canFullscreen()) await enterFullscreen();
+    const o = screen.orientation as ScreenOrientation & { lock?: (m: string) => Promise<void> };
+    if (o?.lock) {
+      await o.lock("landscape");
+      return true;
+    }
+  } catch {
+    /* 지원 안 함(iOS 등) */
+  }
+  return false;
+}
+
 export function autoFullscreenOnFirstTouch(): () => void {
   if (typeof window === "undefined" || isStandalone() || !canFullscreen()) return () => {};
   if (!window.matchMedia?.("(pointer: coarse)").matches) return () => {};
   const onDown = () => {
     window.removeEventListener("pointerdown", onDown, true);
-    void enterFullscreen();
+    void tryLandscapeLock();
   };
   window.addEventListener("pointerdown", onDown, true);
   return () => window.removeEventListener("pointerdown", onDown, true);

@@ -570,3 +570,50 @@ body {
   100% { transform: translateY(0) scale(1); opacity: 1; }
 }
 .animate-ec-drop { animation: ec-drop 0.35s cubic-bezier(0.3, 1.4, 0.5, 1) both; }
+
+/* ───── UI 표준(lpui v1) 12-13: 노랑=시작/확인(CTA) · 민트=보조 · 파랑=정보 · 빨강=경고. 3px #2b1a12 외곽선 + 아래 그림자 ───── */
+.ec-btn {
+  border: 3px solid #2b1a12;
+  border-radius: 14px;
+  font-family: var(--font-display), "Black Han Sans", sans-serif;
+  color: #fff;
+  text-shadow: 0 2px 0 #0006;
+  transition: transform 80ms, box-shadow 80ms;
+}
+.ec-btn::before {
+  inset: 2px 4px 55% 4px;
+  border-radius: 10px 10px 40% 40%;
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.4), rgb(255 255 255 / 0));
+}
+.ec-btn:active { transform: translateY(3px); filter: none; }
+.ec-btn-gold {
+  background: linear-gradient(#ffe27a, #f5a623);
+  color: #4a2a05;
+  text-shadow: 0 1px 0 #fff8;
+  box-shadow: 0 4px 0 #9a5a0c, 0 7px 10px rgb(0 0 0 / 0.5), inset 0 2px 0 #fff8;
+}
+.ec-btn-gold:active { box-shadow: 0 1px 0 #9a5a0c, inset 0 2px 0 #fff8; }
+.ec-btn-wood,
+.ec-btn-dark,
+.ec-btn-teal {
+  background: linear-gradient(#9cf0da, #3cc5a6);
+  color: #fff;
+  text-shadow: 0 2px 0 #0006;
+  box-shadow: 0 4px 0 #1c7a68, 0 7px 10px rgb(0 0 0 / 0.5), inset 0 2px 0 #fff8;
+}
+.ec-btn-wood:active,
+.ec-btn-dark:active,
+.ec-btn-teal:active { box-shadow: 0 1px 0 #1c7a68, inset 0 2px 0 #fff8; }
+.ec-btn-violet {
+  background: linear-gradient(#8fd2ff, #3b8fe6);
+  color: #fff;
+  text-shadow: 0 2px 0 #0006;
+  box-shadow: 0 4px 0 #1d4f96, 0 7px 10px rgb(0 0 0 / 0.5), inset 0 2px 0 #fff8;
+}
+.ec-btn-red {
+  background: linear-gradient(#ff9a8a, #e5484d);
+  border: 3px solid #2b1a12;
+  color: #fff;
+  text-shadow: 0 2px 0 #0006;
+  box-shadow: 0 4px 0 #8a1f28, 0 7px 10px rgb(0 0 0 / 0.5), inset 0 2px 0 #fff8;
+}

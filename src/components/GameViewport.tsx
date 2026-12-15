@@ -13,7 +13,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 
 import { LETTERBOX_COLOR, SCENE_FADE_SEC, VIRTUAL_HEIGHT, VIRTUAL_WIDTH } from "@/data/balance";
 import { initBgm, setBgm, syncBgmSettings, type BgmTrack } from "@/engine/bgm";
-import { autoFullscreenOnFirstTouch, initPwa } from "@/engine/pwa";
+import { autoFullscreenOnFirstTouch, initPwa, tryLandscapeLock } from "@/engine/pwa";
 import { initSound, syncSoundSettings } from "@/engine/sound";
 import type { Scene } from "@/types/game";
 import { useGameStore } from "@/store/useGameStore";
@@ -271,6 +271,13 @@ export function GameViewport({ children }: { children: ReactNode }) {
         </svg>
         <p className="text-[18px] font-black text-bone">가로로 돌려 주세요</p>
         <p className="text-[12px] text-ash">모험가 출입금지는 가로 화면 전용입니다</p>
+        <button
+          type="button"
+          onClick={() => void tryLandscapeLock()}
+          className="mt-2 min-h-[48px] rounded-xl border-2 border-amber-300 bg-amber-300/15 px-6 text-[16px] font-black text-amber-200"
+        >
+          눌러서 가로로 돌리기
+        </button>
       </div>
     </div>
   );

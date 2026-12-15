@@ -267,7 +267,7 @@ export function WorldScene() {
         type="button"
         onPointerDown={() => tapFeedback()}
         onClick={() => setInfoOpen(true)}
-        className={cx("ec-btn absolute right-3 bottom-3 h-[50px] w-[176px] text-[19px]", stage.isBoss ? "ec-btn-red" : "ec-btn-red")}
+        className={cx("ec-btn absolute right-3 bottom-3 h-[50px] w-[176px] text-[19px]", "ec-btn-gold")}
       >
         <GameIcon name="swords" size={26} />
         <span className="flex flex-col items-start leading-none">
