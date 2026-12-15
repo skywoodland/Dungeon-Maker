@@ -1,13 +1,14 @@
 /**
- * 지형 베이크 (v5 그래픽) — 맵마다 한 번 고해상도 오프스크린 캔버스에 그린다.
+ * 지형 베이크 — 도트판 (12-15 PIXEL-10 작업자2). 예전 붓 그림 · AI 바닥 무늬(public/terrain)는 지웠다.
  *
- * 층: 바닥 바탕 → 큰 얼룩 → 테마 무늬(이끼 · 지층 · 수정 맥 · 성당 타일 · 용암 균열) → 잔결
- *     → 동굴 벽 어둠(통로에서 멀수록 어둡게) → 통로(그림자 · 연석 · 자갈) → 마법진 → 장식 → 입구 동굴
- * 고해상도: 확대해도 뭉개지지 않게 최대 2배 (모바일 캔버스 면적 한도 안).
+ * 맵마다 한 번, 그림 1픽셀 = 월드 2단위인 작은 캔버스에 한 칸씩 찍고 imageSmoothing 없이 키워 그린다.
+ * 층: 바닥(값 노이즈 + 바이어 디더 4톤) → 테마 무늬 → 길에서 멀수록 어둡게(4단계 디더)
+ *     → 연석 → 자갈길(보로노이 돌) → 마법진 → 장식 도트 → 입구 동굴
+ * 배치는 여전히 연속 좌표(SPEC_V4 §0.2) — 격자는 그림의 픽셀일 뿐 칸이 아니다.
  */
 
 import { mulberry32 } from "@/data/maps";
-import { drawDecorArt, terrainArtSettled, terrainPattern, type DecorArt } from "./terrainArt";
+import { Grid, bayer, hex, shade, mix } from "@/lib/pxcore";
 import type { Decor, MapTheme, ResolvedMap, Vec2 } from "@/types/game";
 
 type C = CanvasRenderingContext2D;
@@ -29,17 +30,20 @@ export interface Palette {
   light: string;
 }
 
-// (v8) 채색 일러스트풍 — 밝고 채도 높은 바닥 · 따뜻한 길. 용암만 빛 대비를 위해 어둡게 둔다.
+// 어두운 던전 + 금빛 마력 (SPEC_V4 §0.4). 바닥은 채도를 낮춰 유닛 도트가 앞으로 나오게.
 export const THEMES: Record<MapTheme, Palette> = {
-  moss: { ground: "#47692a", ground2: "#578034", speck: "#7aa040", edge: "#24351a", path: "#a58456", path2: "#c29d6c", accent: "#a3e635", stone: "#7d7d6c", stoneHi: "#bdb8a2", dark: "18,30,10", light: "255,214,140" },
-  canyon: { ground: "#9a5a30", ground2: "#b0693a", speck: "#c8844a", edge: "#4a2410", path: "#d2a26c", path2: "#e6ba86", accent: "#f97316", stone: "#8a5a3a", stoneHi: "#c8946a", dark: "44,18,6", light: "255,200,120" },
-  crystal: { ground: "#2c3d6e", ground2: "#36497e", speck: "#4c66a6", edge: "#141c38", path: "#6c7ca4", path2: "#8696bc", accent: "#7dd3fc", stone: "#5a6890", stoneHi: "#9aaad0", dark: "8,12,32", light: "140,210,255" },
-  cathedral: { ground: "#4c4652", ground2: "#5c5462", speck: "#706878", edge: "#24202a", path: "#8c828a", path2: "#a69ca4", accent: "#fde68a", stone: "#6e6670", stoneHi: "#aca2aa", dark: "16,12,20", light: "255,226,160" },
-  lava: { ground: "#3c1c10", ground2: "#502614", speck: "#6c3018", edge: "#1a0804", path: "#70462e", path2: "#88573c", accent: "#ef4444", stone: "#5a3a2a", stoneHi: "#8e6a54", dark: "20,6,2", light: "255,130,50" },
+  moss: { ground: "#3e5a2c", ground2: "#4c6c32", speck: "#6e9040", edge: "#1e2c16", path: "#9a7a52", path2: "#b49066", accent: "#a3e635", stone: "#6e6c5e", stoneHi: "#aaa690", dark: "14,22,10", light: "255,214,140" },
+  canyon: { ground: "#7a4628", ground2: "#8e5430", speck: "#a86a3c", edge: "#3a1c0c", path: "#c09062", path2: "#d6a878", accent: "#f97316", stone: "#7a4e32", stoneHi: "#b8865e", dark: "36,14,6", light: "255,200,120" },
+  crystal: { ground: "#26345e", ground2: "#2e3e6e", speck: "#44609e", edge: "#10162e", path: "#62709a", path2: "#7a88b0", accent: "#7dd3fc", stone: "#505c84", stoneHi: "#8e9cc4", dark: "8,10,28", light: "140,210,255" },
+  cathedral: { ground: "#423c48", ground2: "#4e4656", speck: "#645a6c", edge: "#1e1a24", path: "#827880", path2: "#9a8f98", accent: "#fde68a", stone: "#625a64", stoneHi: "#a0969e", dark: "14,10,18", light: "255,226,160" },
+  lava: { ground: "#341a10", ground2: "#442214", speck: "#5e2c18", edge: "#160704", path: "#664030", path2: "#7c503a", accent: "#ef4444", stone: "#523628", stoneHi: "#866250", dark: "18,6,2", light: "255,130,50" },
 };
 
-/** 길에서 먼 곳을 가리는 어둠의 진하기 (v8: 밝은 채색풍이라 옅게) */
-const CAVE_DARK: Record<MapTheme, number> = { moss: 0.38, canyon: 0.32, crystal: 0.5, cathedral: 0.45, lava: 0.62 };
+/** 길에서 먼 곳을 가리는 어둠의 진하기 */
+const CAVE_DARK: Record<MapTheme, number> = { moss: 0.42, canyon: 0.36, crystal: 0.52, cathedral: 0.48, lava: 0.6 };
+
+/** 그림 1픽셀이 덮는 월드 단위 */
+export const TERRAIN_PX = 2;
 
 interface Baked {
   cv: HTMLCanvasElement;
@@ -50,44 +54,21 @@ interface Baked {
 let cacheKey = "";
 let cacheVal: Baked | null = null;
 
-/** 모바일 캔버스 면적 한도(약 16.7M px) 안에서 최대 2배 */
-function bakeScale(w: number, h: number): number {
-  return Math.max(1, Math.min(2, Math.sqrt(13_000_000 / (w * h))));
-}
-
 export function getTerrain(map: ResolvedMap): Baked {
-  // 일러스트(바닥 · 길 · 장식)가 다 받아지면 한 번 더 굽는다 — 받는 중엔 코드 그림
-  const key = `${map.def.id}|${terrainArtSettled(map.def.theme) ? "art" : "plain"}`;
+  const key = map.def.id;
   if (cacheKey === key && cacheVal) return cacheVal;
-  const { width: w, height: h } = map.def;
-  const k = bakeScale(w, h);
-  const cv = document.createElement("canvas");
-  cv.width = Math.round(w * k);
-  cv.height = Math.round(h * k);
-  paintTerrain(cv.getContext("2d")!, map, k);
+  const cv = bakePixel(map, true);
   cacheKey = key;
-  cacheVal = { cv, k };
+  cacheVal = { cv, k: 1 / TERRAIN_PX };
   return cacheVal;
 }
 
-/** 지형 전체를 그린다 (c 는 비어 있는 캔버스, k = 픽셀/월드) */
+/** 지형 전체를 그린다 (c 는 비어 있는 캔버스, k = 픽셀/월드) — 월드맵 챕터 그림용 */
 export function paintTerrain(c: C, map: ResolvedMap, k: number, opts: { spawns?: boolean } = {}) {
-  const { width: w, height: h, theme } = map.def;
+  const pc = bakePixel(map, opts.spawns !== false);
   c.save();
-  c.scale(k, k);
-  const pal = THEMES[theme];
-  const rnd = mulberry32(w * 31 + h * 7 + theme.length);
-  if (!drawGroundArt(c, map, pal, rnd)) {
-    drawGround(c, map, pal, rnd);
-    drawThemeFloor(c, map, pal, theme, rnd);
-    drawGrain(c, w, h, pal, rnd);
-  }
-  drawFlora(c, w, h, theme, rnd);
-  drawCaveDarkness(c, map, pal, k);
-  drawPath(c, map, pal, rnd, k);
-  if (opts.spawns !== false) drawRunes(c, map, pal);
-  drawDecor(c, map.decor, pal, theme);
-  if (opts.spawns !== false) drawSpawns(c, map, pal);
+  c.imageSmoothingEnabled = false;
+  c.drawImage(pc, 0, 0, pc.width * TERRAIN_PX * k, pc.height * TERRAIN_PX * k);
   c.restore();
 }
 
@@ -130,287 +111,39 @@ export function chapterArtMap(theme: MapTheme, w: number, h: number, nodes: Vec2
 }
 
 /* ------------------------------------------------------------------ */
-/* 바닥                                                                 */
+/* 노이즈                                                               */
 /* ------------------------------------------------------------------ */
 
-/** (v9) 일러스트 바닥 — 반복이 티 나지 않게 큰 명암 얼룩을 옅게 덮는다 */
-function drawGroundArt(c: C, map: ResolvedMap, pal: Palette, rnd: () => number): boolean {
-  const { width: w, height: h, theme } = map.def;
-  const pat = terrainPattern(c, theme, "ground", 420);
-  if (!pat) return false;
-  c.fillStyle = pat;
-  c.fillRect(0, 0, w, h);
-  const n = Math.round((w * h) / 40000);
-  for (let i = 0; i < n; i++) {
-    const x = rnd() * w;
-    const y = rnd() * h;
-    const r = 90 + rnd() * 240;
-    const g = c.createRadialGradient(x, y, 0, x, y, r);
-    const light = rnd() < 0.5;
-    g.addColorStop(0, light ? hexA(pal.ground2, 0.22) : "rgba(0,0,0,0.2)");
-    g.addColorStop(1, light ? hexA(pal.ground2, 0) : "rgba(0,0,0,0)");
-    c.fillStyle = g;
-    c.beginPath();
-    c.ellipse(x, y, r, r * (0.55 + rnd() * 0.4), rnd() * Math.PI, 0, Math.PI * 2);
-    c.fill();
-  }
-  return true;
+function h2(x: number, y: number, s: number): number {
+  let n = (x * 374761393 + y * 668265263 + s * 2147483647) | 0;
+  n = (n ^ (n >>> 13)) * 1274126177;
+  n = n ^ (n >>> 16);
+  return ((n >>> 0) % 10000) / 10000;
 }
-
-function drawGround(c: C, map: ResolvedMap, pal: Palette, rnd: () => number) {
-  const { width: w, height: h } = map.def;
-  c.fillStyle = pal.ground;
-  c.fillRect(0, 0, w, h);
-  // 큰 얼룩 — 밝고 어두운 덩어리로 바닥이 평평해 보이지 않게
-  const n = Math.round((w * h) / 26000);
-  for (let i = 0; i < n; i++) {
-    const x = rnd() * w;
-    const y = rnd() * h;
-    const r = 60 + rnd() * 220;
-    const g = c.createRadialGradient(x, y, 0, x, y, r);
-    const light = rnd() < 0.55;
-    g.addColorStop(0, light ? hexA(pal.ground2, 0.55) : "rgba(0,0,0,0.28)");
-    g.addColorStop(1, light ? hexA(pal.ground2, 0) : "rgba(0,0,0,0)");
-    c.fillStyle = g;
-    c.beginPath();
-    c.ellipse(x, y, r, r * (0.55 + rnd() * 0.4), rnd() * Math.PI, 0, Math.PI * 2);
-    c.fill();
-  }
-}
-
-function drawThemeFloor(c: C, map: ResolvedMap, pal: Palette, theme: MapTheme, rnd: () => number) {
-  const { width: w, height: h } = map.def;
-  const area = w * h;
-  if (theme === "cathedral") {
-    // 깨진 석판 타일
-    const T = 72;
-    for (let y = 0; y < h; y += T) {
-      for (let x = (Math.floor(y / T) % 2) * (T / 2) - T / 2; x < w; x += T) {
-        const v = rnd();
-        c.fillStyle = v < 0.15 ? "rgba(0,0,0,0.22)" : v > 0.8 ? "rgba(255,240,230,0.035)" : "rgba(0,0,0,0.06)";
-        c.fillRect(x + 2, y + 2, T - 4, T - 4);
-        c.strokeStyle = "rgba(0,0,0,0.35)";
-        c.lineWidth = 2;
-        c.strokeRect(x + 1, y + 1, T - 2, T - 2);
-        c.strokeStyle = "rgba(255,255,255,0.04)";
-        c.lineWidth = 1;
-        c.beginPath();
-        c.moveTo(x + 3, y + T - 3);
-        c.lineTo(x + 3, y + 3);
-        c.lineTo(x + T - 3, y + 3);
-        c.stroke();
-        if (rnd() < 0.18) crack(c, x + rnd() * T, y + rnd() * T, 30 + rnd() * 40, rnd, "rgba(0,0,0,0.45)", 1.5);
-      }
-    }
-    // 바랜 융단 자국
-    c.fillStyle = "rgba(120,20,30,0.08)";
-    c.fillRect(0, h * 0.42, w, h * 0.16);
-    return;
-  }
-  if (theme === "canyon") {
-    // 지층 띠
-    for (let y = 0; y < h; y += 26 + rnd() * 40) {
-      c.beginPath();
-      const amp = 8 + rnd() * 18;
-      const ph = rnd() * 10;
-      for (let x = 0; x <= w; x += 40) {
-        const yy = y + Math.sin(x / 260 + ph) * amp + Math.sin(x / 90 + ph * 2) * 3;
-        if (x) c.lineTo(x, yy);
-        else c.moveTo(x, yy);
-      }
-      c.strokeStyle = rnd() < 0.5 ? "rgba(255,170,110,0.05)" : "rgba(0,0,0,0.18)";
-      c.lineWidth = 3 + rnd() * 10;
-      c.stroke();
-    }
-    for (let i = 0; i < area / 50000; i++) crack(c, rnd() * w, rnd() * h, 50 + rnd() * 90, rnd, "rgba(0,0,0,0.4)", 2);
-    return;
-  }
-  if (theme === "moss") {
-    for (let i = 0; i < area / 9000; i++) {
-      const x = rnd() * w;
-      const y = rnd() * h;
-      const r = 14 + rnd() * 50;
-      const g = c.createRadialGradient(x, y, 0, x, y, r);
-      g.addColorStop(0, `rgba(110,150,40,${0.18 + rnd() * 0.15})`);
-      g.addColorStop(1, "rgba(110,150,40,0)");
-      c.fillStyle = g;
-      c.beginPath();
-      c.arc(x, y, r, 0, Math.PI * 2);
-      c.fill();
-    }
-    // 풀 · 이끼 술
-    c.lineCap = "round";
-    for (let i = 0; i < area / 2600; i++) {
-      const x = rnd() * w;
-      const y = rnd() * h;
-      c.strokeStyle = rnd() < 0.5 ? "rgba(132,180,50,0.35)" : "rgba(80,120,30,0.4)";
-      c.lineWidth = 1.4;
-      c.beginPath();
-      for (let b = 0; b < 3; b++) {
-        c.moveTo(x + b * 2 - 2, y);
-        c.lineTo(x + b * 3 - 3 + (rnd() - 0.5) * 3, y - 4 - rnd() * 5);
-      }
-      c.stroke();
-    }
-    for (let i = 0; i < area / 70000; i++) crack(c, rnd() * w, rnd() * h, 40 + rnd() * 60, rnd, "rgba(0,0,0,0.35)", 1.5);
-    return;
-  }
-  if (theme === "crystal") {
-    // 빛나는 광맥
-    for (let i = 0; i < area / 60000; i++) {
-      const pts = walk(rnd() * w, rnd() * h, 6 + Math.floor(rnd() * 6), 30, rnd);
-      line(c, pts, "rgba(96,165,250,0.12)", 7);
-      line(c, pts, "rgba(147,197,253,0.35)", 1.6);
-    }
-    // 반짝임
-    for (let i = 0; i < area / 3500; i++) {
-      c.fillStyle = `rgba(186,230,253,${0.15 + rnd() * 0.4})`;
-      const x = rnd() * w;
-      const y = rnd() * h;
-      const s = 0.8 + rnd() * 1.6;
-      c.fillRect(x - s / 2, y - s / 2, s, s);
-    }
-    for (let i = 0; i < area / 60000; i++) crack(c, rnd() * w, rnd() * h, 40 + rnd() * 70, rnd, "rgba(0,0,0,0.4)", 1.5);
-    return;
-  }
-  // lava — 빛나는 용암 균열 + 현무암 판
-  for (let i = 0; i < area / 22000; i++) {
-    const pts = walk(rnd() * w, rnd() * h, 5 + Math.floor(rnd() * 7), 26, rnd);
-    line(c, pts, "rgba(255,80,20,0.1)", 12);
-    line(c, pts, "rgba(255,110,30,0.45)", 3);
-    line(c, pts, "rgba(255,210,120,0.6)", 1);
-  }
-  for (let i = 0; i < area / 5000; i++) {
-    c.fillStyle = "rgba(0,0,0,0.25)";
-    const x = rnd() * w;
-    const y = rnd() * h;
-    c.beginPath();
-    c.ellipse(x, y, 6 + rnd() * 16, 4 + rnd() * 8, rnd() * Math.PI, 0, Math.PI * 2);
-    c.fill();
-  }
-}
-
-function drawGrain(c: C, w: number, h: number, pal: Palette, rnd: () => number) {
-  const n = Math.round((w * h) / 380);
-  for (let i = 0; i < n; i++) {
-    const v = rnd();
-    c.fillStyle = v < 0.45 ? hexA(pal.speck, 0.7) : v < 0.85 ? "rgba(0,0,0,0.3)" : "rgba(255,255,255,0.05)";
-    const s = 1 + rnd() * 3.2;
-    c.fillRect(rnd() * w, rnd() * h, s, s * (0.5 + rnd() * 0.5));
-  }
-  // 자갈
-  for (let i = 0; i < (w * h) / 6000; i++) {
-    const x = rnd() * w;
-    const y = rnd() * h;
-    const r = 2 + rnd() * 4;
-    c.fillStyle = "rgba(0,0,0,0.35)";
-    c.beginPath();
-    c.ellipse(x + 1, y + 1.5, r, r * 0.7, 0, 0, Math.PI * 2);
-    c.fill();
-    c.fillStyle = hexA(pal.stoneHi, 0.35);
-    c.beginPath();
-    c.ellipse(x, y, r, r * 0.7, 0, 0, Math.PI * 2);
-    c.fill();
-  }
+function vnoise(x: number, y: number, s: number): number {
+  const xi = Math.floor(x);
+  const yi = Math.floor(y);
+  const fx = x - xi;
+  const fy = y - yi;
+  const u = fx * fx * (3 - 2 * fx);
+  const v = fy * fy * (3 - 2 * fy);
+  const a = h2(xi, yi, s);
+  const b = h2(xi + 1, yi, s);
+  const c = h2(xi, yi + 1, s);
+  const d = h2(xi + 1, yi + 1, s);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
 }
 
 /* ------------------------------------------------------------------ */
-/* 동굴 벽 어둠 — 통로 · 코어에서 멀수록 어둡다                              */
+/* 굽기                                                                 */
 /* ------------------------------------------------------------------ */
 
-/** (v8) 풀포기 · 작은 꽃 — 채색 일러스트 느낌. 길은 나중에 그려 덮는다. */
-function drawFlora(c: C, w: number, h: number, theme: MapTheme, rnd: () => number) {
-  if (theme !== "moss" && theme !== "canyon") return;
-  const n = Math.round((w * h) / (theme === "moss" ? 22000 : 50000));
-  const u = 3.6; // 월드 단위 배율 (길 폭 110 기준)
-  const blade = theme === "moss" ? ["#7fb83a", "#9ad04a", "#5e9a2a"] : ["#b8a04a", "#d0b860", "#8a7a3a"];
-  const flowers = theme === "moss" ? ["#fff6d0", "#ffd84a", "#ff9ab8", "#b8d8ff"] : ["#ffd84a", "#ff8a4a", "#fff6d0"];
-  c.save();
-  c.lineCap = "round";
-  for (let i = 0; i < n; i++) {
-    const x = rnd() * w;
-    const y = rnd() * h;
-    const s = (4 + rnd() * 5) * u;
-    if (rnd() < 0.78) {
-      // 풀포기 — 어두운 테두리 + 밝은 잎
-      const blades = 3 + Math.floor(rnd() * 3);
-      for (const [col, lw] of [["rgba(20,30,8,0.6)", 2.8 * u], [blade[i % blade.length], 1.5 * u]] as const) {
-        c.strokeStyle = col;
-        c.lineWidth = lw;
-        c.beginPath();
-        for (let b = 0; b < blades; b++) {
-          const a = -Math.PI / 2 + (b / (blades - 1) - 0.5) * 1.3;
-          c.moveTo(x + (b - blades / 2) * 1.2 * u, y);
-          c.quadraticCurveTo(x + Math.cos(a) * s * 0.5, y + Math.sin(a) * s * 0.6, x + Math.cos(a) * s, y + Math.sin(a) * s);
-        }
-        c.stroke();
-      }
-    } else {
-      // 작은 꽃 무리
-      const col = flowers[Math.floor(rnd() * flowers.length)];
-      for (let f = 0; f < 3; f++) {
-        const fx = x + (rnd() - 0.5) * 8 * u;
-        const fy = y + (rnd() - 0.5) * 6 * u;
-        c.fillStyle = "rgba(20,20,10,0.5)";
-        c.beginPath();
-        c.arc(fx, fy + 0.5 * u, 2.1 * u, 0, Math.PI * 2);
-        c.fill();
-        c.fillStyle = col;
-        c.beginPath();
-        c.arc(fx, fy, 1.5 * u, 0, Math.PI * 2);
-        c.fill();
-      }
-    }
-  }
-  c.restore();
-}
-
-function drawCaveDarkness(c: C, map: ResolvedMap, pal: Palette, k: number) {
-  const { width: w, height: h } = map.def;
-  const layer = document.createElement("canvas");
-  // 어둠은 부드러운 값이라 반 해상도로 충분
-  const lk = k * 0.5;
-  layer.width = Math.round(w * lk);
-  layer.height = Math.round(h * lk);
-  const l = layer.getContext("2d")!;
-  l.scale(lk, lk);
-  l.fillStyle = `rgba(${pal.dark},${CAVE_DARK[map.def.theme]})`;
-  l.fillRect(0, 0, w, h);
-  l.globalCompositeOperation = "destination-out";
-  const pw = map.def.pathWidth;
-  const steps: [number, number][] = [
-    [pw + 520, 0.12],
-    [pw + 380, 0.16],
-    [pw + 260, 0.22],
-    [pw + 170, 0.3],
-    [pw + 100, 0.45],
-    [pw + 50, 0.7],
-  ];
-  for (const [wd, a] of steps) strokeRoutes(l, map, wd, `rgba(0,0,0,${a})`);
-  const holes: [Vec2, number][] = [[map.core, 260], ...map.subCores.map((s) => [s.pos, 170] as [Vec2, number])];
-  for (const [p, r] of holes) {
-    const g = l.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
-    g.addColorStop(0, "rgba(0,0,0,0.85)");
-    g.addColorStop(1, "rgba(0,0,0,0)");
-    l.fillStyle = g;
-    l.beginPath();
-    l.arc(p.x, p.y, r, 0, Math.PI * 2);
-    l.fill();
-  }
-  c.drawImage(layer, 0, 0, w, h);
-}
-
-/* ------------------------------------------------------------------ */
-/* 통로 — 그림자 · 연석 · 자갈                                             */
-/* ------------------------------------------------------------------ */
-
-function strokeRoutes(c: C, map: ResolvedMap, width: number, color: string | CanvasPattern, dash?: number[]) {
+function strokeRoutes(c: C, map: ResolvedMap, width: number, color: string) {
   c.save();
   c.lineCap = "round";
   c.lineJoin = "round";
   c.lineWidth = width;
   c.strokeStyle = color;
-  if (dash) c.setLineDash(dash);
   for (const r of map.routes) {
     c.beginPath();
     r.points.forEach((p, i) => (i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y)));
@@ -419,630 +152,327 @@ function strokeRoutes(c: C, map: ResolvedMap, width: number, color: string | Can
   c.restore();
 }
 
-/** 경로를 따라 간격 step으로 위치 · 방향을 돌려준다 (겹친 구간은 한 번만) */
-function samplePath(map: ResolvedMap, step: number): { p: Vec2; dx: number; dy: number }[] {
-  const out: { p: Vec2; dx: number; dy: number }[] = [];
-  const seen = new Set<string>();
-  for (const e of map.edges) {
-    const key = `${e.a.x | 0},${e.a.y | 0}-${e.b.x | 0},${e.b.y | 0}`;
-    const rev = `${e.b.x | 0},${e.b.y | 0}-${e.a.x | 0},${e.a.y | 0}`;
-    if (seen.has(key) || seen.has(rev)) continue;
-    seen.add(key);
-    const len = Math.hypot(e.b.x - e.a.x, e.b.y - e.a.y);
-    if (len < 1) continue;
-    const dx = (e.b.x - e.a.x) / len;
-    const dy = (e.b.y - e.a.y) / len;
-    for (let d = 0; d < len; d += step) out.push({ p: { x: e.a.x + dx * d, y: e.a.y + dy * d }, dx, dy });
-  }
-  return out;
-}
+type RGB = [number, number, number];
 
-function drawPath(c: C, map: ResolvedMap, pal: Palette, rnd: () => number, k: number) {
-  const { width: w, height: h } = map.def;
+function bakePixel(map: ResolvedMap, spawns: boolean): HTMLCanvasElement {
+  const { width: w, height: h, theme } = map.def;
+  const W = Math.ceil(w / TERRAIN_PX);
+  const H = Math.ceil(h / TERRAIN_PX);
+  const pal = THEMES[theme];
   const pw = map.def.pathWidth;
-  // 바닥에 드리운 그림자
-  c.save();
-  c.translate(0, 7);
-  strokeRoutes(c, map, pw + 34, "rgba(0,0,0,0.45)");
-  c.restore();
-  strokeRoutes(c, map, pw + 16, pal.edge);
 
-  // 자갈 — 통로 모양으로 잘라 그린다
-  const layer = document.createElement("canvas");
-  layer.width = Math.round(w * k);
-  layer.height = Math.round(h * k);
-  const l = layer.getContext("2d")!;
-  l.scale(k, k);
-  const pathPat = terrainPattern(l, map.def.theme, "path", 230);
-  strokeRoutes(l, map, pw, pathPat ?? lighten(pal.path, -0.4));
-  l.globalCompositeOperation = "source-atop";
-  // 길 가장자리를 살짝 어둡게 — 길이 오목하게 보이게
-  if (pathPat) {
-    strokeRoutes(l, map, pw, "rgba(0,0,0,0.28)");
-    strokeRoutes(l, map, pw - 14, pathPat);
-  }
-  const samples = pathPat ? [] : samplePath(map, 9);
-  for (const s of samples) {
-    const nx = -s.dy;
-    const ny = s.dx;
-    for (let off = -pw / 2 + 4; off < pw / 2; off += 9 + rnd() * 3) {
-      const x = s.p.x + nx * off + (rnd() - 0.5) * 4;
-      const y = s.p.y + ny * off + (rnd() - 0.5) * 4;
-      const r = 3.6 + rnd() * 2.6;
-      const shade = rnd();
-      stone(l, x, y, r, shade < 0.5 ? pal.path : pal.path2, rnd);
+  // 1) 거리 고리 마스크: R = 길에서 가까운 정도(0..8), G = 코어 빛 구멍(0..6), B = 입구 동굴(0..6)
+  const mk = document.createElement("canvas");
+  mk.width = W;
+  mk.height = H;
+  const m = mk.getContext("2d", { willReadFrequently: true })!;
+  m.fillStyle = "#000";
+  m.fillRect(0, 0, W, H);
+  m.scale(1 / TERRAIN_PX, 1 / TERRAIN_PX);
+  m.globalCompositeOperation = "lighten";
+  const rings: [number, number][] = [[520, 1], [380, 2], [260, 3], [170, 4], [100, 5], [50, 6], [14, 7], [0, 8]];
+  for (const [ex, v] of rings) strokeRoutes(m, map, pw + ex, `rgb(${v * 30},0,0)`);
+  const holes: [Vec2, number][] = [[map.core, 260], ...map.subCores.map((s) => [s.pos, 170] as [Vec2, number])];
+  for (const [p, r] of holes)
+    for (let i = 1; i <= 6; i++) {
+      m.fillStyle = `rgb(0,${i * 30},0)`;
+      m.beginPath();
+      m.arc(p.x, p.y, r * (1 - (i - 1) / 6.5), 0, Math.PI * 2);
+      m.fill();
     }
-  }
-  // 바퀴 자국 · 닳은 가운데
-  l.globalCompositeOperation = "source-atop";
-  strokeRoutes(l, map, pw * 0.5, "rgba(255,235,200,0.05)");
-  c.drawImage(layer, 0, 0, w, h);
-
-  // 연석 — 통로 양쪽 가장자리 돌
-  for (const s of samplePath(map, 15)) {
-    const nx = -s.dy;
-    const ny = s.dx;
-    for (const side of [-1, 1]) {
-      if (rnd() < 0.12) continue;
-      const off = side * (pw / 2 + 4);
-      const x = s.p.x + nx * off;
-      const y = s.p.y + ny * off;
-      c.save();
-      c.translate(x, y);
-      c.rotate(Math.atan2(s.dy, s.dx) + (rnd() - 0.5) * 0.3);
-      const L = 9 + rnd() * 5;
-      const H = 6 + rnd() * 3;
-      c.fillStyle = "rgba(0,0,0,0.5)";
-      c.beginPath();
-      c.roundRect(-L / 2 + 1, -H / 2 + 2, L, H, 2.5);
-      c.fill();
-      const g = c.createLinearGradient(0, -H / 2, 0, H / 2);
-      g.addColorStop(0, pal.stoneHi);
-      g.addColorStop(1, pal.stone);
-      c.fillStyle = g;
-      c.beginPath();
-      c.roundRect(-L / 2, -H / 2, L, H, 2.5);
-      c.fill();
-      c.restore();
-    }
-  }
-  // 진행 방향 (희미한 화살표)
-  c.save();
-  c.fillStyle = "rgba(240,180,90,0.13)";
-  for (const r of map.routes) {
-    let acc = 40;
-    for (let i = 1; i < r.points.length; i++) {
-      const a = r.points[i - 1];
-      const b = r.points[i];
-      const L = Math.hypot(b.x - a.x, b.y - a.y);
-      while (acc < L) {
-        const t = acc / L;
-        const x = a.x + (b.x - a.x) * t;
-        const y = a.y + (b.y - a.y) * t;
-        const ang = Math.atan2(b.y - a.y, b.x - a.x);
-        c.save();
-        c.translate(x, y);
-        c.rotate(ang);
-        c.beginPath();
-        c.moveTo(7, 0);
-        c.lineTo(-5, -6);
-        c.lineTo(-2, 0);
-        c.lineTo(-5, 6);
-        c.closePath();
-        c.fill();
-        c.restore();
-        acc += 130;
+  if (spawns)
+    for (const sp of map.spawns)
+      for (let i = 1; i <= 6; i++) {
+        m.fillStyle = `rgb(0,0,${i * 30})`;
+        m.beginPath();
+        m.arc(sp.pos.x, sp.pos.y, 104 * (1 - (i - 1) / 6.2), 0, Math.PI * 2);
+        m.fill();
       }
-      acc -= L;
+  const md = m.getImageData(0, 0, W, H).data;
+
+  // 2) 색 표 (어둠 5단계 × 톤)
+  const dk = hex("#" + pal.dark.split(",").map((v) => (+v).toString(16).padStart(2, "0")).join(""));
+  const darkK = CAVE_DARK[theme];
+  const dim = (c: string, step: number): RGB => {
+    const a = hex(c);
+    const t = Math.min(0.92, darkK * 1.6 * (step / 4));
+    return [a[0] + (dk[0] - a[0]) * t, a[1] + (dk[1] - a[1]) * t, a[2] + (dk[2] - a[2]) * t];
+  };
+  const gTones = [shade(pal.ground, 0.84), pal.ground, pal.ground2, pal.speck];
+  const G: RGB[][] = [0, 1, 2, 3, 4].map((s) => gTones.map((c) => dim(c, s)));
+  const pTones = [shade(pal.path, 0.86), pal.path, pal.path2, shade(pal.path2, 1.12)];
+  const mortar = hex(shade(pal.edge, 1.25));
+  const curb = [hex(pal.edge), hex(pal.stone), hex(pal.stoneHi)];
+  const acc = hex(pal.accent);
+  const lavaC = [hex("#ff5a1e"), hex("#ffb03c")];
+
+  const img = new ImageData(W, H);
+  const d = img.data;
+  const seed = (w * 31 + h * 7 + theme.length) | 0;
+  for (let y = 0; y < H; y++)
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4;
+      const lvl = Math.round(md[i] / 30);
+      const hole = Math.round(md[i + 1] / 30);
+      const cave = Math.round(md[i + 2] / 30);
+      const b = bayer(x, y);
+      let col: RGB;
+      if (lvl >= 8) {
+        // 자갈길: 5px 보로노이 돌
+        const cx = Math.floor(x / 5);
+        const cy = Math.floor(y / 5);
+        let d1 = 1e9;
+        let d2 = 1e9;
+        let best = 0;
+        let bx = 0;
+        let by = 0;
+        for (let j = -1; j <= 1; j++)
+          for (let k = -1; k <= 1; k++) {
+            const px = (cx + k) * 5 + h2(cx + k, cy + j, seed) * 5;
+            const py = (cy + j) * 5 + h2(cx + k, cy + j, seed + 7) * 5;
+            const dd = (x + 0.5 - px) ** 2 + (y + 0.5 - py) ** 2;
+            if (dd < d1) {
+              d2 = d1;
+              d1 = dd;
+              best = h2(cx + k, cy + j, seed + 3);
+              bx = px;
+              by = py;
+            } else if (dd < d2) d2 = dd;
+          }
+        if (Math.sqrt(d2) - Math.sqrt(d1) < 0.9) col = mortar;
+        else {
+          let tone = best < 0.3 ? 0 : best < 0.7 ? 1 : 2;
+          if (y + 0.5 - by < -1.2 && x + 0.5 - bx < 1) tone = Math.min(3, tone + 1);
+          col = hex(pTones[tone]);
+        }
+      } else if (lvl === 7) {
+        // 연석: 바깥쪽 어두운 테두리 + 돌 알갱이
+        const r = h2(x >> 1, y >> 1, seed + 11);
+        col = r < 0.55 ? curb[0] : r < 0.85 ? curb[1] : curb[2];
+      } else {
+        // 바닥: 큰 얼룩 + 잔결 노이즈를 4톤으로 디더
+        let n = vnoise(x / 28, y / 28, seed) * 0.72 + vnoise(x / 7, y / 7, seed + 1) * 0.28;
+        if (theme === "canyon") n = n * 0.6 + (Math.sin(y / 6 + vnoise(x / 30, y / 30, seed + 2) * 6) * 0.5 + 0.5) * 0.4;
+        let tone = Math.min(3, Math.max(0, Math.floor((n - 0.12) * 4.2 + (b - 0.5) * 0.7)));
+        if (h2(x, y, seed + 5) > 0.993) tone = 3;
+        // 어둠: 길 고리 · 코어 빛 중 밝은 쪽
+        const lit = Math.max(lvl, hole);
+        const dark = Math.max(0, Math.min(4, (6 - lit) * 0.8 + (b - 0.5) * 0.9));
+        col = G[Math.round(dark)][tone];
+        if (theme === "cathedral" && ((x % 16 === 0) || (y % 16 === 0)) && lit >= 3) col = G[Math.round(dark)][0];
+        if (theme === "crystal" && Math.abs(vnoise(x / 16, y / 16, seed + 9) - 0.5) < 0.012 && lit >= 2) col = b > 0.5 ? acc : G[Math.round(dark)][3];
+        if (theme === "lava") {
+          const v = Math.abs(vnoise(x / 24, y / 24, seed + 4) - 0.5);
+          if (v < 0.014) col = lavaC[v < 0.006 ? 1 : 0];
+        }
+      }
+      // 입구 동굴: 가운데로 갈수록 검고 붉은 기운
+      if (cave > 0) {
+        const t = Math.min(1, (cave / 6) * 1.1 + (b - 0.5) * 0.25);
+        const deep: RGB = cave >= 5 ? [8, 2, 2] : [34, 8, 6];
+        col = [col[0] + (deep[0] - col[0]) * t, col[1] + (deep[1] - col[1]) * t, col[2] + (deep[2] - col[2]) * t];
+      }
+      d[i] = col[0];
+      d[i + 1] = col[1];
+      d[i + 2] = col[2];
+      d[i + 3] = 255;
     }
-  }
-  c.restore();
-}
+  const cv = document.createElement("canvas");
+  cv.width = W;
+  cv.height = H;
+  const c = cv.getContext("2d")!;
+  c.putImageData(img, 0, 0);
+  c.imageSmoothingEnabled = false;
 
-function stone(c: C, x: number, y: number, r: number, base: string, rnd: () => number) {
-  const n = 6;
-  const pts: number[] = [];
-  for (let i = 0; i < n; i++) {
-    const a = (i / n) * Math.PI * 2 + rnd() * 0.4;
-    const rr = r * (0.75 + rnd() * 0.3);
-    pts.push(x + Math.cos(a) * rr, y + Math.sin(a) * rr * 0.85);
-  }
-  c.beginPath();
-  for (let i = 0; i < n; i++) (i ? c.lineTo : c.moveTo).call(c, pts[i * 2], pts[i * 2 + 1]);
-  c.closePath();
-  c.fillStyle = "rgba(0,0,0,0.45)";
-  c.save();
-  c.translate(0.8, 1.3);
-  c.fill();
-  c.restore();
-  const g = c.createLinearGradient(x - r, y - r, x + r, y + r);
-  g.addColorStop(0, lighten(base, 0.06 + rnd() * 0.12));
-  g.addColorStop(1, lighten(base, -0.22));
-  c.fillStyle = g;
-  c.fill();
+  // 3) 테마 풀 · 마법진 · 장식 · 입구 바위
+  const rnd = mulberry32(seed);
+  if (theme === "moss") tufts(c, W, H, md, rnd);
+  drawRunes(c, map);
+  drawDecor(c, map.decor, pal, theme);
+  if (spawns) drawSpawnRocks(c, map, pal);
+  return cv;
 }
 
 /* ------------------------------------------------------------------ */
-/* 마법진 (보조 코어 · 코어)                                               */
+/* 도트 장식                                                             */
 /* ------------------------------------------------------------------ */
 
-function drawRunes(c: C, map: ResolvedMap, pal: Palette) {
-  const circles: [Vec2, number, string][] = [[map.core, 74, "167,139,250"], ...map.subCores.map((s) => [s.pos, 50, "125,211,252"] as [Vec2, number, string])];
+const sprCache = new Map<string, HTMLCanvasElement>();
+function sprite(key: string, build: () => Grid): HTMLCanvasElement {
+  let s = sprCache.get(key);
+  if (!s) {
+    s = build().canvas();
+    sprCache.set(key, s);
+  }
+  return s;
+}
+/** 발(아래 가운데) 기준으로 찍기 */
+function put(c: C, s: HTMLCanvasElement, x: number, y: number) {
+  c.drawImage(s, Math.round(x - s.width / 2), Math.round(y - s.height));
+}
+
+function tufts(c: C, W: number, H: number, md: Uint8ClampedArray, rnd: () => number) {
+  const t = sprite("tuft", () => {
+    const g = new Grid(5, 4);
+    g.set(1, 1, "#7aa448");
+    g.set(2, 0, "#8cbc52");
+    g.set(3, 1, "#7aa448");
+    g.rect(1, 2, 3, 2, "#5a8236");
+    return g;
+  });
+  for (let i = 0; i < (W * H) / 900; i++) {
+    const x = Math.floor(rnd() * W);
+    const y = Math.floor(rnd() * H);
+    const lvl = Math.round(md[(y * W + x) * 4] / 30);
+    if (lvl >= 3 && lvl <= 6) put(c, t, x, y);
+  }
+}
+
+function drawRunes(c: C, map: ResolvedMap) {
+  const circles: [Vec2, number, string][] = [[map.core, 74, "#a78bfa"], ...map.subCores.map((s) => [s.pos, 50, "#7dd3fc"] as [Vec2, number, string])];
   for (const [p, r, col] of circles) {
-    c.save();
-    c.translate(p.x, p.y + r * 0.18);
-    c.scale(1, 0.55);
-    const g = c.createRadialGradient(0, 0, 0, 0, 0, r * 1.3);
-    g.addColorStop(0, `rgba(${col},0.22)`);
-    g.addColorStop(1, `rgba(${col},0)`);
-    c.fillStyle = g;
-    c.beginPath();
-    c.arc(0, 0, r * 1.3, 0, Math.PI * 2);
-    c.fill();
-    c.strokeStyle = `rgba(${col},0.55)`;
-    c.lineWidth = 2.5;
-    c.beginPath();
-    c.arc(0, 0, r, 0, Math.PI * 2);
-    c.stroke();
-    c.lineWidth = 1.2;
-    c.beginPath();
-    c.arc(0, 0, r * 0.8, 0, Math.PI * 2);
-    c.stroke();
-    // 룬 눈금
-    for (let i = 0; i < 16; i++) {
-      const a = (i / 16) * Math.PI * 2;
-      c.save();
-      c.rotate(a);
-      c.fillStyle = `rgba(${col},0.6)`;
-      c.fillRect(r * 0.84, -1.5, r * 0.12, 3);
-      if (i % 2 === 0) {
-        c.beginPath();
-        c.arc(r * 0.9, 0, 2.2, 0, Math.PI * 2);
-        c.fill();
+    const key = `rune${r}${col}`;
+    const s = sprite(key, () => {
+      const R = Math.round(r / TERRAIN_PX);
+      const g = new Grid(R * 2 + 4, Math.round(R * 1.1) + 4);
+      const cx = g.w / 2;
+      const cy = g.h / 2;
+      for (let y = 0; y < g.h; y++)
+        for (let x = 0; x < g.w; x++) {
+          const dx = (x + 0.5 - cx) / R;
+          const dy = (y + 0.5 - cy) / (R * 0.55);
+          const dd = Math.sqrt(dx * dx + dy * dy);
+          if (Math.abs(dd - 1) < 0.05 || Math.abs(dd - 0.8) < 0.04) g.set(x, y, col);
+          else if (dd < 0.8 && bayer(x, y) > 0.82) g.set(x, y, shade(col, 0.7) + "99");
+        }
+      for (let i = 0; i < 16; i += 2) {
+        const a = (i / 16) * Math.PI * 2;
+        g.set(cx + Math.cos(a) * R * 0.9, cy + Math.sin(a) * R * 0.5, mix(col, "#ffffff", 0.5));
       }
-      c.restore();
-    }
-    // 별 모양
-    c.strokeStyle = `rgba(${col},0.3)`;
-    c.lineWidth = 1.2;
-    c.beginPath();
-    for (let i = 0; i <= 5; i++) {
-      const a = (i * 2 * (Math.PI * 2)) / 5 - Math.PI / 2;
-      const x = Math.cos(a) * r * 0.78;
-      const y = Math.sin(a) * r * 0.78;
-      if (i) c.lineTo(x, y);
-      else c.moveTo(x, y);
-    }
-    c.stroke();
-    c.restore();
+      return g;
+    });
+    c.drawImage(s, Math.round(p.x / TERRAIN_PX - s.width / 2), Math.round((p.y + r * 0.18) / TERRAIN_PX - s.height / 2));
   }
-  void pal;
 }
 
-/* ------------------------------------------------------------------ */
-/* 장식                                                                 */
-/* ------------------------------------------------------------------ */
+function rockG(n: number, pal: Palette, v: number): Grid {
+  const g = new Grid(n + 2, Math.ceil(n * 0.8) + 2);
+  const cx = g.w / 2;
+  g.ell(cx, g.h - 1 - n * 0.32, n / 2, n * 0.36, pal.stone);
+  g.ell(cx - n * 0.12, g.h - 1 - n * 0.42, n * 0.28, n * 0.2, pal.stoneHi);
+  if (v > 0.5) g.line(cx, g.h - 2 - n * 0.5, cx + n * 0.2, g.h - 2, shade(pal.stone, 0.7));
+  g.shadeEdge(0.78);
+  g.outline();
+  return g;
+}
+
+function decorSprite(kind: Decor["kind"], n: number, pal: Palette, theme: MapTheme, v: number): Grid {
+  switch (kind) {
+    case "rock":
+      return rockG(n, pal, v);
+    case "pillar": {
+      const g = new Grid(10, 26);
+      g.rect(1, 22, 8, 3, pal.stone);
+      g.rect(2, 4, 6, 18, pal.stoneHi);
+      g.rect(2, 4, 2, 18, shade(pal.stoneHi, 1.12));
+      g.rect(1, 2, 8, 3, pal.stone);
+      if (v > 0.5) g.rect(4, 0, 3, 2, pal.stone);
+      for (const y of [9, 15]) g.rect(2, y, 6, 1, shade(pal.stoneHi, 0.8));
+      g.shadeEdge(0.8);
+      return g.outline();
+    }
+    case "crystal": {
+      const col = theme === "lava" ? "#ff6a4a" : theme === "crystal" ? "#8ad8ff" : "#b48cff";
+      const g = new Grid(12, 16);
+      g.tri([[4, 15], [8, 15], [6, 1]], col);
+      g.tri([[1, 15], [5, 15], [2, 6]], shade(col, 0.8));
+      g.tri([[7, 15], [11, 15], [10, 5]], shade(col, 0.9));
+      g.line(5, 4, 5, 13, mix(col, "#ffffff", 0.6));
+      g.shadeEdge(0.8);
+      return g.outline();
+    }
+    case "bones": {
+      const g = new Grid(12, 8);
+      g.line(1, 6, 9, 3, "#ddd4bc");
+      g.set(0, 6, "#ddd4bc");
+      g.set(10, 2, "#ddd4bc");
+      g.ell(8, 4.5, 2, 2, "#ece4cf");
+      g.set(8, 4, "#2a2020");
+      return g.outline();
+    }
+    case "pool": {
+      const lava = theme === "lava";
+      const g = new Grid(n + 4, Math.ceil(n * 0.6) + 3);
+      const cx = g.w / 2;
+      const cy = g.h / 2;
+      g.ell(cx, cy, n / 2 + 1, n * 0.3 + 1, pal.edge);
+      g.ell(cx, cy, n / 2, n * 0.3, lava ? "#e0481e" : "#1e4660");
+      g.ell(cx - n * 0.1, cy - 1, n * 0.25, n * 0.1, lava ? "#ffb03c" : "#3e7a9a");
+      return g;
+    }
+    case "torch": {
+      const g = new Grid(6, 16);
+      g.rect(2, 6, 2, 10, "#5c3a22");
+      g.rect(1, 5, 4, 2, "#3a2a1a");
+      g.tri([[1, 5], [5, 5], [3, 0]], "#ff9a3c");
+      g.set(3, 3, "#ffe08a");
+      return g.outline();
+    }
+    case "mushroom": {
+      const g = new Grid(10, 8);
+      g.rect(4, 4, 2, 4, "#e8dcc4");
+      g.ell(5, 3.5, 4, 2.5, v > 0.5 ? "#c8463a" : "#8a6ad6");
+      g.set(3, 3, "#ffffff");
+      g.set(6, 2, "#ffffff");
+      return g.outline();
+    }
+    default:
+      return rockG(n, pal, v);
+  }
+}
 
 function drawDecor(c: C, decor: Decor[], pal: Palette, theme: MapTheme) {
-  // 아래(y 큰 것)가 앞에 오게
   const list = [...decor].sort((a, b) => a.pos.y - b.pos.y);
-  for (const d of list) {
-    const rnd = mulberry32(d.seed);
-    const { x, y } = d.pos;
-    const r = d.r;
-    c.save();
-    // (v9) 일러스트 장식이 있으면 그것으로 (웅덩이 · 횃불은 빛 연출 때문에 코드 그림 유지)
-    const art: DecorArt | null =
-      d.kind === "crystal" ? (theme === "lava" ? "crystalred" : "crystal") : d.kind === "pillar" ? "pillar" : null;
-    if (art && drawDecorArt(c, art, x, y, r, d.seed % 2 === 1, d.kind === "pillar" ? 2.4 : 3)) {
-      c.restore();
-      continue;
-    }
-    switch (d.kind) {
-      case "rock":
-        rock(c, x, y, r, pal, rnd);
-        break;
-      case "pillar":
-        pillar(c, x, y, r, pal, rnd);
-        break;
-      case "crystal":
-        crystalCluster(c, x, y, r, theme === "crystal" ? "#60a5fa" : theme === "lava" ? "#f87171" : theme === "moss" ? "#a3e635" : pal.accent, rnd);
-        break;
-      case "bones":
-        bones(c, x, y, r, rnd);
-        break;
-      case "pool":
-        pool(c, x, y, r, theme === "lava", rnd);
-        break;
-      case "torch":
-        torchBase(c, x, y, pal);
-        break;
-      case "mushroom":
-        mushrooms(c, x, y, r, rnd);
-        break;
-    }
-    c.restore();
+  for (const dc of list) {
+    const v = (dc.seed % 1000) / 1000;
+    const n = Math.max(4, Math.round((dc.r * 2.4) / TERRAIN_PX));
+    const key = `${theme}|${dc.kind}|${dc.kind === "rock" || dc.kind === "pool" ? n : 0}|${v > 0.5 ? 1 : 0}`;
+    let s = sprite(key, () => decorSprite(dc.kind, n, pal, theme, v));
+    if (dc.seed % 2 === 1 && dc.kind !== "pool") s = flipped(s);
+    // 접지 그림자 (도트 반투명)
+    c.fillStyle = "rgba(0,0,0,0.35)";
+    const sw = Math.round(s.width * 0.7);
+    c.fillRect(Math.round(dc.pos.x / TERRAIN_PX - sw / 2), Math.round(dc.pos.y / TERRAIN_PX + dc.r * 0.45 / TERRAIN_PX), sw, 2);
+    put(c, s, dc.pos.x / TERRAIN_PX, (dc.pos.y + dc.r * 0.55) / TERRAIN_PX);
   }
 }
 
-function contactShadow(c: C, x: number, y: number, rx: number, ry: number, a = 0.5) {
-  const g = c.createRadialGradient(x, y, 0, x, y, rx);
-  g.addColorStop(0, `rgba(0,0,0,${a})`);
-  g.addColorStop(1, "rgba(0,0,0,0)");
-  c.fillStyle = g;
-  c.beginPath();
-  c.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
-  c.fill();
+const flipCache = new WeakMap<HTMLCanvasElement, HTMLCanvasElement>();
+function flipped(s: HTMLCanvasElement): HTMLCanvasElement {
+  let f = flipCache.get(s);
+  if (!f) {
+    f = document.createElement("canvas");
+    f.width = s.width;
+    f.height = s.height;
+    const x = f.getContext("2d")!;
+    x.translate(s.width, 0);
+    x.scale(-1, 1);
+    x.drawImage(s, 0, 0);
+    flipCache.set(s, f);
+  }
+  return f;
 }
 
-function rock(c: C, x: number, y: number, r: number, pal: Palette, rnd: () => number) {
-  contactShadow(c, x + r * 0.15, y + r * 0.45, r * 1.35, r * 0.6, 0.55);
-  const n = 8;
-  const pts: Vec2[] = [];
-  for (let i = 0; i < n; i++) {
-    const a = (i / n) * Math.PI * 2;
-    const rr = r * (0.72 + rnd() * 0.38);
-    pts.push({ x: x + Math.cos(a) * rr, y: y + Math.sin(a) * rr * 0.72 });
-  }
-  const top = { x: x - r * 0.15, y: y - r * 0.35 };
-  // 면마다 다른 밝기 (왼쪽 위에서 빛)
-  for (let i = 0; i < n; i++) {
-    const a = pts[i];
-    const b = pts[(i + 1) % n];
-    const mid = Math.atan2((a.y + b.y) / 2 - y, (a.x + b.x) / 2 - x);
-    const lit = Math.cos(mid - (-Math.PI * 0.75));
-    c.beginPath();
-    c.moveTo(top.x, top.y);
-    c.lineTo(a.x, a.y);
-    c.lineTo(b.x, b.y);
-    c.closePath();
-    c.fillStyle = lighten(pal.stone, lit * 0.35 - 0.05);
-    c.fill();
-  }
-  c.beginPath();
-  pts.forEach((p, i) => (i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y)));
-  c.closePath();
-  c.strokeStyle = "rgba(10,8,8,0.85)";
-  c.lineWidth = 1.6;
-  c.stroke();
-  // 위쪽 하이라이트 · 이끼
-  c.strokeStyle = hexA(pal.stoneHi, 0.6);
-  c.lineWidth = 1.2;
-  c.beginPath();
-  c.moveTo(pts[4].x, pts[4].y);
-  c.lineTo(pts[5].x, pts[5].y);
-  c.lineTo(pts[6].x, pts[6].y);
-  c.stroke();
-  if (rnd() < 0.5) {
-    c.fillStyle = hexA(pal.accent, 0.18);
-    c.beginPath();
-    c.ellipse(top.x, top.y - r * 0.1, r * 0.4, r * 0.18, 0, 0, Math.PI * 2);
-    c.fill();
-  }
-}
-
-function pillar(c: C, x: number, y: number, r: number, pal: Palette, rnd: () => number) {
-  contactShadow(c, x + r * 0.4, y + r * 0.45, r * 1.5, r * 0.55, 0.6);
-  const w = r * 1.15;
-  const hgt = r * 2.4;
-  const broken = rnd() < 0.4;
-  const top = y - (broken ? hgt * 0.65 : hgt);
-  const g = c.createLinearGradient(x - w / 2, 0, x + w / 2, 0);
-  g.addColorStop(0, lighten(pal.stone, 0.25));
-  g.addColorStop(0.45, lighten(pal.stoneHi, 0.1));
-  g.addColorStop(1, lighten(pal.stone, -0.2));
-  c.fillStyle = g;
-  c.fillRect(x - w / 2, top, w, y - top);
-  // 홈
-  c.strokeStyle = "rgba(0,0,0,0.25)";
-  c.lineWidth = 1;
-  for (let k = -1; k <= 1; k++) {
-    c.beginPath();
-    c.moveTo(x + k * w * 0.25, top + 4);
-    c.lineTo(x + k * w * 0.25, y - 3);
-    c.stroke();
-  }
-  // 받침 · 머리
-  c.fillStyle = lighten(pal.stone, 0.05);
-  c.fillRect(x - w * 0.7, y - r * 0.3, w * 1.4, r * 0.35);
-  if (!broken) {
-    c.fillRect(x - w * 0.7, top - r * 0.3, w * 1.4, r * 0.32);
-    c.fillStyle = "rgba(255,255,255,0.08)";
-    c.fillRect(x - w * 0.7, top - r * 0.3, w * 1.4, r * 0.08);
-  } else {
-    c.fillStyle = lighten(pal.stone, -0.1);
-    c.beginPath();
-    c.moveTo(x - w / 2, top);
-    c.lineTo(x - w * 0.1, top - r * 0.35);
-    c.lineTo(x + w * 0.2, top - r * 0.1);
-    c.lineTo(x + w / 2, top - r * 0.3);
-    c.lineTo(x + w / 2, top);
-    c.closePath();
-    c.fill();
-  }
-  c.strokeStyle = "rgba(10,8,8,0.8)";
-  c.lineWidth = 1.4;
-  c.strokeRect(x - w / 2, top, w, y - top);
-}
-
-function crystalCluster(c: C, x: number, y: number, r: number, color: string, rnd: () => number) {
-  const glow = c.createRadialGradient(x, y - r * 0.5, 0, x, y - r * 0.5, r * 3);
-  glow.addColorStop(0, hexA(color, 0.3));
-  glow.addColorStop(1, hexA(color, 0));
-  c.fillStyle = glow;
-  c.beginPath();
-  c.arc(x, y - r * 0.5, r * 3, 0, Math.PI * 2);
-  c.fill();
-  contactShadow(c, x, y + 2, r * 1.2, r * 0.4, 0.5);
-  const shards = 4 + Math.floor(rnd() * 3);
-  const list = Array.from({ length: shards }, () => ({ ox: (rnd() - 0.5) * r * 1.4, h: r * (0.8 + rnd() * 1.2), w: r * (0.22 + rnd() * 0.18), lean: (rnd() - 0.5) * 0.6 }));
-  list.sort((a, b) => b.h - a.h);
-  for (const s of list) {
-    const bx = x + s.ox;
-    const tx = bx + s.lean * s.h;
-    const ty = y - s.h;
-    // 왼쪽 면 (밝음) · 오른쪽 면 (어두움)
-    c.beginPath();
-    c.moveTo(bx - s.w, y);
-    c.lineTo(tx - s.w * 0.3, ty + s.w);
-    c.lineTo(tx, ty);
-    c.lineTo(bx, y + 1);
-    c.closePath();
-    c.fillStyle = lighten(color, 0.35);
-    c.fill();
-    c.beginPath();
-    c.moveTo(bx, y + 1);
-    c.lineTo(tx, ty);
-    c.lineTo(tx + s.w * 0.3, ty + s.w);
-    c.lineTo(bx + s.w, y);
-    c.closePath();
-    c.fillStyle = lighten(color, -0.25);
-    c.fill();
-    c.strokeStyle = "rgba(8,6,12,0.7)";
-    c.lineWidth = 1;
-    c.beginPath();
-    c.moveTo(bx - s.w, y);
-    c.lineTo(tx - s.w * 0.3, ty + s.w);
-    c.lineTo(tx, ty);
-    c.lineTo(tx + s.w * 0.3, ty + s.w);
-    c.lineTo(bx + s.w, y);
-    c.stroke();
-    c.fillStyle = "rgba(255,255,255,0.7)";
-    c.beginPath();
-    c.arc(tx - s.w * 0.15, ty + s.w * 0.8, 1.2, 0, Math.PI * 2);
-    c.fill();
-  }
-}
-
-function bones(c: C, x: number, y: number, r: number, rnd: () => number) {
-  contactShadow(c, x, y + 2, r * 1.1, r * 0.45, 0.35);
-  c.lineCap = "round";
-  for (let k = 0; k < 3; k++) {
-    const a = rnd() * Math.PI;
-    const L = r * (0.5 + rnd() * 0.3);
-    const x1 = x + Math.cos(a) * L;
-    const y1 = y + Math.sin(a) * L * 0.5;
-    const x2 = x - Math.cos(a) * L;
-    const y2 = y - Math.sin(a) * L * 0.5;
-    c.strokeStyle = "rgba(0,0,0,0.5)";
-    c.lineWidth = 4.5;
-    c.beginPath();
-    c.moveTo(x1, y1 + 1);
-    c.lineTo(x2, y2 + 1);
-    c.stroke();
-    c.strokeStyle = "#d9d2c3";
-    c.lineWidth = 3;
-    c.beginPath();
-    c.moveTo(x1, y1);
-    c.lineTo(x2, y2);
-    c.stroke();
-    for (const [ex, ey] of [
-      [x1, y1],
-      [x2, y2],
-    ]) {
-      c.fillStyle = "#ece6d8";
-      c.beginPath();
-      c.arc(ex, ey, 2.4, 0, Math.PI * 2);
-      c.fill();
-    }
-  }
-  // 해골
-  const sx = x + r * 0.35;
-  const sy = y - r * 0.15;
-  c.fillStyle = "#ece6d8";
-  c.beginPath();
-  c.arc(sx, sy, r * 0.3, 0, Math.PI * 2);
-  c.fill();
-  c.fillRect(sx - r * 0.18, sy + r * 0.1, r * 0.36, r * 0.22);
-  c.fillStyle = "#1a1412";
-  c.beginPath();
-  c.arc(sx - r * 0.11, sy, r * 0.08, 0, Math.PI * 2);
-  c.arc(sx + r * 0.11, sy, r * 0.08, 0, Math.PI * 2);
-  c.fill();
-}
-
-function pool(c: C, x: number, y: number, r: number, lava: boolean, rnd: () => number) {
-  if (lava) {
-    const halo = c.createRadialGradient(x, y, r * 0.5, x, y, r * 2.4);
-    halo.addColorStop(0, "rgba(255,100,30,0.35)");
-    halo.addColorStop(1, "rgba(255,60,10,0)");
-    c.fillStyle = halo;
-    c.beginPath();
-    c.ellipse(x, y, r * 2.4, r * 1.6, 0, 0, Math.PI * 2);
-    c.fill();
-  }
-  // 둑 (어두운 테두리)
-  c.fillStyle = lava ? "#1a0a06" : "#0a1416";
-  c.beginPath();
-  c.ellipse(x, y, r * 1.08, r * 0.68, 0, 0, Math.PI * 2);
-  c.fill();
-  const g = c.createRadialGradient(x - r * 0.2, y - r * 0.15, 0, x, y, r);
-  if (lava) {
-    g.addColorStop(0, "#fff1a8");
-    g.addColorStop(0.3, "#fbbf24");
-    g.addColorStop(0.65, "#f97316");
-    g.addColorStop(1, "#9a1c0c");
-  } else {
-    g.addColorStop(0, "#2a6670");
-    g.addColorStop(0.7, "#0f3a42");
-    g.addColorStop(1, "#06191d");
-  }
-  c.fillStyle = g;
-  c.beginPath();
-  c.ellipse(x, y, r, r * 0.6, 0, 0, Math.PI * 2);
-  c.fill();
-  if (lava) {
-    // 굳은 껍질 — 가장자리 따라 얇은 조각
-    c.strokeStyle = "rgba(70,18,6,0.7)";
-    c.lineWidth = 2.5;
-    for (let i = 0; i < 4; i++) {
-      const a0 = rnd() * Math.PI * 2;
-      c.beginPath();
-      c.ellipse(x, y, r * 0.86, r * 0.5, 0, a0, a0 + 0.5 + rnd() * 0.6);
-      c.stroke();
-    }
-  } else {
-    c.strokeStyle = "rgba(180,240,255,0.25)";
-    c.lineWidth = 1.2;
-    for (let i = 0; i < 3; i++) {
-      c.beginPath();
-      c.ellipse(x - r * 0.15, y - r * 0.12, r * (0.25 + i * 0.18), r * (0.12 + i * 0.1), 0, Math.PI * 1.1, Math.PI * 1.7);
-      c.stroke();
-    }
-  }
-  c.strokeStyle = "rgba(0,0,0,0.6)";
-  c.lineWidth = 2;
-  c.beginPath();
-  c.ellipse(x, y, r * 1.08, r * 0.68, 0, 0, Math.PI * 2);
-  c.stroke();
-}
-
-function torchBase(c: C, x: number, y: number, pal: Palette) {
-  const halo = c.createRadialGradient(x, y - 14, 0, x, y - 14, 80);
-  halo.addColorStop(0, `rgba(${pal.light},0.28)`);
-  halo.addColorStop(1, `rgba(${pal.light},0)`);
-  c.fillStyle = halo;
-  c.beginPath();
-  c.arc(x, y - 14, 80, 0, Math.PI * 2);
-  c.fill();
-  contactShadow(c, x, y + 8, 10, 4, 0.6);
-  c.fillStyle = "#2b2420";
-  c.fillRect(x - 2.5, y - 12, 5, 20);
-  c.fillStyle = "#57483c";
-  c.fillRect(x - 5, y - 15, 10, 5);
-  c.strokeStyle = "rgba(0,0,0,0.7)";
-  c.lineWidth = 1;
-  c.strokeRect(x - 5, y - 15, 10, 5);
-}
-
-function mushrooms(c: C, x: number, y: number, r: number, rnd: () => number) {
-  for (let k = 0; k < 4; k++) {
-    const ox = (rnd() - 0.5) * r * 1.4;
-    const oy = (rnd() - 0.5) * r * 0.7;
-    const s = 0.6 + rnd() * 0.6;
-    const col = rnd() < 0.5 ? "#c084fc" : "#22d3ee";
-    const px = x + ox;
-    const py = y + oy;
-    const halo = c.createRadialGradient(px, py - 4 * s, 0, px, py - 4 * s, 18 * s);
-    halo.addColorStop(0, hexA(col, 0.35));
-    halo.addColorStop(1, hexA(col, 0));
-    c.fillStyle = halo;
-    c.beginPath();
-    c.arc(px, py - 4 * s, 18 * s, 0, Math.PI * 2);
-    c.fill();
-    c.fillStyle = "#e7e1d6";
-    c.fillRect(px - 1.6 * s, py - 4 * s, 3.2 * s, 7 * s);
-    c.fillStyle = col;
-    c.beginPath();
-    c.ellipse(px, py - 4 * s, r * 0.32 * s, r * 0.22 * s, 0, Math.PI, 0);
-    c.fill();
-    c.fillStyle = "rgba(255,255,255,0.6)";
-    c.beginPath();
-    c.arc(px - r * 0.1 * s, py - 4 * s - r * 0.1 * s, 1.1 * s, 0, Math.PI * 2);
-    c.fill();
-  }
-}
-
-/* ------------------------------------------------------------------ */
-/* 입구 동굴                                                             */
-/* ------------------------------------------------------------------ */
-
-function drawSpawns(c: C, map: ResolvedMap, pal: Palette) {
+function drawSpawnRocks(c: C, map: ResolvedMap, pal: Palette) {
   for (const sp of map.spawns) {
-    const { x, y } = sp.pos;
-    const gg = c.createRadialGradient(x, y, 8, x, y, 110);
-    gg.addColorStop(0, "rgba(0,0,0,0.98)");
-    gg.addColorStop(0.5, "rgba(20,4,4,0.75)");
-    gg.addColorStop(1, "rgba(0,0,0,0)");
-    c.fillStyle = gg;
-    c.beginPath();
-    c.arc(x, y, 110, 0, Math.PI * 2);
-    c.fill();
-    // 들쭉날쭉한 바위 테두리
-    const rnd = mulberry32(Math.round(x * 13 + y));
+    const rnd = mulberry32(Math.round(sp.pos.x * 13 + sp.pos.y));
+    const list: [number, number, number][] = [];
     for (let i = 0; i < 12; i++) {
       const a = (i / 12) * Math.PI * 2;
-      const d = 58 + rnd() * 14;
-      rock(c, x + Math.cos(a) * d, y + Math.sin(a) * d * 0.8, 9 + rnd() * 8, pal, rnd);
+      const dd = 58 + rnd() * 14;
+      list.push([sp.pos.x + Math.cos(a) * dd, sp.pos.y + Math.sin(a) * dd * 0.8, Math.round((9 + rnd() * 8) * 2.2 / TERRAIN_PX)]);
     }
-    // 붉은 기운 (적이 오는 곳)
-    const red = c.createRadialGradient(x, y, 0, x, y, 50);
-    red.addColorStop(0, "rgba(200,40,30,0.2)");
-    red.addColorStop(1, "rgba(200,40,30,0)");
-    c.fillStyle = red;
-    c.beginPath();
-    c.arc(x, y, 50, 0, Math.PI * 2);
-    c.fill();
+    list.sort((a, b) => a[1] - b[1]);
+    for (const [x, y, n] of list) put(c, sprite(`${map.def.theme}|sr${n}`, () => rockG(n, pal, 0.7)), x / TERRAIN_PX, y / TERRAIN_PX + n * 0.4);
   }
-}
-
-/* ------------------------------------------------------------------ */
-/* 도구                                                                 */
-/* ------------------------------------------------------------------ */
-
-function walk(x: number, y: number, n: number, step: number, rnd: () => number): Vec2[] {
-  const pts: Vec2[] = [{ x, y }];
-  let a = rnd() * Math.PI * 2;
-  for (let i = 0; i < n; i++) {
-    a += (rnd() - 0.5) * 1.3;
-    x += Math.cos(a) * step * (0.6 + rnd() * 0.8);
-    y += Math.sin(a) * step * (0.6 + rnd() * 0.8);
-    pts.push({ x, y });
-  }
-  return pts;
-}
-
-function line(c: C, pts: Vec2[], color: string, width: number) {
-  c.save();
-  c.strokeStyle = color;
-  c.lineWidth = width;
-  c.lineCap = "round";
-  c.lineJoin = "round";
-  c.beginPath();
-  pts.forEach((p, i) => (i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y)));
-  c.stroke();
-  c.restore();
-}
-
-function crack(c: C, x: number, y: number, len: number, rnd: () => number, color: string, width: number) {
-  const pts = walk(x, y, Math.max(3, Math.round(len / 12)), 12, rnd);
-  line(c, pts, color, width);
-  if (rnd() < 0.6) {
-    const m = pts[Math.floor(pts.length / 2)];
-    line(c, walk(m.x, m.y, 3, 9, rnd), color, width * 0.7);
-  }
-}
-
-export function hexA(hex: string, a: number): string {
-  const n = parseInt(hex.slice(1), 16);
-  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
-}
-
-export function lighten(hex: string, amt: number): string {
-  const n = parseInt(hex.slice(1), 16);
-  const f = (v: number) => Math.max(0, Math.min(255, Math.round(amt >= 0 ? v + (255 - v) * amt : v * (1 + amt))));
-  const r = f((n >> 16) & 255);
-  const g = f((n >> 8) & 255);
-  const b = f(n & 255);
-  return `#${((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1)}`;
 }

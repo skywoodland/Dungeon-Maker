@@ -24,6 +24,7 @@ import {
 import type { CardRef, EnemyId, Vec2 } from "@/types/game";
 
 import { drawSprite, drawSpriteLit } from "../stage/sprites";
+import { Grid, mix as pxMix } from "@/lib/pxcore";
 import { beam, bolt, cracks, dustRing, embers, glow, lightPillar, lightenA, magicCircle, rgba, seeded, shockRing, sparkles } from "./fxkit";
 import { DEFAULT_CORE, type CosmeticLoadout, type DeathStyle } from "@/data/cosmetics";
 import { VIEW_H, VIEW_W, worldToScreen, type Camera } from "./camera";
@@ -226,93 +227,90 @@ function hpBar(c: C, x: number, y: number, w: number, frac: number, color: strin
 
 const TIER_ROMAN = ["", "Ⅰ", "Ⅱ", "Ⅲ", "Ⅳ"];
 
-/** 떠 있는 다면 수정 — 왼쪽 밝은 면 · 오른쪽 어두운 면 · 안쪽 빛 */
-export function gem(c: C, x: number, y: number, h: number, w: number, hi: string, mid: string, lo: string, pulse: number) {
-  const top = { x, y: y - h * 0.62 };
-  const bot = { x, y: y + h * 0.38 };
-  const l = { x: x - w, y: y - h * 0.1 };
-  const r = { x: x + w, y: y - h * 0.1 };
-  const cl = { x: x - w * 0.35, y: y - h * 0.18 };
-  const cr = { x: x + w * 0.35, y: y - h * 0.18 };
-  const face = (pts: { x: number; y: number }[], fill: string | CanvasGradient) => {
-    c.beginPath();
-    pts.forEach((p, i) => (i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y)));
-    c.closePath();
-    c.fillStyle = fill;
-    c.fill();
-  };
-  face([top, l, cl], hi);
-  face([top, cl, cr], mid);
-  face([top, cr, r], lo);
-  face([l, bot, cl], mid);
-  face([cl, bot, cr], lo);
-  face([cr, bot, r], lo);
-  // 안쪽 빛
-  const g = c.createRadialGradient(x, y - h * 0.1, 0, x, y - h * 0.1, w * 1.1);
-  g.addColorStop(0, `rgba(255,255,255,${0.35 + pulse * 0.35})`);
-  g.addColorStop(1, "rgba(255,255,255,0)");
-  face([top, r, bot, l], g);
-  c.strokeStyle = "rgba(10,6,20,0.9)";
-  c.lineWidth = 2;
-  c.beginPath();
-  c.moveTo(top.x, top.y);
-  c.lineTo(r.x, r.y);
-  c.lineTo(bot.x, bot.y);
-  c.lineTo(l.x, l.y);
-  c.closePath();
-  c.stroke();
-  c.strokeStyle = "rgba(255,255,255,0.35)";
-  c.lineWidth = 1;
-  c.beginPath();
-  c.moveTo(l.x, l.y);
-  c.lineTo(cl.x, cl.y);
-  c.lineTo(cr.x, cr.y);
-  c.lineTo(r.x, r.y);
-  c.moveTo(cl.x, cl.y);
-  c.lineTo(top.x, top.y);
-  c.lineTo(cr.x, cr.y);
-  c.stroke();
+/* (12-15 PIXEL-10) 수정 · 제단은 도트로 — 크기 · 색 · 빛 단계마다 한 번 찍어 캐시 */
+const pxCache = new Map<string, HTMLCanvasElement>();
+function pxSprite(key: string, build: () => Grid): HTMLCanvasElement {
+  let s = pxCache.get(key);
+  if (!s) {
+    s = build().canvas();
+    pxCache.set(key, s);
+  }
+  return s;
+}
+function rgbaToHex(s: string): [string, number] {
+  const m = /rgba?\(([^)]+)\)/.exec(s);
+  if (!m) return [s, 1];
+  const p = m[1].split(",").map((v) => parseFloat(v));
+  return ["#" + p.slice(0, 3).map((v) => Math.round(v).toString(16).padStart(2, "0")).join(""), p[3] ?? 1];
 }
 
-/** 돌 제단 */
+/** 떠 있는 다면 수정 — 왼쪽 밝은 면 · 오른쪽 어두운 면 · 안쪽 빛 (도트) */
+export function gem(c: C, x: number, y: number, h: number, w: number, hi: string, mid: string, lo: string, pulse: number) {
+  const H = Math.max(7, Math.min(44, Math.round(h / 2)));
+  const ps = h / H;
+  const Wh = Math.max(2, Math.round(w / ps));
+  const pq = Math.round(Math.max(0, Math.min(1, pulse)) * 3);
+  const spr = pxSprite(`gem${H}|${Wh}|${hi}${mid}${lo}|${pq}`, () => {
+    const g = new Grid(Wh * 2 + 3, H + 2);
+    const cx = Wh + 1;
+    const mid0 = Math.round(H * 0.52);
+    for (let yy = 0; yy < H; yy++) {
+      const half = yy <= mid0 ? (Wh * yy) / mid0 : (Wh * (H - 1 - yy)) / (H - 1 - mid0);
+      for (let dx = -Math.floor(half); dx <= Math.floor(half); dx++) {
+        const up = yy <= mid0;
+        const k = dx / Math.max(1, half);
+        const col = up ? (k < -0.33 ? hi : k < 0.33 ? mid : lo) : k < 0 ? mid : lo;
+        g.set(cx + dx, yy + 1, col);
+      }
+    }
+    // 안쪽 빛 · 모서리 반짝
+    const glow = pxMix(mid, "#ffffff", 0.25 + pq * 0.15);
+    for (let yy = Math.round(H * 0.3); yy < Math.round(H * 0.62); yy++) for (let dx = -1; dx <= 1; dx++) if (g.get(cx + dx, yy + 1)) g.set(cx + dx, yy + 1, glow);
+    g.line(cx - 1, 2, cx - Math.round(Wh * 0.6), Math.round(H * 0.45), pxMix(hi, "#ffffff", 0.6));
+    g.outline("#0a0614");
+    return g;
+  });
+  const prev = c.imageSmoothingEnabled;
+  c.imageSmoothingEnabled = false;
+  c.drawImage(spr, x - (Wh + 1.5) * ps, y - h * 0.62 - ps, spr.width * ps, spr.height * ps);
+  c.imageSmoothingEnabled = prev;
+}
+
+/** 돌 제단 (도트) — 도는 룬 고리는 4단계 미리 찍어 둔다 */
 export function dais(c: C, x: number, y: number, rx: number, ry: number, glow: string, t: number) {
-  c.fillStyle = "rgba(0,0,0,0.5)";
+  const R = Math.max(6, Math.min(60, Math.round(rx / 2)));
+  const ps = rx / R;
+  const Ry = Math.max(3, Math.round(ry / ps));
+  const ph = Math.floor(t * 6) % 4;
+  const [gc, ga] = rgbaToHex(glow);
+  const spr = pxSprite(`dais${R}|${Ry}|${gc}|${ph}`, () => {
+    const side = Math.max(2, Math.round(Ry * 0.55));
+    const g = new Grid(R * 2 + 3, Ry * 2 + side + 3);
+    const cx = R + 1.5;
+    const cy = Ry + 1.5;
+    for (let s = side; s >= 1; s--) g.ell(cx, cy + s, R, Ry, s > side / 2 ? "#1f1b19" : "#2c2724");
+    g.ell(cx, cy, R, Ry, "#4a443e");
+    g.ell(cx - R * 0.15, cy - Ry * 0.2, R * 0.7, Ry * 0.6, "#5e5650");
+    for (let i = 0; i < 24; i++) {
+      if ((i + ph) % 4 >= 2) continue;
+      const a = (i / 24) * Math.PI * 2;
+      g.set(cx - 0.5 + Math.cos(a) * R * 0.72, cy - 0.5 + Math.sin(a) * Ry * 0.72, gc);
+    }
+    g.outline("#0a0808");
+    return g;
+  });
+  // 그림자
+  c.fillStyle = "rgba(0,0,0,0.45)";
   c.beginPath();
   c.ellipse(x + 4, y + ry * 0.9, rx * 1.1, ry * 1.1, 0, 0, Math.PI * 2);
   c.fill();
-  // 옆면
-  const side = c.createLinearGradient(x - rx, 0, x + rx, 0);
-  side.addColorStop(0, "#4a4440");
-  side.addColorStop(0.5, "#2c2724");
-  side.addColorStop(1, "#1a1715");
-  c.fillStyle = side;
-  c.beginPath();
-  c.ellipse(x, y + ry * 0.55, rx, ry, 0, 0, Math.PI);
-  c.lineTo(x - rx, y);
-  c.ellipse(x, y, rx, ry, 0, Math.PI, 0, true);
-  c.closePath();
-  c.fill();
-  // 윗면
-  const topg = c.createRadialGradient(x - rx * 0.3, y - ry * 0.3, 0, x, y, rx);
-  topg.addColorStop(0, "#6b625a");
-  topg.addColorStop(1, "#38322e");
-  c.fillStyle = topg;
-  c.beginPath();
-  c.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
-  c.fill();
-  c.strokeStyle = "rgba(10,8,8,0.9)";
-  c.lineWidth = 2;
-  c.stroke();
-  // 도는 룬 고리
+  const prev = c.imageSmoothingEnabled;
+  c.imageSmoothingEnabled = false;
   c.save();
-  c.strokeStyle = glow;
-  c.lineWidth = 2.2;
-  c.setLineDash([7, 5]);
-  c.lineDashOffset = -t * 18;
-  c.beginPath();
-  c.ellipse(x, y, rx * 0.72, ry * 0.72, 0, 0, Math.PI * 2);
-  c.stroke();
+  c.globalAlpha *= Math.max(0.6, ga);
+  c.drawImage(spr, x - (R + 1.5) * ps, y - (Ry + 1.5) * ps, spr.width * ps, spr.height * ps);
   c.restore();
+  c.imageSmoothingEnabled = prev;
 }
 
 function drawCore(c: C, s: BattleState, t: number, ui: RenderUi) {
@@ -1671,7 +1669,14 @@ export function drawBattle(c: C, s: BattleState, cam: Camera, ui: RenderUi, pixe
     const x1 = Math.min(mw, cam.x + hw);
     const y1 = Math.min(mh, cam.y + hh);
     const k = tr.cv.width / mw;
-    if (x1 > x0 && y1 > y0) c.drawImage(tr.cv, x0 * k, y0 * k, (x1 - x0) * k, (y1 - y0) * k, x0, y0, x1 - x0, y1 - y0);
+    // 도트 지형: 정수 픽셀로 잘라 이웃 픽셀 그대로 키운다 (번짐 없음)
+    const sx = Math.floor(x0 * k);
+    const sy = Math.floor(y0 * k);
+    const sw = Math.min(tr.cv.width - sx, Math.ceil(x1 * k) - sx);
+    const sh = Math.min(tr.cv.height - sy, Math.ceil(y1 * k) - sy);
+    c.imageSmoothingEnabled = false;
+    if (sw > 0 && sh > 0) c.drawImage(tr.cv, sx, sy, sw, sh, sx / k, sy / k, sw / k, sh / k);
+    c.imageSmoothingEnabled = true;
   }
   drawAmbient(c, s, cam, t);
 
