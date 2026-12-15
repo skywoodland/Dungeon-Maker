@@ -136,7 +136,7 @@ export function RingButton({
       >
         {children}
       </button>
-      {label ? <div className="pointer-events-none -mt-1 rounded-sm border border-black bg-gradient-to-b from-[#3a4246] to-[#15191b] px-1 font-mono text-[11px] leading-tight font-bold whitespace-nowrap text-amber-100 shadow-[0_1px_2px_black]">{label}</div> : null}
+      {label ? <div className="pointer-events-none relative z-10 mt-1 rounded-sm border border-black bg-gradient-to-b from-[#3a4246] to-[#15191b] px-1 font-mono text-[11px] leading-tight font-bold whitespace-nowrap text-amber-100 shadow-[0_1px_2px_black]">{label}</div> : null}
     </div>
   );
 }
