@@ -5,6 +5,7 @@
  * 팔레트: 어두운 던전 + 금빛 마력 (SPEC_V4 §0.4). 외곽선 = 닿은 색 × .4 (selout).
  */
 import { Grid, shade, mix, silhouette } from "@/lib/pxcore";
+import { MAP72, TILE, atlasImage, atlasReady, frameName } from "./px72";
 
 type C = CanvasRenderingContext2D;
 
@@ -881,6 +882,58 @@ function auraCanvas(col: string): HTMLCanvasElement {
   return c;
 }
 
+/* ---------- 0x72 DungeonTileset II 그림(있으면 우선) ---------- */
+const c72 = new Map<string, HTMLCanvasElement>();
+const PAD = 10;
+function canvas72(id: string, f: number): HTMLCanvasElement | null {
+  const m = MAP72[id];
+  const im = atlasImage();
+  if (!m || !im) return null;
+  const key = id + "#" + f;
+  let c = c72.get(key);
+  if (c) return c;
+  const n = frameName(m, f);
+  if (!n) return null;
+  const [x, y, w, h] = TILE[n];
+  const trap = DEFS[id]?.kind === "trap";
+  c = document.createElement("canvas");
+  c.width = trap ? w : w + PAD * 2;
+  c.height = trap ? h : h + PAD;
+  const g = c.getContext("2d")!;
+  g.imageSmoothingEnabled = false;
+  const ox = trap ? 0 : PAD, oy = trap ? 0 : PAD;
+  g.drawImage(im, x, y, w, h, ox, oy, w, h);
+  if (m.hue) {
+    // 몸 색 바꾸기: 밝기는 두고 색만(color 합성) → 원래 그림 모양으로 잘라 냄
+    const b = document.createElement("canvas");
+    b.width = c.width; b.height = c.height;
+    const bg = b.getContext("2d")!;
+    bg.drawImage(c, 0, 0);
+    bg.globalCompositeOperation = "color";
+    bg.globalAlpha = 0.8;
+    bg.fillStyle = m.hue;
+    bg.fillRect(0, 0, b.width, b.height);
+    bg.globalAlpha = 1;
+    bg.globalCompositeOperation = "destination-in";
+    bg.drawImage(c, 0, 0);
+    g.clearRect(0, 0, c.width, c.height);
+    g.drawImage(b, 0, 0);
+  }
+  if (m.w && TILE[m.w]) {
+    // 손에 든 무기: 손 = 몸 오른쪽 아래, 손잡이(아래 1/4)를 손에 맞춤. 활·폭탄은 세운 채로
+    const [wx, wy, ww, wh] = TILE[m.w];
+    const upright = /bow|bomb/.test(m.w);
+    const hx = ox + w * 0.9, hy = oy + h - (h > 20 ? 7 : 4);
+    g.save();
+    g.translate(Math.round(hx), Math.round(hy));
+    if (!upright) g.rotate(0.38);
+    g.drawImage(im, wx, wy, ww, wh, -Math.round(ww / 2), upright ? -Math.round(wh / 2) : -Math.round(wh * 0.78), ww, wh);
+    g.restore();
+  }
+  c72.set(key, c);
+  return c;
+}
+
 /** 이 id 의 도트 그림이 있는가 */
 export function hasPixel(id: string): boolean {
   return id in DEFS;
@@ -902,6 +955,40 @@ export interface PixelOpts {
 export function drawPixelSprite(ctx: C, id: string, r: number, o: PixelOpts, flash = 0, tint?: string, recolor?: string): boolean {
   const def = DEFS[id];
   if (!def) return false;
+  if (MAP72[id] && atlasReady()) {
+    const m = MAP72[id];
+    const f72 = o.still ? 0 : Math.floor(o.t * (m.run ? 8 : 6)) % 4;
+    let cv72 = canvas72(id, f72);
+    if (cv72) {
+      if (recolor) cv72 = recolored(cv72, "72" + id + "#" + f72, recolor);
+      const m2 = ctx.getTransform();
+      const scr2 = Math.hypot(m2.a, m2.b);
+      ctx.save();
+      if (def.kind === "trap") {
+        ctx.imageSmoothingEnabled = (2.1 * r) / 16 * scr2 < 1;
+        ctx.drawImage(cv72, -1.05 * r, -1.05 * r, 2.1 * r, 2.1 * r);
+        if (flash > 0 || tint) overlay(ctx, cv72, -1.05 * r, -1.05 * r, 2.1 * r, 2.1 * r, flash, tint);
+        ctx.restore();
+        return true;
+      }
+      const ps = r * (m.s ?? 1) * (cv72.height - PAD >= 30 ? 0.075 : 0.09);   // 큰 판(32px 괴물)은 작게
+      const w = cv72.width * ps, h = cv72.height * ps, foot = 0.95 * r + ps;
+      const bob = def.fly && !o.still ? Math.round(Math.sin(o.t * 5) * 1.5) * ps : 0;
+      ctx.imageSmoothingEnabled = ps * scr2 < 1;
+      if (def.aura && !o.still) {
+        const ac = auraCanvas(def.aura);
+        const k = 0.08 * r;
+        ctx.globalAlpha *= 0.55 + Math.sin(o.t * 3) * 0.15;
+        ctx.drawImage(ac, -20 * k * 1.1, foot - 9 * k, 40 * k * 1.1, 14 * k);
+        ctx.globalAlpha /= 0.55 + Math.sin(o.t * 3) * 0.15;
+      }
+      if (o.flip) ctx.scale(-1, 1);
+      ctx.drawImage(cv72, -w / 2, foot - h + bob, w, h);
+      if (flash > 0 || tint) overlay(ctx, cv72, -w / 2, foot - h + bob, w, h, flash, tint);
+      ctx.restore();
+      return true;
+    }
+  }
   const nf = def.frames ?? 2;
   const f = o.still || nf < 2 ? 0 : Math.floor(o.t * (def.fly ? 7 : 3.2)) % nf;
   let cv = frameCanvas(id, f)!;
@@ -982,7 +1069,7 @@ export function pixelSheet(scale = 3): HTMLCanvasElement {
   x.fillRect(0, 0, c.width, c.height);
   x.imageSmoothingEnabled = false;
   ids.forEach((id, i) => {
-    const cv = frameCanvas(id, 0)!;
+    const cv = canvas72(id, 0) ?? frameCanvas(id, 0)!;
     const cx = (i % cols) * cell;
     const cy = Math.floor(i / cols) * cell;
     x.drawImage(cv, cx + (cell - cv.width * scale) / 2, cy + 2 * scale, cv.width * scale, cv.height * scale);
@@ -993,3 +1080,6 @@ export function pixelSheet(scale = 3): HTMLCanvasElement {
   });
   return c;
 }
+
+// 캡처 도구용(tools/px/test): 그림 시트 함수를 창에 걸어 둠
+if (typeof window !== "undefined") (window as unknown as { __pxSheet?: typeof pixelSheet }).__pxSheet = pixelSheet;

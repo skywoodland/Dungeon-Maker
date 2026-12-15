@@ -17,3 +17,11 @@
 ## 남은 단계
 - ② UI 픽셀 스킨(Galmuri·패널·단추·GameIcons), 전투 HUD·원형 메뉴·해골 표식·투사체·효과 도트화
 - ③ 타이틀(TitleClash)·월드맵(WorldMapArt)·챕터 그림·card/promo
+
+## B방법: 0x72 DungeonTileset II 로 인물 교체 (12-16, 작업자2)
+- 팩: 0x72 "16x16 DungeonTileset II" v1.7 (CC0) — public/px72/atlas.png + CREDITS.md, 좌표·대응표는 src/components/stage/px72.ts(MAP72).
+- pixelSprites.ts drawPixelSprite: MAP72 에 있고 아틀라스가 왔으면 0x72 그림 먼저(4장 애니, 모험가는 run · 몬스터는 idle), 손에 0x72 무기 합성, 일부 몬스터는 색만 바꿈(hue). 판 높이 30px 이상(큰 괴물)은 0.075r, 나머지 0.09r × s.
+  번쩍임·덮는 색·외형 색(recolor)·오라·날기 흔들림 그대로. 아틀라스 전·짝 없는 개체는 원래 코드 도트.
+- 짝: 모험가 15·보스 5 = elf/lizard/knight/dwarf/wizzard/doc/angel + 무기, 몬스터 = muddy·ogre(돌·철)·big_demon(비전·발록)·goblin·orc_warrior·big_zombie·skelet·necromancer·imp(가고일)·masked_orc(듀라한)·chort(뱀파이어), 함정 spike-floor = floor_spikes_anim.
+- 그대로 코드 도트: 거미 3·박쥐 2·펜리르·키메라·그리핀·용·세계수·보물 수레·함정 6·포탑 2, 바닥 굽기(terrain.ts) — 팩 바닥은 돌 던전 타일뿐이라 숲·협곡·용암 테마를 못 그림.
+- 확인: tools/px/test/dmk-shot.js k72 <port> <view> 45 (7wave·8wave2 = 웨이브 장면), 시트 window.__pxSheet(3) → shots/dmk/sheet_0x72.png, CPU4x 7.9ms, 콘솔 오류 0. 홍보 tools/px/test/dmk-promo.js → promo/dmk/1~5.
