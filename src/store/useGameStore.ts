@@ -68,7 +68,7 @@ export const SCENE_FADE_MS = SCENE_FADE_SEC * 1000;
 
 export const SCENE_TRANSITIONS: Record<Scene, readonly Scene[]> = {
   LOADING: ["TITLE"],
-  TITLE: ["WORLD"],
+  TITLE: ["WORLD", "BATTLE"],
   WORLD: ["TITLE", "LEGION", "TALENT", "BATTLE"],
   LEGION: ["WORLD", "TALENT", "BATTLE"],
   TALENT: ["WORLD", "LEGION"],

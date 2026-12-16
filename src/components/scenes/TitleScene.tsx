@@ -22,6 +22,7 @@ import { GameIcon } from "../ui/GameIcons";
 import { TitleEmblem } from "../ui/TitleEmblem";
 import { TitleClashArt } from "./TitleClash";
 import { asset } from "@/lib/basePath";
+import { armResume, clearSnap, loadSnap } from "@/lib/battleSnap";
 
 const noSubscribe = () => () => {};
 
@@ -123,6 +124,13 @@ export function TitleScene() {
     else changeScene("WORLD");
   };
 
+  const [snap] = useState(() => loadSnap());
+  const startStage = useGameStore((s) => s.startStage);
+  const resumeBattle = () => {
+    if (!snap) return;
+    armResume(snap.stageKey);
+    if (!startStage(snap.ref)) clearSnap();
+  };
   const primary = hasSave ? () => changeScene("WORLD") : onNewGame;
   return (
     <div className="absolute inset-0 flex flex-col items-center">
@@ -165,6 +173,11 @@ export function TitleScene() {
           <span className="absolute top-1.5 right-2 size-2 rounded-full bg-gradient-to-b from-[#fff3c4] to-[#8a5a14] ring-1 ring-black" />
           {hasSave ? "이어하기" : "게임 시작"}
         </button>
+        {snap ? (
+          <button type="button" onPointerDown={() => tapFeedback()} onClick={resumeBattle} className="ec-btn ec-btn-gold mt-2 h-9 w-[260px] text-[14px]">
+            ▶ 이어서 하기 · {Math.floor((snap.ref.index - 1) / 4) + 1}-{((snap.ref.index - 1) % 4) + 1} 웨이브 {snap.snap.wave}
+          </button>
+        ) : null}
         {hasSave ? (
           <button type="button" onPointerDown={() => tapFeedback()} onClick={onNewGame} className="ec-btn ec-btn-dark mt-2 h-8 w-[130px] text-[13px]">
             새 게임

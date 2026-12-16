@@ -55,14 +55,25 @@ export function StoryCardModal({ card, isBoss, label, onDone }: { card: StoryCar
       </div>
 
       <div className="relative flex flex-1 flex-col items-center justify-center px-7 text-center">
-        <div
-          className={cx(
-            "mb-3 flex size-14 items-center justify-center rounded-full border-2",
-            red ? "border-red-500/70 bg-red-950 text-red-300" : "border-amber-500/70 bg-amber-950 text-amber-300",
-          )}
-        >
-          <Icon className="size-7" />
-        </div>
+        {card.sign ? (
+          <div className="mb-3 flex flex-col items-center" aria-hidden>
+            <div className="relative rounded-md border-[3px] border-[#3a2208] bg-gradient-to-b from-[#b07a3a] to-[#7a4a1c] px-5 py-2 shadow-[0_4px_0_#2a1604]">
+              <i className="absolute top-1 left-1.5 size-1.5 rounded-full bg-[#2a1604]" />
+              <i className="absolute top-1 right-1.5 size-1.5 rounded-full bg-[#2a1604]" />
+              <span className="text-[20px] font-black tracking-wide text-[#2a1604]">『{card.sign}』</span>
+            </div>
+            <i className="h-4 w-2 bg-[#5a3510]" />
+          </div>
+        ) : (
+          <div
+            className={cx(
+              "mb-3 flex size-14 items-center justify-center rounded-full border-2",
+              red ? "border-red-500/70 bg-red-950 text-red-300" : "border-amber-500/70 bg-amber-950 text-amber-300",
+            )}
+          >
+            <Icon className="size-7" />
+          </div>
+        )}
         <p className={cx("text-[12px] font-bold tracking-[0.3em]", red ? "text-red-400" : "text-amber-400")}>
           {KICKER[kind]}
           {kind === "ENDING" || kind === "JOIN" ? "" : ` · ${label}`}

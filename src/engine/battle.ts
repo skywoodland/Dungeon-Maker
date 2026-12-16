@@ -35,6 +35,7 @@ import {
   POISON_ATK_RATIO,
   POISON_HEAL_CUT,
   PREP_SEC,
+  PREP_FIRST_SEC,
   RALLY_RANGE,
   RECALL_REFUND,
   SKILLS,
@@ -611,7 +612,7 @@ export function createBattle(cfg: BattleConfig): BattleState {
     waveIdx: 0,
     waveStarts: [],
     waveEnds: [],
-    nextWaveAt: PREP_SEC,
+    nextWaveAt: stage.index === 1 && stage.difficulty === "NORMAL" ? PREP_FIRST_SEC : PREP_SEC,
     queue: [],
     gimmick: { t: 0, lava: null },
     parties: new Map(),
@@ -3033,4 +3034,85 @@ export function shakeOffset(s: BattleState): Vec2 {
   if (s.shake <= 0) return { x: 0, y: 0 };
   const k = s.shake * 9;
   return { x: Math.sin(s.time * 91) * k, y: Math.cos(s.time * 77) * k };
+}
+
+/* ------------------------------------------------------------------ */
+/* 웨이브 체크포인트 (12-17) — 앱이 꺼져도 '웨이브 시작 직전'에서 이어 하기                    */
+/* ------------------------------------------------------------------ */
+
+/** 웨이브가 시작될 때 찍는 사진. 놓은 몬스터·함정과 단계·마력·생명만 담고, 적 · 투사체는 담지 않는다. */
+export interface BattleSnapshot {
+  v: 1;
+  /** 방금 시작한 웨이브 번호(1부터) — 복원하면 이 웨이브가 시작되기 직전으로 돌아간다 */
+  wave: number;
+  time: number;
+  lives: number;
+  mana: number;
+  lordTier: Tier;
+  allies: { card: CardRef; pos: Vec2; tier: Tier; branch?: Branch; post?: Vec2; delay?: number }[];
+  subCores: { id: string; hp: number; state: SubCore["state"]; buildT: number }[];
+  stats: Record<string, number>;
+}
+
+export function snapshotBattle(s: BattleState): BattleSnapshot {
+  const allies: BattleSnapshot["allies"] = [];
+  for (const u of s.units) {
+    if (u.side !== "ALLY" || !u.card || u.dead || (u.kind !== "MONSTER" && u.kind !== "TURRET")) continue;
+    const mv = distance(u.post, u.home) > 1;
+    allies.push({ card: u.card, pos: { ...u.home }, tier: u.tier, branch: u.branch, post: mv ? { ...u.post } : undefined });
+  }
+  for (const t of s.traps) {
+    if (t.bodyUid !== undefined) continue;
+    allies.push({ card: t.card, pos: { ...t.pos }, tier: t.tier, branch: t.branch, delay: t.delay || undefined });
+  }
+  const stats: Record<string, number> = {};
+  for (const [k, v] of Object.entries(s.stats)) if (typeof v === "number" && Number.isFinite(v)) stats[k] = v;
+  return {
+    v: 1,
+    wave: s.waveIdx,
+    time: s.time,
+    lives: s.lives,
+    mana: s.mana,
+    lordTier: s.lordTier,
+    allies,
+    subCores: s.subCores.map((c) => ({ id: c.id, hp: c.hp, state: c.state, buildT: c.buildT })),
+    stats,
+  };
+}
+
+/** 새로 만든 전투에 사진을 입힌다. 몬스터·함정을 다시 놓고 강화하고, 웨이브 번호 · 마력 · 생명을 맞춘다. 성공하면 true. */
+export function restoreBattle(s: BattleState, snap: BattleSnapshot): boolean {
+  if (!snap || snap.v !== 1 || snap.wave < 1 || snap.wave > s.stage.waves.length) return false;
+  s.mana = 1e9;
+  for (const a of snap.allies) {
+    const r = placeCard(s, a.card, a.pos);
+    if (!("uid" in r)) continue;
+    for (let t = 2; t <= a.tier; t++) upgrade(s, r.uid, t === 4 ? a.branch ?? "A" : undefined);
+    if (a.post) setRally(s, r.uid, a.post);
+    if (a.delay) setTrapDelay(s, r.uid, a.delay);
+  }
+  let guard = 0;
+  while (s.lordTier < snap.lordTier && guard++ < 6) if (upgradeLord(s)) break;
+  for (const c of snap.subCores) {
+    const sc = s.subCores.find((x) => x.id === c.id);
+    if (sc) {
+      sc.hp = c.hp;
+      sc.state = c.state;
+      sc.buildT = c.buildT;
+    }
+  }
+  const stats = s.stats as unknown as Record<string, number>;
+  for (const [k, v] of Object.entries(snap.stats)) if (typeof stats[k] === "number") stats[k] = v;
+  s.time = snap.time;
+  s.lives = snap.lives;
+  s.mana = snap.mana;
+  s.waveIdx = snap.wave - 1;
+  for (let i = 0; i < s.waveIdx; i++) {
+    s.waveStarts[i] = snap.time - 100;
+    s.waveEnds[i] = snap.time - 100;
+  }
+  s.nextWaveAt = snap.time + 12;
+  s.events = [];
+  s.queue = [];
+  return true;
 }

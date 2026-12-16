@@ -15,8 +15,9 @@
 import { ChartNoAxesColumn, Gauge, Lock, Pause, Shield, Skull, Star, Target } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode, type WheelEvent as ReactWheelEvent } from "react";
 
-import { ENEMIES, FEATURE_TEXT, LORDS, SKILLS, SKILL_AIM_SLOWMO, LORD_TIER_STAT, STAGE_COUNT, STAR_LIVES, TRAPS } from "@/data/balance";
+import { ENEMIES, FEATURE_TEXT, LORDS, SKILLS, SKILL_AIM_SLOWMO, LORD_TIER_STAT, STAGE_COUNT, STAR_LIVES, TRAPS, PREP_FIRST_SEC } from "@/data/balance";
 import { cardBrief, enemyTags, enemyWeakness, leakTip, topDamage } from "@/data/describe";
+import { clearSnap, saveSnap, takeResume } from "@/lib/battleSnap";
 import { BOSS_LINES, ENDINGS, HERO_LINES, LORD_BARKS, LORD_JOIN, guildReport, skinRecolor } from "@/data/story";
 import { loadoutOf } from "@/data/cosmetics";
 import { battleFeatures, guideById, introGuidesFor } from "@/data/guides";
@@ -35,6 +36,8 @@ import {
   commandLord,
   commandUsed,
   createBattle,
+  restoreBattle,
+  snapshotBattle,
   drainEvents,
   earlyCallBonus,
   enemiesRemaining,
@@ -178,7 +181,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
   // 전투 상태 (렌더와 분리된 엔진 상태 — 매 프레임 변이)
   const [battle] = useState<BattleState>(() => {
     const save = useGameStore.getState();
-    return createBattle({
+    const b0 = createBattle({
       stage,
       deck: save.deck,
       talents: save.talents,
@@ -186,6 +189,9 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
       features: battleFeatures(save),
       seed: (Date.now() & 0xffffff) ^ (ref.index * 7919),
     });
+    const rs = takeResume(key);
+    if (rs) restoreBattle(b0, rs);
+    return b0;
   });
   const sRef = useRef(battle);
   const camRef = useRef<Camera>(initialCamera(battle));
@@ -259,6 +265,8 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
   const halted = paused || story || guides.length > 0 || result !== null || overlay !== null;
   const haltedRef = useRef(halted);
   const speedRef = useRef(speed);
+  /** 1-1 첫 클리어 전, 단계 안내 ①~③ 동안 준비 시간이 줄지 않게 */
+  const tutHoldRef = useRef(false);
   const aimRef = useRef(aimSlot);
   const bannerQ = useRef<Banner[]>([]);
   const bannerId = useRef(0);
@@ -302,6 +310,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
     (victory: boolean) => {
       if (ended.current) return;
       ended.current = true;
+      clearSnap();
       setGuides([]);
       const s = sRef.current;
       const st = useGameStore.getState();
@@ -343,6 +352,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
       for (const e of events) {
         switch (e.kind) {
           case "WAVE_START": {
+            if (story0) saveSnap({ ref: { ...ref }, stageKey: key, snap: snapshotBattle(s) });
             const w = s.stage.waves[e.wave - 1];
             const sum = new Map(w ? waveSummary(w).map((x) => [x.enemy, x.count] as const) : []);
             const sub = [...sum.entries()]
@@ -495,6 +505,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
         }
         acc += dt * speedRef.current * stop * (aimRef.current !== null ? SKILL_AIM_SLOWMO : 1);
         let n = 0;
+        if (tutHoldRef.current && s.waveIdx === 0) s.nextWaveAt = Math.max(s.nextWaveAt, s.time + PREP_FIRST_SEC);
         while (acc >= FIXED_DT && n < 40) {
           stepBattle(s, FIXED_DT);
           acc -= FIXED_DT;
@@ -1169,6 +1180,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
 
   // 1-1 단계 배너 (SPEC §2.4)
   let tutorialStep: string | null = null;
+  let tutorialSub = "";
   if (stage.index === 1 && stage.difficulty === "NORMAL" && !useGameStore.getState().stageRecords[key]?.cleared && s.waveIdx === 0) {
     const hasMonster = s.units.some((u) => u.side === "ALLY" && u.kind === "MONSTER");
     const hasTurret = s.units.some((u) => u.side === "ALLY" && u.kind === "TURRET");
@@ -1179,8 +1191,16 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
         ? "② 화살탑 카드를 길 옆 땅으로 끌어다 놓으세요"
         : !upgraded
           ? "③ 배치한 개체를 눌러 강화하세요"
-          : "④ 입구의 해골을 두 번 눌러 웨이브를 시작하세요";
+          : "④ 준비되면 '바로 시작'을 누르세요";
+    tutorialSub = !hasMonster
+      ? "마력(◆)이 있으면 소환돼요 · 모험가는 해골에서 나와 코어로 걸어와요"
+      : !hasTurret
+        ? "길 위엔 몬스터·함정, 길 옆엔 포탑 · 빈 바닥을 눌러도 메뉴가 열려요"
+        : !upgraded
+          ? "마력으로 Ⅰ→Ⅲ까지 강해져요 · 회수하면 마력 일부를 돌려받아요"
+          : "코어에 닿으면 생명이 줄어요 · 시간이 끝나면 저절로 시작해요";
   }
+  tutHoldRef.current = tutorialStep !== null && !tutorialStep.startsWith("④");
 
   // 보스 대사: 체력 절반 · 쓰러짐 (매 프레임 확인)
   bossCheckRef.current = () => {
@@ -1512,7 +1532,23 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
       {meter && !result ? <DamageMeter damageBy={s.stats.damageBy} killsBy={s.stats.killsBy} takenBy={s.stats.takenBy} lordName={LORDS[s.lordId]?.name ?? ""} onClose={() => toggleMeter(false)} /> : null}
 
       {tutorialStep && !guide && !story && armed === null && !lordSelected && aimSlot === null ? (
-        <div className="pointer-events-none absolute top-[52px] left-1/2 z-10 -translate-x-1/2 animate-pulse rounded-lg border border-amber-400/70 bg-black/85 px-3 py-1 text-[12px] font-extrabold whitespace-nowrap text-amber-100">{tutorialStep}</div>
+        <div className="pointer-events-none absolute top-[52px] left-1/2 z-10 -translate-x-1/2 rounded-lg border border-amber-400/70 bg-black/85 px-3 py-1 text-center whitespace-nowrap">
+          <div className="animate-pulse text-[12px] font-extrabold text-amber-100">{tutorialStep}</div>
+          <div className="text-[10.5px] font-semibold text-amber-200/80">{tutorialSub}</div>
+        </div>
+      ) : null}
+
+      {/* 준비 시간: 바로 시작 (해골을 두 번 눌러도 같음) */}
+      {prep && !result && !story && !guide && armed === null && !lordSelected && aimSlot === null ? (
+        <button
+          type="button"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={tryCallWave}
+          className="touch-hit absolute left-1/2 z-10 -translate-x-1/2 rounded-full border-2 border-black bg-gradient-to-b from-[#ffe28a] to-[#e8a21e] px-4 py-1 text-[13px] font-black text-[#3a1a02] shadow-[0_3px_0_#7a4a06] active:translate-y-0.5 active:shadow-none"
+          style={{ top: tutorialStep ? 102 : 56 }}
+        >
+          ▶ 바로 시작
+        </button>
       ) : null}
 
       {/* 조준 · 집결 · 군주 이동 안내 */}
@@ -1635,7 +1671,10 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
       {paused && !result ? (
         <PauseMenu
           onResume={() => setPaused(false)}
-          onRestart={() => restartBattle()}
+          onRestart={() => {
+            clearSnap();
+            restartBattle();
+          }}
           onSettings={() => openOverlay("SETTINGS")}
           onQuit={() => changeScene("WORLD")}
         />

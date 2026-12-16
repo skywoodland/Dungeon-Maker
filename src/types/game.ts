@@ -490,6 +490,8 @@ export interface StoryCard {
   kind?: "CHAPTER" | "STAGE" | "BOSS" | "NIGHTMARE" | "ENDING" | "JOIN";
   /** 집사 모르그 한마디 */
   morg?: string;
+  /** 나무 팻말 그림에 적을 글 (첫 판 카드) */
+  sign?: string;
 }
 
 export interface StageDef {

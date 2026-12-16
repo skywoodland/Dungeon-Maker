@@ -74,6 +74,8 @@ export const SUBCORE_SAFE_RADIUS = 120;
 export const RECALL_REFUND = 0.6;
 
 export const PREP_SEC = 40;
+/** 1-1 은 첫 판이라 준비 시간이 짧다(15초). 대신 판 안 단계 안내(①~③)를 마칠 때까지는 줄지 않는다 (BattleScene) */
+export const PREP_FIRST_SEC = 15;
 export const WAVE_GAP_SEC = 24;
 export const WAVE_CLEARED_GAP_SEC = 8;
 export const EARLY_CALL_MIN_ELAPSED = 10;

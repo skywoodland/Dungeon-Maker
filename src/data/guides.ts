@@ -165,7 +165,8 @@ export function introGuidesFor(stage: StageDef): string[] {
   if (stage.difficulty !== "NORMAL") return [];
   switch (stage.index) {
     case 1:
-      return ["b-intro", "b-place", "b-upgrade", "b-skull"];
+      /* 12-17: 카드 4장을 없애고 1-1 판 안 단계 안내(BattleScene tutorialStep)로 하나씩 직접 해 보게 함 */
+      return [];
     case 2:
       return ["b-lord", "b-subcore", "b-rally"];
     default:
