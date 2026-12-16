@@ -124,7 +124,7 @@ export const STAGE_TUNE: Record<number, number> = {
   16: 0.33,
   17: 0.9,
   18: 0.72,
-  19: 0.25,
+  19: 0.2,
   20: 0.5,
 };
 

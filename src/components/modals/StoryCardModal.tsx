@@ -60,7 +60,7 @@ export function StoryCardModal({ card, isBoss, label, onDone }: { card: StoryCar
             <div className="relative rounded-md border-[3px] border-[#3a2208] bg-gradient-to-b from-[#b07a3a] to-[#7a4a1c] px-5 py-2 shadow-[0_4px_0_#2a1604]">
               <i className="absolute top-1 left-1.5 size-1.5 rounded-full bg-[#2a1604]" />
               <i className="absolute top-1 right-1.5 size-1.5 rounded-full bg-[#2a1604]" />
-              <span className="text-[20px] font-black tracking-wide text-[#2a1604]">『{card.sign}』</span>
+              <span className="text-[20px] font-black tracking-wide text-[#2a1604]">{`『${card.sign}』`}</span>
             </div>
             <i className="h-4 w-2 bg-[#5a3510]" />
           </div>

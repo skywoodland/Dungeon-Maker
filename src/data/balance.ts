@@ -132,7 +132,7 @@ export const HUNTER_GIVE_UP = 420;
  * 스테이지별 적 HP 보정 (v6) — 특성이 별로 바뀌어 5장 시점 특성이 줄어든 만큼 후반 적(영웅 · 보스 포함) HP 를 덜어 준다.
  * 머릿수(STAGE_TUNE)로는 고정 등장하는 영웅 · 보스가 줄지 않아 HP 로 맞춘다.
  */
-export const STAGE_HP_TUNE: Record<number, number> = { 17: 0.92, 18: 0.92, 19: 0.8, 20: 0.8 };
+export const STAGE_HP_TUNE: Record<number, number> = { 12: 0.7, 17: 0.92, 18: 0.92, 19: 0.6, 20: 0.8 };
 
 export function enemyMultiplier(S: number, difficulty: Difficulty): { hp: number; atk: number } {
   const base = Math.pow(ENEMY_GROWTH, S - 1);

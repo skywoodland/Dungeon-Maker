@@ -175,7 +175,7 @@ export function TitleScene() {
         </button>
         {snap ? (
           <button type="button" onPointerDown={() => tapFeedback()} onClick={resumeBattle} className="ec-btn ec-btn-gold mt-2 h-9 w-[260px] text-[14px]">
-            ▶ 이어서 하기 · {Math.floor((snap.ref.index - 1) / 4) + 1}-{((snap.ref.index - 1) % 4) + 1} 웨이브 {snap.snap.wave}
+            {`▶ 이어서 하기 · ${Math.floor((snap.ref.index - 1) / 4) + 1}-${((snap.ref.index - 1) % 4) + 1} 웨이브 ${snap.snap.wave}`}
           </button>
         ) : null}
         {hasSave ? (
