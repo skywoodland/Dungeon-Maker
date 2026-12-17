@@ -10,7 +10,7 @@ const TARGET: Record<number, number> = { 1: 95, 2: 85, 3: 75, 4: 70, 5: 72, 6: 6
 const arg = (k: string) => { const i = process.argv.indexOf(k); return i >= 0 ? process.argv[i + 1] : undefined; };
 const stages = (arg("--stages") ?? Array.from({ length: 20 }, (_, i) => i + 1).join(",")).split(",").map(Number);
 const N = Number(arg("--n") ?? 10);
-const MULT = [0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.15, 1.3, 1.5, 1.75, 2, 2.4, 2.9];
+const MULT = arg("--mult") ? arg("--mult")!.split(",").map(Number) : [0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.15, 1.3, 1.5, 1.75, 2, 2.4, 2.9];
 
 function rate(S: number, policy: "CALM" | "GREEDY", n: number) {
   clearStageCache();

@@ -22,6 +22,7 @@ import {
   drainEvents,
   lordUnit,
   lordUpgradeCost,
+  pickBoon,
   placeBlock,
   placeCard,
   rebuildBlock,
@@ -260,6 +261,13 @@ function botTick(s: BattleState, plan: Plan[], policy: Policy, t: { lastLord: nu
   if (policy === "GREEDY" && s.waveIdx > 0 && canCallWave(s)) callNextWave(s);
 }
 
+const BOT_BOON_ORDER = ["fury", "sharp", "command", "mana", "hide", "discount", "double", "pulse", "lordfury", "bounty", "blast", "rearm", "wall", "revive", "repair", "lordhp", "pack", "ignite", "greed", "merc"];
+function botBoon(ids: string[]): number {
+  let best = 0;
+  for (let i = 1; i < ids.length; i++) if (BOT_BOON_ORDER.indexOf(ids[i]) < BOT_BOON_ORDER.indexOf(ids[best])) best = i;
+  return best;
+}
+
 function tierOf(s: BattleState, uid: number): number {
   const u = s.units.find((x) => x.uid === uid);
   if (u) return u.tier;
@@ -290,6 +298,11 @@ export function simulate(
   let acc = 0;
   while (!s.outcome && s.time < 60 * 40) {
     stepBattle(s, dt);
+    // 웨이브 보상 카드 (12-17): 봇은 정해진 우선순위로 고른다. NO_BOONS=1 이면 고르지 않음(예전 곡선 비교용)
+    if (s.run.offer) {
+      if (process.env.NO_BOONS) s.run.offer = null;
+      else pickBoon(s, botBoon(s.run.offer.map((p) => p.id)));
+    }
     onStep?.(s);
     const ev = drainEvents(s);
     if (onEvents && ev.length) onEvents(s, ev);

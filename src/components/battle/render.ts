@@ -566,6 +566,24 @@ function drawUnit(c: C, s: BattleState, u: Unit, t: number, zoom: number, ui: Re
     ring(c, { x: u.pos.x, y: u.pos.y + u.size * 0.4 }, u.size * 1.2, ui.lordSelected ? "#fde047" : "rgba(251,191,36,0.7)", undefined, ui.lordSelected ? 3.5 : 2);
   }
   if (ui.selectedUid === u.uid) ring(c, u.pos, u.size + 8, "#fde047", undefined, 2.5);
+  // 패거리 (12-17 ④): 같은 몬스터가 모이면 발밑에 금빛 고리 + 작은 ×n
+  if (u.pack > 0 && u.kind === "MONSTER") {
+    const pulse = 0.55 + 0.25 * Math.sin(t * 5 + u.uid);
+    ring(c, { x: u.pos.x, y: u.pos.y + u.size * 0.5 }, u.size * (0.95 + 0.12 * u.pack), `rgba(250,204,21,${pulse})`, undefined, 1.5 + u.pack * 0.4, [3, 2]);
+    if (zoom > 0.5) {
+      c.save();
+      c.font = `900 ${Math.round(9 / Math.max(0.6, zoom))}px system-ui`;
+      c.textAlign = "left";
+      c.lineWidth = 2.5 / Math.max(0.6, zoom);
+      c.strokeStyle = "rgba(30,20,0,0.9)";
+      const tx = u.pos.x + u.size * 0.8;
+      const ty = u.pos.y + u.size * 0.75;
+      c.strokeText(`×${u.pack + 1}`, tx, ty);
+      c.fillStyle = "#facc15";
+      c.fillText(`×${u.pack + 1}`, tx, ty);
+      c.restore();
+    }
+  }
   if (u.isBoss || u.isHero) ring(c, { x: u.pos.x, y: u.pos.y + u.size * 0.4 }, u.size * 1.15, u.isBoss ? "rgba(239,68,68,0.8)" : "rgba(251,191,36,0.7)", undefined, 2, [4, 3]);
 
   const sx = r * zoom;
@@ -999,6 +1017,60 @@ function drawFx(c: C, s: BattleState, f: Fx, ui: RenderUi) {
         c.beginPath();
         c.moveTo(x + Math.cos(a) * r0, hy + Math.sin(a) * r0);
         c.lineTo(x + Math.cos(a) * r1, hy + Math.sin(a) * r1);
+        c.stroke();
+      }
+      break;
+    }
+    case "COIN": {
+      // 처치 보상: 동전이 튀어 올랐다 떨어진다 (12-17 ①)
+      const n = Math.max(2, Math.round(f.r));
+      const tt = k * f.dur;
+      const base = y - 8 - (f.lift ?? 0);
+      for (let i = 0; i < n; i++) {
+        const a = -Math.PI / 2 + ((i / Math.max(1, n - 1)) - 0.5) * 1.9 + Math.sin((f.angle ?? 0) + i * 2.1) * 0.25;
+        const sp = 70 + ((i * 37) % 30);
+        const cxp = x + Math.cos(a) * sp * tt;
+        const cyp = base + Math.sin(a) * sp * tt + 260 * tt * tt;
+        const spin = Math.abs(Math.cos(tt * 14 + i));
+        c.globalAlpha = k < 0.7 ? 1 : Math.max(0, 1 - (k - 0.7) / 0.3);
+        c.fillStyle = "#7c4a03";
+        c.beginPath();
+        c.ellipse(cxp, cyp, 3.4 * spin + 0.8, 3.4, 0, 0, Math.PI * 2);
+        c.fill();
+        c.fillStyle = f.color;
+        c.beginPath();
+        c.ellipse(cxp, cyp - 0.4, 2.6 * spin + 0.5, 2.6, 0, 0, Math.PI * 2);
+        c.fill();
+        if (spin > 0.6) {
+          c.fillStyle = "#fffbe6";
+          c.fillRect(cxp - 0.8, cyp - 2, 1.4, 1.4);
+        }
+      }
+      break;
+    }
+    case "CHAIN": {
+      // 속성 연쇄 (12-17 ④): 두 겹 고리가 퍼지고 번쩍이는 가시
+      const cy0 = y - 6 - (f.lift ?? 0);
+      glow(c, x, cy0, f.r * (1 + e), f.color, 0.7 * fade);
+      c.globalCompositeOperation = "lighter";
+      c.strokeStyle = f.color;
+      c.globalAlpha = fade;
+      c.lineWidth = 3 * fade + 1;
+      c.beginPath();
+      c.arc(x, cy0, f.r * (0.4 + 0.9 * e), 0, Math.PI * 2);
+      c.stroke();
+      c.lineWidth = 1.5;
+      c.beginPath();
+      c.arc(x, cy0, f.r * (0.2 + 0.5 * e), 0, Math.PI * 2);
+      c.stroke();
+      for (let i = 0; i < 6; i++) {
+        const a = i * (Math.PI / 3) + k * 2;
+        const r0 = f.r * 0.3 * e;
+        const r1 = f.r * (0.6 + 0.8 * e);
+        c.beginPath();
+        c.moveTo(x + Math.cos(a) * r0, cy0 + Math.sin(a) * r0);
+        c.lineTo(x + Math.cos(a + 0.25) * (r0 + r1) * 0.5, cy0 + Math.sin(a + 0.25) * (r0 + r1) * 0.5);
+        c.lineTo(x + Math.cos(a) * r1, cy0 + Math.sin(a) * r1);
         c.stroke();
       }
       break;

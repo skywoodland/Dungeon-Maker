@@ -73,17 +73,20 @@ export const SUBCORE_REBUILD_SEC = 10;
 export const SUBCORE_SAFE_RADIUS = 120;
 export const RECALL_REFUND = 0.6;
 
-export const PREP_SEC = 40;
+/** 12-17 템포: 40 → 25 (기다리는 시간 줄이기) */
+export const PREP_SEC = 25;
 /** 1-1 은 첫 판이라 준비 시간이 짧다(15초). 대신 판 안 단계 안내(①~③)를 마칠 때까지는 줄지 않는다 (BattleScene) */
 export const PREP_FIRST_SEC = 15;
-export const WAVE_GAP_SEC = 24;
-export const WAVE_CLEARED_GAP_SEC = 8;
+/** 12-17 템포: 웨이브 사이 24 → 14초, 다 잡으면 8 → 4초 */
+export const WAVE_GAP_SEC = 14;
+export const WAVE_CLEARED_GAP_SEC = 4;
 export const EARLY_CALL_MIN_ELAPSED = 10;
 /** 현재 웨이브 출현 시간의 이 비율이 지나면 다음 웨이브를 부를 수 있다 (1 = 모두 나온 뒤) — 웨이브 겹침의 크기 */
 export const EARLY_CALL_SPAWN_RATIO = 0.8;
-export const EARLY_CALL_MANA_PER_SEC = 1.5;
-export const EARLY_CALL_GOLD_STEP = 0.03;
-export const EARLY_CALL_GOLD_CAP = 0.3;
+/** 12-17 조기 호출 보상 크게: 마력 1.5 → 2.5/초, 골드 +3% → +5% (최대 30% → 50%) */
+export const EARLY_CALL_MANA_PER_SEC = 2.5;
+export const EARLY_CALL_GOLD_STEP = 0.05;
+export const EARLY_CALL_GOLD_CAP = 0.5;
 
 /** 메인 코어 생명 (v4.2: 20 → 10). 보스는 생명과 상관없이 통과하면 즉시 패배 */
 export const LIVES = { NORMAL: 10, HEROIC: 5 } as const;
@@ -120,7 +123,15 @@ export const SKILL_AIM_SLOWMO = 0.3;
 export const ENEMY_GROWTH = 1.06;
 
 /** 챕터별 머릿수 배율 (v4.2) — 3·4장은 더 많이, 대신 한 명은 약하게 (일반 모험가 HP·ATK·현상금 / 배율) */
-export const CHAPTER_CROWD: Partial<Record<ChapterId, number>> = { 3: 1.7, 4: 1.8 };
+/** 12-17 템포: 모든 챕터에서 적은 약하게 · 수는 많이 (화면을 채운다) — 예전 3장 1.7 · 4장 1.8 */
+export const CHAPTER_CROWD: Partial<Record<ChapterId, number>> = { 1: 1.6, 2: 1.7, 3: 2.3, 4: 2.4, 5: 1.6 };
+
+/** 패거리 (12-17 ④): 같은 몬스터가 이 거리 안에 모이면 근처 1마리당 공격 +12% (최대 3마리) */
+export const PACK_RADIUS = 120;
+export const PACK_ATK_STEP = 0.12;
+export const PACK_MAX = 3;
+/** 속성 연쇄 글자 · 기절이 같은 적에게 다시 뜨기까지 (초) */
+export const CHAIN_TEXT_GAP = 1.2;
 
 /** 파티 (SPEC_V4 §10.4) — 파티원이 붙어 있으면 받는 피해 감소 */
 export const PARTY_DR = 0.1;

@@ -10,6 +10,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { ENEMIES, FEATURE_TEXT, LORDS, MONSTERS, SKILLS, TRAPS } from "@/data/balance";
 import { enemyTags, topDamage, type DamageRow } from "@/data/describe";
 import { waveSummary } from "@/data/stages";
+import { BOONS, type BoonPick } from "@/data/boons";
 import type { StageResult } from "@/store/useGameStore";
 import type { Branch, CardRef, StageDef, Tier, WaveDef } from "@/types/game";
 
@@ -751,6 +752,45 @@ export function DamageMeter({ damageBy, killsBy, takenBy, lordName, onClose }: {
       ) : (
         <p className="text-[11px] text-ash">아직 기록이 없어요</p>
       )}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* 웨이브 보상 카드 (12-17 ②)                                             */
+/* ------------------------------------------------------------------ */
+
+export function BoonPicker({ offer, wave, owned, more, onPick }: { offer: BoonPick[]; wave: number; owned: Record<string, number>; more: number; onPick: (i: number) => void }) {
+  return (
+    <div className="absolute inset-0 z-[55] flex items-center justify-center bg-black/65" onPointerDown={(e) => e.stopPropagation()}>
+      <div className="flex animate-pop-in flex-col items-center gap-2">
+        <Ribbon color="teal" className="mb-1">
+          웨이브 {wave} 돌파 — 보상 카드 1장
+        </Ribbon>
+        <div className="flex gap-2.5">
+          {offer.map((p, i) => {
+            const b = BOONS[p.id];
+            const merc = p.id === "merc" && p.card ? (p.card.kind === "MONSTER" ? MONSTERS[p.card.id] : TRAPS[p.card.id]) : null;
+            return (
+              <button
+                key={`${p.id}-${i}`}
+                type="button"
+                onClick={() => onPick(i)}
+                className="panel-stone flex h-[176px] w-[138px] flex-col items-center gap-1 rounded-xl border-2 px-2 pt-3 pb-2 text-center transition-transform hover:-translate-y-1 active:scale-95"
+                style={{ borderColor: b.color }}
+              >
+                <span className="flex size-[58px] items-center justify-center rounded-full border-2 border-black text-[30px] leading-none font-black text-black shadow-[inset_0_-3px_0_rgb(0_0_0/0.25)]" style={{ background: `radial-gradient(circle at 50% 30%, #fff, ${b.color} 70%)` }}>
+                  {p.card ? <SpriteToken id={cardSprite(p.card)} size={46} animate={false} /> : b.icon}
+                </span>
+                <span className="ec-gold text-[15px] leading-tight">{b.name}</span>
+                <span className="text-[11.5px] leading-snug text-bone">{merc ? `${merc.name} 카드를 이번 판에 추가` : b.desc}</span>
+                {owned[p.id] ? <span className="mt-auto text-[10px] text-ash">가진 수 {owned[p.id]} → {owned[p.id] + 1}</span> : <span className="mt-auto text-[10px] text-emerald-300">새 카드</span>}
+              </button>
+            );
+          })}
+        </div>
+        <span className="text-[11px] text-ash">이번 판에서만 효과가 있어요{more > 0 ? ` · 남은 보상 ${more}장` : ""}</span>
+      </div>
     </div>
   );
 }

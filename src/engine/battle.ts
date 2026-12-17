@@ -58,7 +58,14 @@ import {
   HUNTER_DETECT,
   HUNTER_GIVE_UP,
   STAGE_HP_TUNE,
+  MONSTER_IDS,
+  TRAP_IDS,
+  PACK_RADIUS,
+  PACK_ATK_STEP,
+  PACK_MAX,
+  CHAIN_TEXT_GAP,
 } from "../data/balance";
+import { BOONS, BOON_IDS, type BoonId, type BoonPick } from "../data/boons";
 import { CORE_RADIUS, SIDE_MAX, SIDE_MIN, SPAWN_RADIUS, SUBCORE_RADIUS, distToPath, mulberry32, nearestPathPoint, resolveMap } from "../data/maps";
 import { talentEffects, type TalentEffects } from "../data/talents";
 import { distance } from "../lib/geometry";
@@ -147,6 +154,11 @@ export interface Unit {
   mods: Mods;
   atkBuff: number;
   atkBuffT: number;
+  /** 패거리 (12-17 ④): 근처 같은 몬스터 수(최대 3) · 공격 배율 */
+  pack: number;
+  packMul: number;
+  /** 속성 연쇄 글자 간격 */
+  chainT: number;
   // 아군
   post: Vec2;
   home: Vec2;
@@ -266,6 +278,8 @@ export interface GroundZone {
   power?: number;
   /** 피해 기여 키 (함정 장판) */
   tag?: string;
+  /** 독 구름이 불에 붙어 화염 장판이 됨 (속성 연쇄) */
+  ignited?: boolean;
 }
 
 export interface FloatText {
@@ -278,7 +292,7 @@ export interface FloatText {
   kind?: "dmg" | "crit" | "combo";
 }
 
-export type FxKind = "HIT" | "BOOM" | "ZAP" | "HEAL" | "SUMMON" | "UPGRADE" | "DEATH" | "SLAM" | "LEAP" | "BLINK" | "SHIELD" | "ROAR" | "WAVE" | "CONE" | "LINE";
+export type FxKind = "HIT" | "BOOM" | "ZAP" | "HEAL" | "SUMMON" | "UPGRADE" | "DEATH" | "SLAM" | "LEAP" | "BLINK" | "SHIELD" | "ROAR" | "WAVE" | "CONE" | "LINE" | "COIN" | "CHAIN";
 
 export interface Fx {
   kind: FxKind;
@@ -312,6 +326,8 @@ export type BattleEvent =
   | { kind: "SOUND"; sfx: SoundCue }
   | { kind: "COMBO"; n: number }
   | { kind: "BOSS_DOWN"; boss: boolean }
+  | { kind: "BOON_OFFER" }
+  | { kind: "CHAIN"; name: string }
   | { kind: "END"; outcome: "VICTORY" | "DEFEAT" };
 
 export type SoundCue = "HIT" | "CRIT" | "BOOM" | "ZAP" | "SUMMON" | "UPGRADE" | "DEATH" | "LEAK" | "WAVE" | "SKILL" | "BOSS" | "VICTORY" | "DEFEAT" | "COIN";
@@ -426,6 +442,29 @@ export interface BattleState {
   pendingSkills: { at: number; skill: SkillId; pos: Vec2; slot: number }[];
   index: Map<number, Unit>;
   auraUnits: Unit[];
+  /** 웨이브 보상 카드 · 패거리 · 속성 연쇄 (12-17) — 그 판에서만 */
+  run: RunState;
+  /** 연쇄 피해 안에서 또 연쇄가 터지지 않게 */
+  chainLock?: boolean;
+}
+
+export interface RunState {
+  /** 보상을 받은 웨이브 수 */
+  earned: number;
+  /** 지금 고를 카드 3장 (없으면 null) — 화면은 이게 있는 동안 멈춘다 */
+  offer: BoonPick[] | null;
+  /** 아직 못 고른 보상 수 (조기 호출로 몰렸을 때) */
+  pending: number;
+  picks: BoonPick[];
+  rnd: () => number;
+  costMul: number;
+  extraBurst: number;
+  packMul: number;
+  chainMul: number;
+  /** 임시 용병으로 이번 판에 더한 카드 */
+  extraCards: CardRef[];
+  packT: number;
+  chains: number;
 }
 
 /* ------------------------------------------------------------------ */
@@ -542,6 +581,9 @@ function blankUnit(s: BattleState, side: Side, kind: UnitKind, defId: string, na
     mods: {},
     atkBuff: 1,
     atkBuffT: 0,
+    pack: 0,
+    packMul: 1,
+    chainT: -99,
     post: { ...pos },
     home: { ...pos },
     tier: 1,
@@ -635,6 +677,7 @@ export function createBattle(cfg: BattleConfig): BattleState {
     pendingSkills: [],
     index: new Map(),
     auraUnits: [],
+    run: { earned: 0, offer: null, pending: 0, picks: [], rnd: mulberry32(((cfg.seed ?? 12345) ^ 0x5bd1e995) >>> 0), costMul: 1, extraBurst: 0, packMul: 1, chainMul: 1, extraCards: [], packT: 0, chains: 0 },
   };
   const lord = LORDS[cfg.deck.lord];
   s.skillMax = [lord.skills[0].cd * fx.skillCdMul, lord.skills[1].cd * fx.skillCdMul];
@@ -786,7 +829,7 @@ export function cardDef(card: CardRef): MonsterDef | TrapDef {
 
 export function cardCost(s: BattleState, card: CardRef): number {
   const d = cardDef(card);
-  return Math.round(d.cost * (card.kind === "TRAP" ? s.fx.trapCostMul : 1));
+  return Math.round(d.cost * (card.kind === "TRAP" ? s.fx.trapCostMul : 1) * s.run.costMul);
 }
 
 export function upgradeCost(s: BattleState, card: CardRef, toTier: Tier): number {
@@ -865,7 +908,7 @@ export type PlaceFail = "ZONE" | "MANA" | "COMMAND" | "ENDED" | "FULL";
 
 /** 이 좌표에 놓을 수 있는 덱 카드 (원형 메뉴용) */
 export function cardsForPoint(s: BattleState, p: Vec2): CardRef[] {
-  return s.cfg.deck.cards.filter((c) => resolvePlacement(s, c, p) !== null);
+  return battleCards(s).filter((c) => resolvePlacement(s, c, p) !== null);
 }
 
 /** 놓일 실제 좌표 — 겹치면 96 안의 가장 가까운 빈자리 */
@@ -1209,6 +1252,7 @@ function startWave(s: BattleState, early: boolean, bonus: number) {
   const w = s.stage.waves[s.waveIdx];
   if (!w) return;
   const idx = s.waveIdx;
+  if (idx >= 1) earnBoon(s, idx);
   s.waveIdx++;
   s.waveStarts[idx] = s.time;
   s.waveEnds[idx] = s.time + w.duration;
@@ -1499,6 +1543,7 @@ export function dealDamage(s: BattleState, target: Unit, raw: number, nature: Da
       return 0;
     }
     dmg *= aff;
+    if (!opts.dot && !s.chainLock) dmg *= elementChain(s, target, hitElement(s, source), dmg);
   }
   if (target.shield > 0) {
     const absorbed = Math.min(target.shield, dmg);
@@ -1593,6 +1638,7 @@ function kill(s: BattleState, u: Unit, source: Unit | null) {
       s.floats.push({ pos: { x: u.pos.x, y: u.pos.y - 34 }, text: `${s.combo} 연속 처치!`, color: s.combo >= 8 ? "#f0abfc" : s.combo >= 5 ? "#fdba74" : "#fde68a", t0: s.time, size: Math.min(1.8, 1 + s.combo * 0.08), kind: "combo" });
     }
     floatText(s, { x: u.pos.x, y: u.pos.y - 10 }, `+${gain}`, "#c4b5fd", 0.9);
+    addFx(s, "COIN", u.pos, 0.75, Math.min(5, 2 + Math.round(gain / 6)), "#fcd34d", { angle: (u.uid * 2.3) % (Math.PI * 2), lift: u.flying ? 14 : 0 });
     const cart = ENEMIES[u.defId as EnemyId]?.cart;
     if (cart) {
       s.mana += cart;
@@ -1657,7 +1703,7 @@ function canHit(attacker: Unit, target: Unit): boolean {
 }
 
 function effectiveAtk(u: Unit): number {
-  return u.atk * (u.atkBuffT > 0 ? u.atkBuff : 1);
+  return u.atk * (u.atkBuffT > 0 ? u.atkBuff : 1) * u.packMul;
 }
 
 function attackSpeed(u: Unit): number {
@@ -2522,6 +2568,10 @@ function updateEnemy(s: BattleState, u: Unit, dt: number) {
       s.stats.leaksBy[u.defId] = (s.stats.leaksBy[u.defId] ?? 0) + 1;
     }
     s.events.push({ kind: "LEAK", name: u.name, lives: lost, boss: u.isBoss, cart: isCart });
+    if (!isCart) {
+      s.shake = Math.max(s.shake, 0.45 + 0.15 * lost);
+      addFx(s, "BOOM", s.map.core, 0.6, 70, "#ef4444");
+    }
     sound(s, "LEAK");
     s.shake = Math.max(s.shake, 0.25);
     u.dead = true;
@@ -2755,6 +2805,7 @@ function updateTraps(s: BattleState, dt: number) {
         t.timer = t.delay;
         t.bursts = t.mods.burstCount ?? 1;
         if (s.fx.trapDouble > 0 && s.rnd() < s.fx.trapDouble) t.bursts++;
+        t.bursts += s.run.extraBurst;
       }
     } else if (t.state === "FUSE") {
       t.timer -= dt;
@@ -2986,6 +3037,13 @@ export function stepBattle(s: BattleState, dt: number) {
   if (s.waveIdx > 0 && s.waveIdx < s.stage.waves.length && s.queue.length === 0 && enemiesAlive(s) === 0 && s.nextWaveAt - s.time > WAVE_CLEARED_GAP_SEC) {
     s.nextWaveAt = s.time + WAVE_CLEARED_GAP_SEC;
   }
+  // 웨이브를 다 처리하면 그 자리에서 보상 카드 (다음 웨이브 시작 때보다 먼저)
+  if (s.waveIdx > 0 && s.waveIdx < s.stage.waves.length && s.queue.length === 0 && enemiesAlive(s) === 0) earnBoon(s, s.waveIdx);
+  s.run.packT -= dt;
+  if (s.run.packT <= 0) {
+    s.run.packT = 0.5;
+    updatePacks(s);
+  }
 
   s.auraUnits = s.units.filter((u) => u.side === "ENEMY" && !!ENEMIES[u.defId as EnemyId]?.auraDR);
   for (const u of s.units) if (u.side === "ALLY") updateAlly(s, u, dt);
@@ -3052,6 +3110,8 @@ export interface BattleSnapshot {
   allies: { card: CardRef; pos: Vec2; tier: Tier; branch?: Branch; post?: Vec2; delay?: number }[];
   subCores: { id: string; hp: number; state: SubCore["state"]; buildT: number }[];
   stats: Record<string, number>;
+  /** 고른 웨이브 보상 카드 (12-17) */
+  boons?: BoonPick[];
 }
 
 export function snapshotBattle(s: BattleState): BattleSnapshot {
@@ -3077,6 +3137,7 @@ export function snapshotBattle(s: BattleState): BattleSnapshot {
     allies,
     subCores: s.subCores.map((c) => ({ id: c.id, hp: c.hp, state: c.state, buildT: c.buildT })),
     stats,
+    boons: s.run.picks.map((p) => ({ ...p })),
   };
 }
 
@@ -3084,6 +3145,12 @@ export function snapshotBattle(s: BattleState): BattleSnapshot {
 export function restoreBattle(s: BattleState, snap: BattleSnapshot): boolean {
   if (!snap || snap.v !== 1 || snap.wave < 1 || snap.wave > s.stage.waves.length) return false;
   s.mana = 1e9;
+  for (const p of snap.boons ?? []) {
+    if (!BOONS[p.id]) continue;
+    applyBoon(s, p, true);
+    s.run.picks.push(p);
+  }
+  s.run.earned = s.run.picks.length;
   for (const a of snap.allies) {
     const r = placeCard(s, a.card, a.pos);
     if (!("uid" in r)) continue;
@@ -3115,4 +3182,267 @@ export function restoreBattle(s: BattleState, snap: BattleSnapshot): boolean {
   s.events = [];
   s.queue = [];
   return true;
+}
+
+/* ------------------------------------------------------------------ */
+/* 웨이브 보상 카드 (12-17 ②) — 웨이브 하나를 넘길 때마다 3장 중 1장, 그 판에서만                 */
+/* ------------------------------------------------------------------ */
+
+/** 이번 판에 쓸 수 있는 카드 (덱 + 임시 용병) */
+export function battleCards(s: BattleState): CardRef[] {
+  return s.run.extraCards.length ? [...s.cfg.deck.cards, ...s.run.extraCards] : s.cfg.deck.cards;
+}
+
+/** k 번째 웨이브까지 보상을 준다 (웨이브를 다 처리했거나 다음 웨이브가 시작될 때) */
+export function earnBoon(s: BattleState, k: number) {
+  while (s.run.earned < k) {
+    s.run.earned++;
+    if (s.run.offer) s.run.pending++;
+    else {
+      s.run.offer = drawBoons(s);
+      if (s.run.offer.length) s.events.push({ kind: "BOON_OFFER" });
+      else s.run.offer = null;
+    }
+  }
+}
+
+function needOk(s: BattleState, cards: CardRef[], need: (typeof BOONS)[BoonId]["needs"]): boolean {
+  if (!need) return true;
+  if (need === "SUBCORE") return s.subCores.length > 0;
+  if (need === "MONSTER") return cards.some((c) => c.kind === "MONSTER");
+  const traps = cards.filter((c) => c.kind === "TRAP").map((c) => TRAPS[c.id as keyof typeof TRAPS].kind);
+  if (need === "TRAP") return traps.length > 0;
+  if (need === "TURRET") return traps.some((k) => k === "TURRET" || k === "CRUSHER");
+  return traps.includes("AMBUSH");
+}
+
+function mercPool(s: BattleState): CardRef[] {
+  const have = new Set(battleCards(s).map((c) => `${c.kind}:${c.id}`));
+  const all: CardRef[] = [...MONSTER_IDS.map((id) => ({ kind: "MONSTER" as const, id })), ...TRAP_IDS.map((id) => ({ kind: "TRAP" as const, id }))];
+  return all.filter((c) => !have.has(`${c.kind}:${c.id}`));
+}
+
+function drawBoons(s: BattleState): BoonPick[] {
+  const cards = battleCards(s);
+  const taken = (id: BoonId) => s.run.picks.filter((p) => p.id === id).length;
+  const pool = BOON_IDS.filter((id) => taken(id) < BOONS[id].max && needOk(s, cards, BOONS[id].needs) && (id !== "merc" || mercPool(s).length > 0));
+  const out: BoonPick[] = [];
+  const r = s.run.rnd;
+  while (out.length < 3 && pool.length) {
+    const sum = pool.reduce((a, id) => a + BOONS[id].weight, 0);
+    let x = r() * sum;
+    let i = 0;
+    for (; i < pool.length - 1; i++) {
+      x -= BOONS[pool[i]].weight;
+      if (x < 0) break;
+    }
+    const id = pool.splice(i, 1)[0];
+    if (id === "merc") {
+      const mp = mercPool(s);
+      out.push({ id, card: mp[Math.floor(r() * mp.length)] });
+    } else out.push({ id });
+  }
+  return out;
+}
+
+/** 보여 준 3장 중 i 번째를 고른다. 성공하면 true */
+export function pickBoon(s: BattleState, i: number): boolean {
+  const p = s.run.offer?.[i];
+  if (!p) return false;
+  applyBoon(s, p, false);
+  s.run.picks.push(p);
+  s.run.offer = null;
+  if (s.run.pending > 0) {
+    s.run.pending--;
+    const next = drawBoons(s);
+    if (next.length) {
+      s.run.offer = next;
+      s.events.push({ kind: "BOON_OFFER" });
+    }
+  }
+  return true;
+}
+
+function applyBoon(s: BattleState, p: BoonPick, restore: boolean) {
+  const fx = s.fx;
+  const lord = lordUnit(s);
+  switch (p.id) {
+    case "fury":
+      fx.monsterAtk *= 1.3;
+      break;
+    case "hide":
+      fx.monsterHp *= 1.3;
+      break;
+    case "double":
+      s.run.extraBurst++;
+      break;
+    case "mana":
+      if (!restore) {
+        const m = Math.round(100 * s.stage.factor);
+        s.mana += m;
+        s.stats.manaEarned += m;
+      }
+      break;
+    case "pulse":
+      fx.manaRegen += 0.5;
+      break;
+    case "bounty":
+      fx.bounty *= 1.25;
+      break;
+    case "sharp":
+      fx.turretAtk *= 1.35;
+      break;
+    case "blast":
+      fx.trapAoe *= 1.25;
+      break;
+    case "rearm":
+      fx.rearmMul *= 0.7;
+      break;
+    case "command":
+      fx.command += 4;
+      break;
+    case "revive":
+      fx.respawnMul *= 0.6;
+      break;
+    case "wall":
+      fx.blockAdd += 1;
+      break;
+    case "lordfury":
+      fx.skillPower = [fx.skillPower[0] * 1.4, fx.skillPower[1] * 1.4];
+      if (!restore) s.skillCds = [0, 0];
+      break;
+    case "lordhp":
+      fx.lordHp *= 1.4;
+      if (!restore && lord) {
+        if (lord.dead) lord.respawnAt = s.time;
+        else lord.hp = lord.maxHp;
+      }
+      break;
+    case "discount":
+      s.run.costMul *= 0.85;
+      break;
+    case "merc":
+      if (p.card) s.run.extraCards.push(p.card);
+      break;
+    case "greed":
+      fx.greed *= 1.6;
+      break;
+    case "repair":
+      if (!restore) {
+        for (const c of s.subCores) {
+          c.state = "ALIVE";
+          c.hp = c.maxHp;
+          c.buildT = 0;
+        }
+        s.lives = Math.min(s.maxLives, s.lives + 1);
+      }
+      break;
+    case "pack":
+      s.run.packMul *= 2;
+      break;
+    case "ignite":
+      s.run.chainMul *= 1.6;
+      break;
+  }
+  refreshAllies(s);
+  if (!restore && p.id === "lordhp" && lord && !lord.dead) lord.hp = lord.maxHp;
+}
+
+/** 배율이 바뀐 뒤 놓여 있는 몬스터 · 포탑 · 군주 능력치를 다시 계산 */
+function refreshAllies(s: BattleState) {
+  for (const u of s.units) {
+    if (u.side !== "ALLY") continue;
+    if (u.kind === "LORD") applyLordStats(s, u);
+    else if (u.kind === "MONSTER" && u.card?.kind === "MONSTER") applyMonsterStats(s, u, MONSTERS[u.card.id]);
+    else if (u.kind === "TURRET" && u.card?.kind === "TRAP") applyTurretStats(s, u, TRAPS[u.card.id]);
+  }
+  updatePacks(s);
+}
+
+/* ------------------------------------------------------------------ */
+/* 패거리 · 속성 연쇄 (12-17 ④) — 배치로 만드는 보너스 (재료를 합치는 조합 아님)                   */
+/* ------------------------------------------------------------------ */
+
+/** 같은 몬스터가 가까이 모이면 서로 공격이 오른다 (근처 같은 몬스터 1마리당 +12%, 최대 3마리) */
+function updatePacks(s: BattleState) {
+  const mons = s.units.filter((u) => u.side === "ALLY" && u.kind === "MONSTER" && !u.dead);
+  for (const u of mons) {
+    let n = 0;
+    for (const o of mons) if (o !== u && o.defId === u.defId && Math.hypot(o.pos.x - u.pos.x, o.pos.y - u.pos.y) <= PACK_RADIUS) n++;
+    u.pack = Math.min(PACK_MAX, n);
+    u.packMul = 1 + PACK_ATK_STEP * u.pack * s.run.packMul;
+  }
+}
+
+function chainText(s: BattleState, target: Unit, text: string, color: string): boolean {
+  if (s.time - target.chainT < CHAIN_TEXT_GAP) return false;
+  target.chainT = s.time;
+  floatText(s, { x: target.pos.x, y: target.pos.y - 24 }, text, color, 1.25);
+  addFx(s, "CHAIN", target.pos, 0.45, 26, color, { lift: target.flying ? 14 : 0 });
+  s.run.chains++;
+  return true;
+}
+
+/** 연쇄 폭발 — 둘레 적에게 피해 (그 안에서 또 연쇄가 일어나지는 않는다) */
+function chainBurst(s: BattleState, pos: Vec2, r: number, amount: number, text: string, color: string, elem: Element) {
+  const prevElem = s.dmgElem;
+  s.chainLock = true;
+  s.dmgElem = elem;
+  for (const e of enemiesNear(s, pos, r, false)) dealDamage(s, e, amount, "MAGIC", null);
+  s.chainLock = false;
+  s.dmgElem = prevElem;
+  floatText(s, { x: pos.x, y: pos.y - 26 }, text, color, 1.5);
+  addFx(s, "BOOM", pos, 0.6, r, color);
+  addFx(s, "CHAIN", pos, 0.6, r * 0.7, color);
+  s.shake = Math.max(s.shake, 0.22);
+  s.run.chains++;
+  s.events.push({ kind: "CHAIN", name: text });
+  sound(s, "BOOM");
+}
+
+/**
+ * 속성 연쇄: 상태이상이 걸린 적에게 다른 속성이 맞으면 터진다. 반환 = 이번 피해 배율.
+ * - 화염 → 독 구름 안: 구름에 불이 붙어 '점화' (화염 장판 + 폭발) / 독에 걸린 적: '인화' 폭발
+ * - 번개 → 둔화 · 독: '감전' (피해 +50%, 기절 0.5초)
+ * - 폭발 · 타격 → 화상: '폭연' (피해 +40%)
+ * - 독 → 출혈: '패혈' (피해 +35%)
+ */
+function elementChain(s: BattleState, target: Unit, elem: Element | null, dmg: number): number {
+  if (!elem) return 1;
+  const m = s.run.chainMul;
+  const flat = 18 * s.stage.enemyHpMul;
+  if (elem === "FIRE") {
+    const z = s.zones.find((q) => q.kind === "POISON" && q.side === "ALLY" && !q.ignited && distance(q.pos, target.pos) <= q.radius);
+    if (z) {
+      z.ignited = true;
+      z.kind = "FIRE";
+      z.dps *= 1.6 * m;
+      z.t = 0;
+      z.dur = 3.5;
+      z.slow = undefined;
+      z.vulnerable = undefined;
+      chainBurst(s, z.pos, z.radius, (flat + dmg * 1.5) * m, "점화!", "#fb923c", "FIRE");
+      return 1;
+    }
+    const p = hasStatus(target, "POISON");
+    if (p && s.time - target.chainT >= CHAIN_TEXT_GAP) {
+      target.chainT = s.time;
+      target.statuses = target.statuses.filter((x) => x !== p);
+      chainBurst(s, target.pos, 52, (flat * 0.7 + dmg * 1.2) * m, "인화!", "#f97316", "FIRE");
+    }
+    return 1;
+  }
+  if (elem === "SHOCK" && (hasStatus(target, "SLOW") || hasStatus(target, "POISON"))) {
+    if (chainText(s, target, "감전!", "#7dd3fc")) applyStatus(s, target, "STUN", 0, 0.5);
+    return 1 + 0.5 * m;
+  }
+  if ((elem === "BLAST" || elem === "CRUSH") && hasStatus(target, "BURN")) {
+    chainText(s, target, "폭연!", "#fdba74");
+    return 1 + 0.4 * m;
+  }
+  if (elem === "VENOM" && hasStatus(target, "BLEED")) {
+    chainText(s, target, "패혈!", "#a3e635");
+    return 1 + 0.35 * m;
+  }
+  return 1;
 }

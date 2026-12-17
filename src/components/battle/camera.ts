@@ -8,7 +8,8 @@ import type { Vec2 } from "@/types/game";
 
 export const VIEW_W = VIRTUAL_WIDTH;
 export const VIEW_H = VIRTUAL_HEIGHT;
-export const MAX_ZOOM = 1.6;
+/** 12-17 ①: 1.6 → 2.4 (싸움을 크게 볼 수 있게) */
+export const MAX_ZOOM = 2.4;
 
 export interface Camera {
   x: number;

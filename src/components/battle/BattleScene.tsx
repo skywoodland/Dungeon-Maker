@@ -22,8 +22,11 @@ import { BOSS_LINES, ENDINGS, HERO_LINES, LORD_BARKS, LORD_JOIN, guildReport, sk
 import { loadoutOf } from "@/data/cosmetics";
 import { battleFeatures, guideById, introGuidesFor } from "@/data/guides";
 import { stageHeadcount, stageKey, waveSummary } from "@/data/stages";
+import type { BoonPick } from "@/data/boons";
 import {
   FIXED_DT,
+  battleCards,
+  pickBoon,
   callNextWave,
   canCallWave,
   canRally,
@@ -81,7 +84,7 @@ import { GameIcon } from "../ui/GameIcons";
 import { Ribbon, cx, useToast } from "../ui/GameUI";
 import { SpriteToken } from "../ui/SpriteToken";
 import { VIEW_H, VIEW_W, clampCamera, clampZoom, fitZoom, screenToWorld, worldToScreen, zoomAt, type Camera } from "./camera";
-import { DamageMeter, InfoBar, LordPanel, PauseMenu, ResultPanel, RingButton, TIER_NAME, WavePreview, branchLabel, cardSprite, ringSlot } from "./parts";
+import { BoonPicker, DamageMeter, InfoBar, LordPanel, PauseMenu, ResultPanel, RingButton, TIER_NAME, WavePreview, branchLabel, cardSprite, ringSlot } from "./parts";
 import { drawBattle, skullMarkers, type RenderUi } from "./render";
 
 /* ------------------------------------------------------------------ */
@@ -137,7 +140,8 @@ const DOUBLE_TAP_MS = 350;
 function initialCamera(s: BattleState): Camera {
   const { width: w, height: h } = s.map.def;
   const fit = fitZoom(w, h);
-  const zoom = Math.min(0.58, Math.max(fit, fit * 1.35));
+  // 12-17 ①: 예전(최대 0.58 · 맵의 1.35배)보다 1.5배 당겨서 시작 — 몬스터 · 모험가가 15px → 22px 쯤으로 보인다
+  const zoom = Math.min(0.87, Math.max(fit, fit * 1.35 * 1.5));
   // 메인 코어와 입구들 사이
   const pts = [s.map.core, s.map.core, ...s.map.spawns.map((x) => x.pos)];
   const cx = pts.reduce((a, p) => a + p.x, 0) / pts.length;
@@ -237,6 +241,10 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
   const leakT = useRef(-99);
   const [banner, setBanner] = useState<Banner | null>(null);
   const [result, setResult] = useState<StageResult | null>(null);
+  /** 웨이브 보상 카드 (12-17 ②) — 보이는 동안 전투가 멈춘다 */
+  const [boon, setBoon] = useState<BoonPick[] | null>(null);
+  /** 이번 판에 처음 본 속성 연쇄 이름 (처음 한 번만 알려 준다) */
+  const chainSeen = useRef(new Set<string>());
   /** 승리 직후 연출 카드 (군주 합류 · 엔딩) */
   const [postStory, setPostStory] = useState<StoryCard[]>([]);
   const bossSeen = useRef(new Map<number, { name: string; id: EnemyId; half: boolean; down: boolean }>());
@@ -262,7 +270,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
     );
   };
 
-  const halted = paused || story || guides.length > 0 || result !== null || overlay !== null;
+  const halted = paused || story || guides.length > 0 || result !== null || overlay !== null || boon !== null;
   const haltedRef = useRef(halted);
   const speedRef = useRef(speed);
   /** 1-1 첫 클리어 전, 단계 안내 ①~③ 동안 준비 시간이 줄지 않게 */
@@ -368,6 +376,21 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
           case "GIMMICK":
             showToast(<span className="text-sky-200">{e.text}</span>);
             break;
+          case "BOON_OFFER":
+            if (s.run.offer && !s.outcome) {
+              setBoon(s.run.offer);
+              setRing(null);
+              setAimSlot(null);
+              playSfx("COMBO", 6);
+            }
+            break;
+          case "CHAIN": {
+            if (!chainSeen.current.has(e.name)) {
+              chainSeen.current.add(e.name);
+              showToast(<span className="text-orange-200">속성 연쇄 {e.name} — 상태이상에 다른 속성을 맞히면 터져요</span>);
+            }
+            break;
+          }
           case "CART":
             showToast(<span className="text-yellow-200">보물 수레 처치! 마력 +{e.mana}</span>);
             break;
@@ -816,7 +839,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
     }
     // 2-1) 아래 카드 줄에서 고른 카드 → 누른 곳에 소환
     if (armed !== null) {
-      const card = s.cfg.deck.cards[armed];
+      const card = battleCards(s)[armed];
       if (card && tryPlace(card, w)) arm(null);
       return;
     }
@@ -942,7 +965,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
   const arm = (i: number | null) => {
     armedRef.current = i;
     setArmed(i);
-    const card = i === null ? undefined : sRef.current.cfg.deck.cards[i];
+    const card = i === null ? undefined : battleCards(sRef.current)[i];
     uiRef.current.zoneHint = card ? zoneOf(card) : null;
     if (card) {
       setRing(null);
@@ -960,7 +983,7 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
   const onCardDown = (e: ReactPointerEvent<HTMLButtonElement>, i: number) => {
     if (result || (e.pointerType === "mouse" && e.button !== 0)) return;
     e.stopPropagation();
-    const card = sRef.current.cfg.deck.cards[i];
+    const card = battleCards(sRef.current)[i];
     if (!card) return;
     const st = { id: e.pointerId, x0: e.clientX, y0: e.clientY, moved: false };
     const lifted = (ev: PointerEvent) => {
@@ -1559,8 +1582,8 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
               ? `${SKILLS[LORDS[s.lordId].skills[aimSlot].id].name} — 맵을 눌러 시전 (시간 느리게)`
               : rallyUid !== null
                 ? "깃발을 꽂을 곳을 누르세요"
-                : armed !== null && s.cfg.deck.cards[armed]
-                  ? `${cardDef(s.cfg.deck.cards[armed]).name} — 초록색 자리를 누르면 소환`
+                : armed !== null && battleCards(s)[armed]
+                  ? `${cardDef(battleCards(s)[armed]).name} — 초록색 자리를 누르면 소환`
                   : "군주가 갈 곳을 누르세요 (군주를 끌어도 돼요)"}
           </span>
           <button type="button" onClick={closeAll} className="rounded border border-stone-500 bg-stone-800 px-2 py-0.5 text-[12px] font-bold text-bone">
@@ -1610,7 +1633,8 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
       {/* 카드 줄 — 끌어서 맵에 놓거나, 누른 뒤 맵을 누르면 소환 */}
       {!infoNode && !s.outcome ? (
         <div ref={trayRef} data-raw-pointer className="pointer-events-none absolute right-1.5 bottom-1 z-10 flex items-end gap-1 *:pointer-events-auto" onPointerDown={(e) => e.stopPropagation()}>
-          {s.cfg.deck.cards.map((card, i) => {
+          {battleCards(s).map((card, i) => {
+            const temp = i >= s.cfg.deck.cards.length;
             const cost = cardCost(s, card);
             const def = cardDef(card);
             const lack = s.mana < cost;
@@ -1625,8 +1649,10 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
                   "relative flex h-[52px] w-[40px] touch-none flex-col items-center justify-start overflow-hidden rounded-[8px] border-2 shadow-[0_2px_4px_rgb(0_0_0/0.7)] transition-transform",
                   card.kind === "MONSTER" ? "border-[#2a1050] bg-gradient-to-b from-[#7c4ad8] to-[#2a1050]" : "border-[#4a1a04] bg-gradient-to-b from-[#d8822a] to-[#4a1a04]",
                   armed === i && "-translate-y-1.5 ring-[3px] ring-yellow-300",
+                  temp && armed !== i && "ring-2 ring-cyan-300",
                 )}
               >
+                {temp ? <span className="absolute top-0 left-0 z-10 rounded-br-[5px] bg-cyan-300 px-0.5 text-[8px] leading-[10px] font-black text-black">임시</span> : null}
                 <span className={cx("mt-0.5", (lack || full) && "brightness-50 grayscale")}>
                   <SpriteToken id={cardSprite(card)} size={34} animate={false} />
                 </span>
@@ -1665,6 +1691,23 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
           onSkipAll={() => {
             skipAllGuides();
             setGuides([]);
+          }}
+        />
+      ) : null}
+      {boon && !result && !s.outcome ? (
+        <BoonPicker
+          offer={boon}
+          wave={Math.max(1, s.run.earned - s.run.pending)}
+          more={s.run.pending}
+          owned={s.run.picks.reduce<Record<string, number>>((a, p) => ((a[p.id] = (a[p.id] ?? 0) + 1), a), {})}
+          onPick={(i) => {
+            const st = sRef.current;
+            const p = st.run.offer?.[i];
+            if (!p || !pickBoon(st, i)) return;
+            playSfx("LEVEL_UP");
+            if (p.id === "merc" && p.card) showToast(<span className="text-cyan-200">{cardDef(p.card).name} 카드가 이번 판 카드 줄에 들어왔어요</span>);
+            handleEventsRef.current(drainEvents(st));
+            setBoon(st.run.offer);
           }}
         />
       ) : null}
