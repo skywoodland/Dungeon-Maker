@@ -129,6 +129,12 @@ export const STAGE_TUNE: Record<number, number> = {
   20: 0.5,
 };
 
+/**
+ * 최종 웨이브 일반 파티를 한 길에 몰지 않고 입구마다 나누는 판 (12-18).
+ * 4-3: 10웨이브 파티가 기사+궁수+궁수+사제 ×8 로 r5 한 길에 몰려 궁수가 새며 시드 대부분 패배 → 나눠 보냄.
+ */
+const FINAL_PARTY_SPLIT = new Set<number>([15]);
+
 function budgetBase(S: number): number {
   return 36 * Math.pow(1.07, S - 1) * (STAGE_TUNE[S] ?? 1) * (CHAPTER_CROWD[chapterOf(S)] ?? 1);
 }
@@ -219,6 +225,15 @@ function buildWaves(S: number): WaveDef[] {
       const n = Math.max(1, Math.round((budget * share) / cost));
       const sp = waveSpawns[i % waveSpawns.length];
       const routes = routesBySpawn.get(sp)!;
+      if (FINAL_PARTY_SPLIT.has(S) && i === nWaves) {
+        // 입구마다 나눠 보낸다 (난수를 새로 뽑지 않아 다른 웨이브 구성은 그대로)
+        const split = Math.min(waveSpawns.length, n);
+        for (let k = 0; k < split; k++) {
+          const rs = routesBySpawn.get(waveSpawns[(i + k) % waveSpawns.length])!;
+          const c = Math.round(n / split);
+          if (c > 0) groups.push({ enemy: lead, party: rest, count: c, route: rs[(i + 1 + k) % rs.length], start: 8, interval: 7 });
+        }
+      } else
       groups.push({ enemy: lead, party: rest, count: n, route: routes[(i + 1) % routes.length], start: 8, interval: 7 });
       budget -= n * cost;
     }
