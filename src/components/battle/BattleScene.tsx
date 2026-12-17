@@ -137,15 +137,50 @@ const CAM_PAN_MS = 420;
 /** 두 번 누르기 판정 간격 (ms) */
 const DOUBLE_TAP_MS = 350;
 
+/** 시작 배율 — 몬스터 · 모험가가 30px 남짓으로 보인다 */
+const START_ZOOM = 1.15;
+/** 손으로 화면을 움직인 뒤 이만큼(ms) 지나면 다시 싸움을 따라간다 */
+const FOLLOW_IDLE_MS = 3500;
+
+/**
+ * 싸움 중심 — 코어에 가장 가까운 적을 앞장으로 보고, 그 둘레 160 안의 적 · 아군 평균.
+ * 적이 없으면 null (카메라는 그대로 둔다).
+ */
+function fightFocus(s: BattleState): { x: number; y: number } | null {
+  const core = s.map.core;
+  let front: (typeof s.units)[number] | null = null;
+  let best = Infinity;
+  for (const u of s.units) {
+    if (u.dead || u.side !== "ENEMY") continue;
+    const d = Math.hypot(u.pos.x - core.x, u.pos.y - core.y);
+    if (d < best) {
+      best = d;
+      front = u;
+    }
+  }
+  if (!front) return null;
+  let sx = 0, sy = 0, n = 0;
+  for (const u of s.units) {
+    if (u.dead) continue;
+    if (Math.hypot(u.pos.x - front.pos.x, u.pos.y - front.pos.y) > 160) continue;
+    sx += u.pos.x;
+    sy += u.pos.y;
+    n++;
+  }
+  return { x: sx / n, y: sy / n };
+}
+
 function initialCamera(s: BattleState): Camera {
   const { width: w, height: h } = s.map.def;
   const fit = fitZoom(w, h);
-  // 12-17 ①: 예전(최대 0.58 · 맵의 1.35배)보다 1.5배 당겨서 시작 — 몬스터 · 모험가가 15px → 22px 쯤으로 보인다
-  const zoom = Math.min(0.87, Math.max(fit, fit * 1.35 * 1.5));
-  // 메인 코어와 입구들 사이
-  const pts = [s.map.core, s.map.core, ...s.map.spawns.map((x) => x.pos)];
-  const cx = pts.reduce((a, p) => a + p.x, 0) / pts.length;
-  const cy = pts.reduce((a, p) => a + p.y, 0) / pts.length;
+  // 12-17 ①: 큰 맵도 싸움이 크게 보이게 고정 배율로 시작 (예전 최대 0.58 → 1.15). 오므리면 맵 전체까지 줄어든다
+  const zoom = Math.max(fit, START_ZOOM);
+  // 코어 쪽 (입구들 평균으로 1/4만 당김) — 크게 당긴 배율에서도 코어 · 첫 교전이 화면 안에 든다
+  const sp = s.map.spawns.map((x) => x.pos);
+  const mx = sp.reduce((a, p) => a + p.x, 0) / Math.max(1, sp.length);
+  const my = sp.reduce((a, p) => a + p.y, 0) / Math.max(1, sp.length);
+  const cx = sp.length ? s.map.core.x + (mx - s.map.core.x) * 0.25 : s.map.core.x;
+  const cy = sp.length ? s.map.core.y + (my - s.map.core.y) * 0.25 : s.map.core.y;
   return clampCamera({ x: cx, y: cy, zoom }, w, h);
 }
 
@@ -200,6 +235,8 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
   const sRef = useRef(battle);
   const camRef = useRef<Camera>(initialCamera(battle));
   const camAnim = useRef<{ from: Camera; to: Camera; t0: number; dur: number } | null>(null);
+  /** 마지막으로 손 · 버튼으로 카메라를 움직인 때 — FOLLOW_IDLE_MS 동안은 따라가기를 쉰다 */
+  const camTouchAt = useRef(0);
   /** 군주(초상화 · 맵의 군주)를 마지막으로 누른 시각 — 두 번 누르기 판정 */
   const lordTapAt = useRef(0);
   const uiRef = useRef<RenderUi>({
@@ -549,6 +586,14 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
           s.map.def.height,
         );
         if (k >= 1) camAnim.current = null;
+      } else if (!haltedRef.current && now - camTouchAt.current > FOLLOW_IDLE_MS) {
+        // 싸움 따라가기 — 손을 뗀 지 잠시 지나면 코어 쪽 교전으로 부드럽게 옮긴다 (배율은 그대로)
+        const f = fightFocus(s);
+        if (f) {
+          const c = camRef.current;
+          const k = 1 - Math.exp(-dt * 1.6);
+          camRef.current = clampCamera({ zoom: c.zoom, x: c.x + (f.x - c.x) * k, y: c.y + (f.y - c.y) * k }, s.map.def.width, s.map.def.height);
+        }
       }
       drawBattle(ctx, s, camRef.current, uiRef.current, pixelK.current);
       hud += dt;
@@ -580,11 +625,13 @@ export function BattleScene({ stage: ref }: { stage: StageRef }) {
   const setCam = useCallback((c: Camera) => {
     const s = sRef.current;
     camAnim.current = null;
+    camTouchAt.current = performance.now();
     camRef.current = clampCamera(c, s.map.def.width, s.map.def.height);
   }, []);
   /** 부드러운 이동 (버튼 · 군주 찾기) — 렌더 루프에서 ease-out 으로 보간 */
   const panTo = useCallback((c: Camera, dur = CAM_PAN_MS) => {
     const s = sRef.current;
+    camTouchAt.current = performance.now() + dur;
     camAnim.current = { from: { ...camRef.current }, to: clampCamera(c, s.map.def.width, s.map.def.height), t0: performance.now(), dur };
   }, []);
   /** 배율 한계 안으로 자른 값 — 한계에서 더 당겨도 화면이 미끄러지지 않게 zoomAt 전에 적용 */
